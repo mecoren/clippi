@@ -108,6 +108,7 @@ define_i18n! {
     PrivacyEmail: ("电子邮箱", "Email addresses"),
     PrivacyLink: ("链接中的凭据", "Credentials in links"),
     SettingsTitle:      ("设置", "Settings"),
+    SettingsBack:       ("返回", "Back"),
 
     // ─── Settings tabs ───
     TabGeneral:         ("通用", "Main"),
@@ -849,6 +850,7 @@ define_i18n! {
 
     // ─── Quick paste window ───
     QuickSearchPlaceholder:  ("搜索", "Search"),
+    QuickResultsA11y:        ("快速粘贴结果", "Quick paste results"),
     QuickNoMatches:          ("没有匹配的条目", "No matching items"),
     QuickAdvancedPaste:      ("高级粘贴", "Advanced paste"),
     QuickReleaseToContinue:  ("松开按键后继续", "Release to continue"),

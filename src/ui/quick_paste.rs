@@ -58,6 +58,12 @@ const QUICK_SEARCH_WIDTH: f32 = 158.0;
 const QUICK_SEARCH_HEIGHT: f32 = 22.0;
 /// 光标闪烁半周期（可见 ↔ 不可见），接近 Windows 文本光标的默认节奏。
 const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(530);
+/// 快速窗口搜索防抖：输入停止后再查库。
+///
+/// 快速窗口没有主窗口的输入框 debounce，键盘钩子每字符直接重建整页；
+/// 默认库 15–26 ms/字符、`max_items` 大时可达数百毫秒。120 ms 覆盖正常
+/// 连续输入节奏，回车路径会先 flush（见 `selected_item_id`），不会粘旧列表。
+const QUICK_SEARCH_DEBOUNCE_MS: u64 = 120;
 /// 搜索命中预览的裁剪预算：行内最多保留这么多字符。
 ///
 /// 行宽只有一条，命中点必须落在前 ~40 个字符里才看得见，所以先按「命中点前 N
@@ -387,6 +393,14 @@ pub struct QuickPasteView {
     cursor_blink_generation: u64,
     /// 当前光标闪烁任务；离开搜索框聚焦时放弃它。
     _cursor_blink_task: Option<Task<()>>,
+    /// 搜索防抖代号：每次输入 +1，旧任务据此退出。
+    query_debounce_generation: u64,
+    /// 搜索防抖任务；新字符会替换旧任务。
+    _query_debounce_task: Option<Task<()>>,
+    /// 后台查询任务；新字符或粘贴前 flush 会取消它。
+    _query_task: Option<Task<()>>,
+    /// 搜索词已变、数据库结果尚未刷新。
+    query_dirty: bool,
     /// 当前画面快照：最近一次 render 构建的过滤后 `(源下标, 稳定 ID)` 序列。
     /// 渲染用源下标取数据，交互用稳定 ID 解析条目身份——`state.items` 重载/重排后
     /// 源下标会指向其他条目，而 ID 始终指向同一条目。每帧渲染与搜索词/过滤
@@ -433,6 +447,10 @@ impl QuickPasteView {
             cursor_blink_on: false,
             cursor_blink_generation: 0,
             _cursor_blink_task: None,
+            query_debounce_generation: 0,
+            _query_debounce_task: None,
+            _query_task: None,
+            query_dirty: false,
             display_indices: Vec::new(),
             alt_mode_item_id: None,
             advanced_favorite: false,
@@ -581,19 +599,111 @@ impl QuickPasteView {
         }));
     }
 
-    /// 替换搜索框文本：回到列表顶部并重绘，同时同步键盘钩子所需的
-    /// 「搜索框为空」状态（数字键在空搜索框下是槽位快捷键，否则是搜索输入）。
+    /// 替换搜索框文本：立即更新界面状态，数据库查询走防抖。
+    ///
+    /// 快速窗口的输入来自键盘钩子，每个字符都会到这里。之前这里同步执行
+    /// `state.set_quick_keyword`（整页查库），大历史下按键直接卡住；现在
+    /// 空串（清空/窗口打开）立即恢复列表，非空串等输入停顿后再查。
     fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.query == query {
             return;
         }
         self.query = query;
-        self.state
-            .update(cx, |state, _cx| state.set_quick_keyword(&self.query));
         crate::platform::keyboard_hook::set_query_empty(self.query.is_empty());
-        // 回到列表顶部并按新搜索词立即重建快照：一次轮询可能整批处理
-        // 「连续输入字符 + 回车」，随后的粘贴必须已经看到过滤后的列表。
         self.reset_scroll(cx);
+        if self.query.trim().is_empty() {
+            self.cancel_pending_query();
+            self.state
+                .update(cx, |state, _cx| state.set_quick_keyword(""));
+            self.query_dirty = false;
+            self.reset_scroll(cx);
+        } else {
+            self.query_dirty = true;
+            self.schedule_query_load(cx);
+        }
+    }
+
+    /// 取消尚未触发的防抖查询（新输入、清空或窗口复位）。
+    fn cancel_pending_query(&mut self) {
+        self.query_debounce_generation = self.query_debounce_generation.wrapping_add(1);
+        self._query_debounce_task = None;
+        self._query_task = None;
+    }
+
+    fn schedule_query_load(&mut self, cx: &mut Context<Self>) {
+        self.cancel_pending_query();
+        let generation = self.query_debounce_generation;
+        self._query_debounce_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(QUICK_SEARCH_DEBOUNCE_MS))
+                .await;
+            weak.update(cx, |view, cx| {
+                if view.query_debounce_generation != generation || !view.query_dirty {
+                    return;
+                }
+                view.apply_pending_query(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// 应用当前搜索词：防抖触发后把查询放到后台线程。
+    ///
+    /// 用 `Database::open_for_job` 开一条短连接，查询与 UI 状态更新分离；
+    /// 结果回来时用代号 + 当前搜索词双重校验，过期结果直接丢弃。
+    fn apply_pending_query(&mut self, cx: &mut Context<Self>) {
+        if !self.query_dirty {
+            return;
+        }
+        let keyword = self.query.clone();
+        let (db_path, query) = {
+            let state = self.state.read(cx);
+            (state.db_path_for_job(), state.quick_query_snapshot())
+        };
+        let revision = query.revision;
+        let generation = self.query_debounce_generation;
+        self._query_task = Some(cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let db = crate::core::db::Database::open_for_job(&db_path)?;
+                    crate::state::app::load_quick_items(&db, &query)
+                })
+                .await;
+            weak.update(cx, |view, cx| {
+                if view.query_debounce_generation != generation || view.query != keyword {
+                    return;
+                }
+                match result {
+                    Ok(items) => {
+                        view.state.update(cx, |state, _cx| {
+                            state.apply_quick_items(revision, keyword.clone(), items)
+                        });
+                        view.query_dirty = false;
+                        view.reset_scroll(cx);
+                    }
+                    Err(error) => {
+                        log::error!("quick window background search failed: {error}");
+                        view.query_dirty = false;
+                    }
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// 粘贴前强制落定搜索词：防抖不能让回车读到旧列表。
+    ///
+    /// 这里必须同步查一次（回车只有一次），并取消仍在跑的后台任务。
+    fn flush_pending_query(&mut self, cx: &mut Context<Self>) {
+        if self.query_dirty {
+            self.cancel_pending_query();
+            let keyword = self.query.clone();
+            self.state
+                .update(cx, |state, _cx| state.set_quick_keyword(&keyword));
+            self.query_dirty = false;
+            self.reset_scroll(cx);
+        }
     }
 
     /// 追加一个字符（键盘钩子转发的可见字符）。
@@ -630,8 +740,12 @@ impl QuickPasteView {
             self.source_scroll.set_offset(Point::default());
             self.source_scroll_left.set(false);
         }
+        self.cancel_pending_query();
+        self.query_dirty = false;
         self.query.clear();
         crate::platform::keyboard_hook::set_query_empty(true);
+        self.state
+            .update(cx, |state, _cx| state.set_quick_keyword(""));
         self.blur_query(cx);
         self.reset_scroll(cx);
     }
@@ -741,6 +855,7 @@ impl QuickPasteView {
     /// `state.items` 重载/重排后仍指向同一条目；目标条目已失效时重建快照
     /// 并重绘，返回 `None`，调用方不粘贴失效项。
     pub fn selected_item_id(&mut self, cx: &mut Context<Self>) -> Option<i64> {
+        self.flush_pending_query(cx);
         let id = snapshot_selected_id(&self.display_indices, self.selected_index)?;
         if self.verify_paste_ready(id, cx) {
             Some(id)
@@ -1282,6 +1397,19 @@ impl Render for QuickPasteView {
         let filter_gap = 4.0; // Space::XS，仅用于宽度估算
 
         let window_h = calc_quick_window_height(has_tag_row, has_type_bar, has_source_bar);
+        let source_count = self.state.read(cx).source_app_names.len();
+        let source_focus: Vec<FocusHandle> = (0..=source_count)
+            .map(|index| {
+                window
+                    .use_keyed_state(
+                        ElementId::Name(format!("quick-source-focus:{index}").into()),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
         let source_bar = has_source_bar.then(|| {
             let state = self.state.clone();
             let view = view_entity.clone();
@@ -1300,6 +1428,7 @@ impl Render for QuickPasteView {
                     chip_gap: filter_gap,
                     scroll_left: &self.source_scroll_left,
                 },
+                &source_focus,
                 move |name, cx| {
                     state.update(cx, |state, cx| {
                         state.quick_set_source_app_filter(name);
@@ -1585,6 +1714,9 @@ impl Render for QuickPasteView {
             // corners are clipped uniformly — no separate inset radius needed.
             .child(
                 div()
+                    .id("quick-list")
+                    .role(Role::List)
+                    .aria_label(I18nKey::QuickResultsA11y.text())
                     .flex_1()
                     .min_h(px(0.0))
                     .mx(px(LIST_INSET))
@@ -1629,7 +1761,7 @@ impl Render for QuickPasteView {
                             .map(
                                 move |(
                                     slot,
-                                    _item_id,
+                                    item_id,
                                     is_favorite,
                                     icon,
                                     color_swatch,
@@ -1646,6 +1778,7 @@ impl Render for QuickPasteView {
                                     // 过滤后逻辑下标：选中态、hover 与鼠标交互共用同一坐标系。
                                     let index = first_visible + slot;
                                     let selected = index == selected_index;
+                                    let row_label = preview.clone();
                                     let ve = view_entity.clone();
 
                                     let row_terms = terms.clone();
@@ -1792,6 +1925,12 @@ impl Render for QuickPasteView {
                                     };
 
                                     div()
+                                        .id(ElementId::NamedInteger(
+                                            "quick-row".into(),
+                                            item_id as u64,
+                                        ))
+                                        .role(Role::ListItem)
+                                        .aria_label(row_label)
                                         .relative()
                                         .h(px(ROW_HEIGHT))
                                         .flex_shrink_0()
@@ -2086,6 +2225,9 @@ impl Render for QuickPasteView {
                     // 提示文本让位给输入内容与闪烁光标。
                     .child(
                         div()
+                            .id("quick-search")
+                            .role(Role::TextInput)
+                            .aria_label(I18nKey::QuickSearchPlaceholder.text())
                             .w(px(QUICK_SEARCH_WIDTH))
                             .h(px(QUICK_SEARCH_HEIGHT))
                             .flex_shrink_0()

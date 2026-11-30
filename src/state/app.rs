@@ -163,6 +163,9 @@ pub struct AppState {
     /// when either window has its own search query.
     quick_items: Vec<ClipboardItem>,
     quick_keyword: String,
+    /// Bumped whenever the quick page's keyword/filters change. A background
+    /// query result older than this revision must not overwrite the newer page.
+    quick_revision: u64,
     /// Whether the quick popup is on screen.
     ///
     /// The popup keeps its own page only while its filters are separate, and
@@ -458,6 +461,169 @@ fn shrink_item_for_list(item: &mut ClipboardItem) {
     item.rich_data = RichData::from_json(&item.rich_data).list_preview_json();
 }
 
+/// Everything the quick popup needs to rebuild its own page without touching
+/// the UI thread or `AppState`. Owned + `Send` so a background executor can
+/// open a job connection and run the query.
+#[derive(Clone)]
+pub(crate) struct QuickQuery {
+    pub filters: ClipboardFilters,
+    pub keyword: String,
+    pub limit: usize,
+    pub order_by: &'static str,
+    pub filter_foreign_paths: bool,
+    pub search_favorites_first: bool,
+    /// Quick-page revision captured with the other inputs.
+    pub revision: u64,
+}
+
+fn load_keyword_page_impl(
+    db: &Database,
+    filters: &ClipboardFilters,
+    terms: &[String],
+    page_limit: usize,
+    offset: usize,
+    order_by: &'static str,
+    filter_foreign_paths: bool,
+) -> rusqlite::Result<KeywordPage> {
+    let mut page = db.load_filtered_scan_page_with_tags(filters, page_limit, offset, order_by)?;
+    let exhausted = page.is_empty();
+    if filter_foreign_paths {
+        page.retain(|item| {
+            item.meta_type != "path" || crate::core::types::path_is_native(&item.full_text)
+        });
+    }
+    page.retain(|item| item_matches_normalized_terms(item, terms));
+    for item in &mut page {
+        shrink_item_for_list(item);
+    }
+    Ok(KeywordPage {
+        exhausted,
+        matches: page,
+    })
+}
+
+/// Share the keyword-search pipeline between the main list and the background
+/// quick-window query. `search_favorites_first` is passed explicitly because
+/// the background task cannot read `AppState`.
+fn load_keyword_filtered_items_impl(
+    db: &Database,
+    filters: &ClipboardFilters,
+    result_limit: usize,
+    order_by: &'static str,
+    filter_foreign_paths: bool,
+    search_favorites_first: bool,
+) -> rusqlite::Result<Vec<ClipboardItem>> {
+    let keywords = filters.keyword_terms();
+    if keywords.is_empty() {
+        return db.load_filtered_with_tags(filters, result_limit, order_by);
+    }
+    let terms = crate::core::search::normalize_terms(&keywords);
+    if terms.len() != keywords.len() {
+        return Ok(Vec::new());
+    }
+
+    let scan_limit = result_limit
+        .saturating_mul(KEYWORD_SEARCH_SCAN_MULTIPLIER)
+        .clamp(KEYWORD_SEARCH_MIN_SCAN_LIMIT, KEYWORD_SEARCH_MAX_SCAN_LIMIT);
+    let prioritize = search_favorites_first && !filters.is_favorites_active();
+
+    if !prioritize {
+        let mut matches = Vec::new();
+        let mut offset = 0;
+        while offset < scan_limit && matches.len() < result_limit {
+            let page_limit = KEYWORD_SEARCH_PAGE_SIZE.min(scan_limit - offset);
+            let page = load_keyword_page_impl(
+                db,
+                filters,
+                &terms,
+                page_limit,
+                offset,
+                order_by,
+                filter_foreign_paths,
+            )?;
+            if page.exhausted {
+                break;
+            }
+            matches.extend(page.matches.into_iter().take(result_limit - matches.len()));
+            if page_limit < KEYWORD_SEARCH_PAGE_SIZE {
+                break;
+            }
+            offset += page_limit;
+        }
+        db.fill_source_app_icons(&mut matches)?;
+        return Ok(matches);
+    }
+
+    let mut favorite_matches = Vec::new();
+    let mut regular_matches = Vec::new();
+    let mut offset = 0;
+    'pages: while offset < scan_limit && favorite_matches.len() < result_limit {
+        let page_limit = KEYWORD_SEARCH_PAGE_SIZE.min(scan_limit - offset);
+        let page = load_keyword_page_impl(
+            db,
+            filters,
+            &terms,
+            page_limit,
+            offset,
+            order_by,
+            filter_foreign_paths,
+        )?;
+        if page.exhausted {
+            break;
+        }
+        for item in page.matches {
+            if item.is_favorite {
+                if favorite_matches.len() < result_limit {
+                    favorite_matches.push(item);
+                }
+            } else if regular_matches.len() < result_limit {
+                regular_matches.push(item);
+            }
+            if favorite_matches.len() >= result_limit {
+                break 'pages;
+            }
+        }
+        if page_limit < KEYWORD_SEARCH_PAGE_SIZE {
+            break;
+        }
+        offset += page_limit;
+    }
+
+    favorite_matches.extend(regular_matches);
+    favorite_matches.sort_by_key(|item| std::cmp::Reverse(item.pinned));
+    favorite_matches.truncate(result_limit);
+    db.fill_source_app_icons(&mut favorite_matches)?;
+    Ok(favorite_matches)
+}
+
+/// Build the quick popup's page from an already-owned query.
+pub(crate) fn load_quick_items(
+    db: &Database,
+    query: &QuickQuery,
+) -> rusqlite::Result<Vec<ClipboardItem>> {
+    let mut filters = query.filters.clone();
+    filters.set_keyword(&query.keyword);
+    filters.clear_hotkeys_only();
+    if filters.has_keyword() {
+        load_keyword_filtered_items_impl(
+            db,
+            &filters,
+            query.limit,
+            query.order_by,
+            query.filter_foreign_paths,
+            query.search_favorites_first,
+        )
+    } else {
+        let mut items = db.load_filtered_list_with_tags(&filters, query.limit, query.order_by)?;
+        if query.filter_foreign_paths {
+            items.retain(|item| {
+                item.meta_type != "path" || crate::core::types::path_is_native(&item.full_text)
+            });
+        }
+        Ok(items)
+    }
+}
+
 /// Keep database order for new tags, appended after explicitly ordered tags.
 fn sort_tags(tags: &mut [TagInfo], order: &[String]) {
     let positions: std::collections::HashMap<&str, usize> = order
@@ -627,6 +793,7 @@ impl AppState {
             quick_filters: ClipboardFilters::default(),
             quick_items: Vec::new(),
             quick_keyword: String::new(),
+            quick_revision: 0,
             quick_window_visible: false,
             preview_window_open: false,
             alt_pressed: false,
@@ -904,30 +1071,52 @@ impl AppState {
     /// The popup has its own keyword and no hotkeys-only control. Keyword
     /// searches use the same full-content paginated query as the main list.
     fn load_quick_items(&self) -> Vec<ClipboardItem> {
-        let mut filters = self.quick_filters().clone();
-        filters.set_keyword(&self.quick_keyword);
-        filters.clear_hotkeys_only();
-        let result = if filters.has_keyword() {
-            self.load_keyword_filtered_items(&filters)
-        } else {
-            self.db
-                .load_filtered_list_with_tags(&filters, self.query_limit(), self.order_by())
-        };
-        match result {
-            Ok(mut items) => {
-                if self.settings.filter_foreign_paths {
-                    items.retain(|item| {
-                        item.meta_type != "path"
-                            || crate::core::types::path_is_native(&item.full_text)
-                    });
-                }
-                items
-            }
+        match load_quick_items(&self.db, &self.quick_query_snapshot()) {
+            Ok(items) => items,
             Err(e) => {
                 log::error!("Failed to reload quick window items: {e}");
                 Vec::new()
             }
         }
+    }
+
+    /// Owned snapshot the background quick-window query can move off-thread.
+    pub(crate) fn quick_query_snapshot(&self) -> QuickQuery {
+        QuickQuery {
+            filters: self.quick_filters().clone(),
+            keyword: self.quick_keyword.clone(),
+            limit: quick_query_limit_for(self.settings.max_items),
+            order_by: self.order_by(),
+            filter_foreign_paths: self.settings.filter_foreign_paths,
+            search_favorites_first: self.settings.search_favorites_first,
+            revision: self.quick_revision,
+        }
+    }
+
+    /// Database path for a short-lived background job connection.
+    pub(crate) fn db_path_for_job(&self) -> String {
+        self.settings
+            .resolve_db_path()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Replace the popup page after a background query completed.
+    ///
+    /// The caller (view) already checked the query generation; this only
+    /// commits the result so the next render sees the new keyword and rows.
+    pub(crate) fn apply_quick_items(
+        &mut self,
+        revision: u64,
+        keyword: String,
+        items: Vec<ClipboardItem>,
+    ) -> bool {
+        if self.quick_revision != revision {
+            return false;
+        }
+        self.quick_keyword = keyword;
+        self.quick_items = items;
+        true
     }
 
     /// Update the popup query independently of the main search box.
@@ -936,6 +1125,7 @@ impl AppState {
             return;
         }
         self.quick_keyword = keyword.to_string();
+        self.quick_revision = self.quick_revision.wrapping_add(1);
         if !self.quick_items_share_main_list() {
             self.quick_items = self.load_quick_items();
         }
@@ -946,6 +1136,7 @@ impl AppState {
     /// the main list is recomputed; while they are separate only the popup's own
     /// page is, and the main list is left alone.
     fn after_quick_filter_change(&mut self) {
+        self.quick_revision = self.quick_revision.wrapping_add(1);
         if self.quick_filters_independent() {
             self.quick_items = self.load_quick_items();
         } else {
@@ -1097,140 +1288,22 @@ impl AppState {
         &self,
         filters: &ClipboardFilters,
     ) -> rusqlite::Result<Vec<ClipboardItem>> {
-        let keywords = filters.keyword_terms();
-        if keywords.is_empty() {
-            return self
-                .db
-                .load_filtered_with_tags(filters, self.query_limit(), self.order_by());
-        }
-        // Normalize once per search: the per-row matcher then reuses these
-        // terms for every candidate instead of re-trimming and re-lowercasing
-        // (and, before, re-encoding the pinyin of every field) per term.
-        let terms = crate::core::search::normalize_terms(&keywords);
-        if terms.len() != keywords.len() {
-            // An all-whitespace term matches nothing, so the AND never holds.
-            return Ok(Vec::new());
-        }
-
-        let result_limit = self.query_limit();
-        let scan_limit = result_limit
-            .saturating_mul(KEYWORD_SEARCH_SCAN_MULTIPLIER)
-            .clamp(KEYWORD_SEARCH_MIN_SCAN_LIMIT, KEYWORD_SEARCH_MAX_SCAN_LIMIT);
-
-        // Favorites-first only reorders keyword searches. With the favorites-only
-        // filter every result is already a favorite, so the single-bucket path
-        // below stays active and unchanged.
-        let prioritize = self.settings.search_favorites_first && !filters.is_favorites_active();
-
-        if !prioritize {
-            // Single-bucket path (existing behavior): stop as soon as the result
-            // limit is reached, so disabled mode has no performance regression.
-            let mut matches = Vec::new();
-            let mut offset = 0;
-
-            while offset < scan_limit && matches.len() < result_limit {
-                let page_limit = KEYWORD_SEARCH_PAGE_SIZE.min(scan_limit - offset);
-                let page = self.load_keyword_page(filters, &terms, page_limit, offset)?;
-                if page.exhausted {
-                    break;
-                }
-                matches.extend(page.matches.into_iter().take(result_limit - matches.len()));
-                if page_limit < KEYWORD_SEARCH_PAGE_SIZE {
-                    break;
-                }
-                offset += page_limit;
-            }
-
-            // The scan reads text only; the cards still need the icon.
-            self.db.fill_source_app_icons(&mut matches)?;
-            return Ok(matches);
-        }
-
-        // Favorites-first path: keep scanning until the favorite bucket is full,
-        // so older favorite matches are still discovered after the regular bucket
-        // reaches its limit. Both buckets preserve the database time order.
-        let mut favorite_matches = Vec::new();
-        let mut regular_matches = Vec::new();
-        let mut offset = 0;
-
-        'pages: while offset < scan_limit && favorite_matches.len() < result_limit {
-            let page_limit = KEYWORD_SEARCH_PAGE_SIZE.min(scan_limit - offset);
-            let page = self.load_keyword_page(filters, &terms, page_limit, offset)?;
-            if page.exhausted {
-                break;
-            }
-
-            for item in page.matches {
-                if item.is_favorite {
-                    if favorite_matches.len() < result_limit {
-                        favorite_matches.push(item);
-                    }
-                } else if regular_matches.len() < result_limit {
-                    regular_matches.push(item);
-                }
-
-                // Later candidates are older, so once favorites fill the result
-                // limit no later item can enter the final list.
-                if favorite_matches.len() >= result_limit {
-                    break 'pages;
-                }
-            }
-
-            if page_limit < KEYWORD_SEARCH_PAGE_SIZE {
-                break;
-            }
-            offset += page_limit;
-        }
-
-        favorite_matches.extend(regular_matches);
-        // Favorites-first is the only list order decided outside SQL. Pinned
-        // rows must still lead (the database orders by `pinned DESC, …`), and a
-        // pinned non-favorite would otherwise sink below an unpinned favorite.
-        // `sort_by_key` is stable, so the time order inside each group holds.
-        favorite_matches.sort_by_key(|item| std::cmp::Reverse(item.pinned));
-        favorite_matches.truncate(result_limit);
-        self.db.fill_source_app_icons(&mut favorite_matches)?;
-        Ok(favorite_matches)
+        self.load_keyword_filtered_items_with_limit(filters, self.query_limit())
     }
 
-    /// Load one page of keyword candidates with the shared pagination, foreign
-    /// path filtering, in-memory keyword matching and list preview shrinking
-    /// rules. Both the single-bucket and the favorites-first search paths reuse
-    /// this so their candidate semantics stay in lockstep.
-    ///
-    /// `terms` are already normalized (see [`crate::core::search::normalize_terms`]),
-    /// so every candidate row is matched without re-normalizing them.
-    ///
-    /// `KeywordPage::exhausted` reflects the raw database page, so an
-    /// all-non-matching page advances the scan instead of being mistaken for
-    /// the end of data.
-    fn load_keyword_page(
+    fn load_keyword_filtered_items_with_limit(
         &self,
         filters: &ClipboardFilters,
-        terms: &[String],
-        page_limit: usize,
-        offset: usize,
-    ) -> rusqlite::Result<KeywordPage> {
-        let mut page = self.db.load_filtered_scan_page_with_tags(
+        result_limit: usize,
+    ) -> rusqlite::Result<Vec<ClipboardItem>> {
+        load_keyword_filtered_items_impl(
+            &self.db,
             filters,
-            page_limit,
-            offset,
+            result_limit,
             self.order_by(),
-        )?;
-        let exhausted = page.is_empty();
-        if self.settings.filter_foreign_paths {
-            page.retain(|item| {
-                item.meta_type != "path" || crate::core::types::path_is_native(&item.full_text)
-            });
-        }
-        page.retain(|item| item_matches_normalized_terms(item, terms));
-        for item in &mut page {
-            shrink_item_for_list(item);
-        }
-        Ok(KeywordPage {
-            exhausted,
-            matches: page,
-        })
+            self.settings.filter_foreign_paths,
+            self.settings.search_favorites_first,
+        )
     }
 
     /// Clear all items from memory to free resources while window is hidden.
@@ -1256,6 +1329,7 @@ impl AppState {
         self.quick_window_visible = visible;
         if !visible {
             self.quick_keyword.clear();
+            self.quick_revision = self.quick_revision.wrapping_add(1);
         }
     }
 
@@ -2175,7 +2249,10 @@ impl AppState {
         if self.settings.max_items == 0 {
             200
         } else {
-            (self.settings.max_items as usize)
+            (self
+                .settings
+                .max_items
+                .min(crate::core::settings::MAX_ITEMS_CAP) as usize)
                 .saturating_mul(2)
                 .max(200)
         }
@@ -4496,6 +4573,7 @@ mod tests {
             quick_filters: ClipboardFilters::default(),
             quick_items: Vec::new(),
             quick_keyword: String::new(),
+            quick_revision: 0,
             quick_window_visible: false,
             preview_window_open: false,
             alt_pressed: false,
@@ -8138,5 +8216,57 @@ mod tests {
         assert!(!state.alt_pressed);
         assert!(state.observe_alt(true));
         assert!(state.alt_pressed);
+    }
+
+    #[test]
+    fn quick_query_snapshot_loads_keyword_matches_off_state() {
+        let (mut state, _dirty) = test_state();
+        state
+            .db
+            .upsert(&ClipboardItem::new_text(
+                0,
+                "hello quick query",
+                ContentType::PlainText,
+                None,
+                None,
+            ))
+            .unwrap();
+        state.quick_keyword = "hello".into();
+        let query = state.quick_query_snapshot();
+        let items = load_quick_items(&state.db, &query).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].full_text, "hello quick query");
+        let revision = query.revision;
+        assert!(state.apply_quick_items(revision, "hello".into(), items));
+        state.quick_revision = revision.wrapping_add(1);
+        assert!(!state.apply_quick_items(revision, "hello".into(), Vec::new()));
+    }
+}
+
+/// Quick popup never loads more than this many rows in one query.
+///
+/// The popup builds its page synchronously and does not paginate; `max_items`
+/// is a cleanup policy, not a window size.
+pub(crate) const QUICK_LIST_LIMIT: usize = 1_000;
+
+/// Query limit used by the quick popup, independent of `max_items` beyond
+/// [`QUICK_LIST_LIMIT`]. `max_items == 0` keeps the default first-page size.
+pub(crate) fn quick_query_limit_for(max_items: u32) -> usize {
+    if max_items == 0 {
+        200
+    } else {
+        (max_items as usize).saturating_mul(2).min(QUICK_LIST_LIMIT)
+    }
+}
+
+#[cfg(test)]
+mod quick_limit_tests {
+    use super::quick_query_limit_for;
+
+    #[test]
+    fn quick_query_is_capped_regardless_of_max_items() {
+        assert_eq!(quick_query_limit_for(0), 200);
+        assert_eq!(quick_query_limit_for(5_000), 1_000);
+        assert_eq!(quick_query_limit_for(100_000), 1_000);
     }
 }

@@ -524,6 +524,19 @@ impl Database {
     }
 
     fn prune_oversized_source_icons(&self) -> SqlResult<()> {
+        // Most startups have nothing to clean. The UPDATE would still open a
+        // write transaction for every launch; probe first, then write only
+        // when a matching row exists. The probe is a cheap scan (partial index
+        // material is not worth a schema change), the write is not.
+        let has_oversized: i64 = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clipboard_items
+                           WHERE length(source_app_icon) > ?1 LIMIT 1)",
+            params![SOURCE_APP_ICON_INLINE_LIMIT as i64],
+            |row| row.get(0),
+        )?;
+        if has_oversized == 0 {
+            return Ok(());
+        }
         let changed = self.conn.execute(
             "UPDATE clipboard_items SET source_app_icon = ''
              WHERE length(source_app_icon) > ?1",
@@ -5964,5 +5977,49 @@ mod tests {
                 "head of {head} characters"
             );
         }
+    }
+
+    #[test]
+    fn startup_prune_clears_only_oversized_icons() {
+        let db = Database::open(":memory:").unwrap();
+        let mut huge = ClipboardItem::new_text(
+            0,
+            "huge icon",
+            crate::core::types::ContentType::PlainText,
+            None,
+            None,
+        );
+        huge.source_app_icon = "x".repeat(super::SOURCE_APP_ICON_INLINE_LIMIT + 1);
+        db.upsert(&huge).unwrap();
+        let mut small = ClipboardItem::new_text(
+            0,
+            "small icon",
+            crate::core::types::ContentType::PlainText,
+            None,
+            None,
+        );
+        small.source_app_icon = "x".repeat(16);
+        db.upsert(&small).unwrap();
+
+        db.prune_oversized_source_icons().unwrap();
+
+        let huge_icon: String = db
+            .conn
+            .query_row(
+                "SELECT source_app_icon FROM clipboard_items WHERE full_text = 'huge icon'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let small_icon: String = db
+            .conn
+            .query_row(
+                "SELECT source_app_icon FROM clipboard_items WHERE full_text = 'small icon'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(huge_icon.is_empty());
+        assert_eq!(small_icon.len(), 16);
     }
 }

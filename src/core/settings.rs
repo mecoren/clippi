@@ -2809,3 +2809,28 @@ mod sidebar_geometry_tests {
         assert_eq!(settings.window_geometry_version, 1);
     }
 }
+
+/// Hard ceiling for `max_items` (0 = unlimited).
+///
+/// Beyond this the quick popup's single-page query and the keyword scan grow
+/// with the configured limit, so a typo like `100000000` turns every keystroke
+/// into a full-table scan. 100k is far above any real clipboard history.
+pub const MAX_ITEMS_CAP: u32 = 100_000;
+
+/// Clamp a user-entered / persisted `max_items` value to [`MAX_ITEMS_CAP`].
+pub fn clamp_max_items(value: u32) -> u32 {
+    value.min(MAX_ITEMS_CAP)
+}
+
+#[cfg(test)]
+mod max_items_tests {
+    use super::{clamp_max_items, MAX_ITEMS_CAP};
+
+    #[test]
+    fn max_items_is_clamped_to_the_cap() {
+        assert_eq!(clamp_max_items(200_000), MAX_ITEMS_CAP);
+        assert_eq!(clamp_max_items(MAX_ITEMS_CAP), MAX_ITEMS_CAP);
+        assert_eq!(clamp_max_items(5_000), 5_000);
+        assert_eq!(clamp_max_items(0), 0);
+    }
+}

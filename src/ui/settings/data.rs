@@ -546,7 +546,7 @@ impl SettingsPanel {
     /// Save the max-items value and exit editing mode.
     fn save_max_items(&mut self, cx: &mut Context<Self>) {
         let text = self.max_items_input.read(cx).value().to_string();
-        let n: u32 = text.trim().parse().unwrap_or(0);
+        let n = crate::core::settings::clamp_max_items(text.trim().parse().unwrap_or(0));
         self.state.update(cx, |s, _cx| {
             s.settings.max_items = n;
             s.settings.save();
