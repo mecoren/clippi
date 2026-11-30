@@ -1754,21 +1754,31 @@ impl RenderOnce for ClipboardCard {
         // （Argus 的 Fluent 分层）。强调色的面不铺在卡片本体上，而是作为
         // 叠层淡入，选中与悬停共用同一套过渡。
         let card_face: Rgba = surface;
-        // 悬停/选中过渡（167 ms，Argus 链接卡片同款）：面淡入强调色 12%、
-        // 描边提亮到强调色 55%、顶部 2 px 强调线由 32 px 拉长到 96 px。
-        // 卡片不做位移，悬停只改颜色，避免列表内容随指针上下浮动。
-        let lit = selected || is_hovered;
-        let lit_t = gpui_kit::base::motion::transition(
+        // 选中与悬停是两套独立状态：选中驱动强调描边 + 12% 面色；悬停只叠
+        // 6% 面色、不动描边。共用一套 `lit` 时悬停卡片和选中卡片看起来一样，
+        // 用户无法确认回车/删除会作用到哪一条。
+        let selected_t = gpui_kit::base::motion::transition(
             (
-                ElementId::Name(SharedString::from(format!("card-lit-{}", item.id))),
+                ElementId::NamedInteger("card-selected".into(), item.id.max(0) as u64),
                 "t",
             ),
-            if lit { 1.0_f32 } else { 0.0 },
+            if selected { 1.0_f32 } else { 0.0 },
             motion::transition(cx),
             window,
             cx,
         );
-        let hover_face: Rgba = motion::mix_rgba(surface, accent, 0.12);
+        let hover_t = gpui_kit::base::motion::transition(
+            (
+                ElementId::NamedInteger("card-hover".into(), item.id.max(0) as u64),
+                "t",
+            ),
+            if is_hovered { 1.0_f32 } else { 0.0 },
+            motion::transition(cx),
+            window,
+            cx,
+        );
+        let chrome = card_chrome(selected_t, hover_t);
+        let hover_face: Rgba = motion::mix_rgba(surface, accent, chrome.face_ratio);
 
         let base = div()
             .relative()
@@ -1780,16 +1790,20 @@ impl RenderOnce for ClipboardCard {
             })
             .bg(card_face)
             .border(sc(1.))
-            .border_color(motion::mix(p.stroke, p.accent.opacity(0.55), lit_t))
+            .border_color(motion::mix(
+                p.stroke,
+                p.accent.opacity(0.55),
+                chrome.border_progress,
+            ))
             .rounded(Radius::Card.scaled())
             .flex()
             .flex_col()
             .p(sc(8.))
             .gap(sc(CARD_HEADER_GAP))
-            .when(lit_t > 0.001, |card| {
+            .when(chrome.face_ratio > 0.001, |card| {
                 card.child(
                     // 强调色面只铺一层，不改变卡片自身的透明面。
-                    div().absolute().inset_0().bg(hover_face.opacity(lit_t)),
+                    div().absolute().inset_0().bg(hover_face),
                 )
             });
 
@@ -3249,5 +3263,42 @@ impl RenderOnce for ClipboardCard {
         };
 
         card
+    }
+}
+
+/// Chrome derived from the two independent card states.
+///
+/// Selection must stay visible while the pointer is elsewhere, so it drives
+/// the accent border; hover only adds a faint face tint. Sharing one value for
+/// both made a hovered card indistinguishable from a selected one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CardChrome {
+    face_ratio: f32,
+    border_progress: f32,
+}
+
+fn card_chrome(selected_t: f32, hover_t: f32) -> CardChrome {
+    let selected = selected_t.clamp(0., 1.);
+    let hover = hover_t.clamp(0., 1.);
+    CardChrome {
+        face_ratio: 0.12 * selected + 0.06 * hover,
+        border_progress: selected,
+    }
+}
+
+#[cfg(test)]
+mod card_chrome_tests {
+    use super::card_chrome;
+
+    #[test]
+    fn selected_and_hovered_cards_render_differently() {
+        let selected = card_chrome(1., 0.);
+        let hovered = card_chrome(0., 1.);
+        let both = card_chrome(1., 1.);
+        assert!((selected.face_ratio - 0.12).abs() < 1e-6);
+        assert!((hovered.face_ratio - 0.06).abs() < 1e-6);
+        assert_eq!(hovered.border_progress, 0.);
+        assert!((selected.border_progress - 1.).abs() < 1e-6);
+        assert!((both.face_ratio - 0.18).abs() < 1e-6);
     }
 }
