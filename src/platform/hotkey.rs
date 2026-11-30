@@ -1099,8 +1099,15 @@ impl DesktopHotkeyListener {
         if self.registered && id == self.hotkey.id() {
             Some((HotkeyEvent::Main, self.main_double_press))
         } else if self.takeover_registered && id == self.takeover_hotkey.id() {
-            // 接管绑定是主窗口的第二入口，和主快捷键一样切换窗口。
-            Some((HotkeyEvent::Main, false))
+            // 接管替代的是系统剪贴板面板，语义是「就地粘贴、不打扰前台」，
+            // 所以优先呼出免聚焦的快速窗口：启动器/IDE 的弹窗不会被当成
+            // 「用户点到了别处」而收回。快速窗口不可用（未启用，或在 Clippi
+            // 内被 register_main_only 注销）时退回主窗口，Win+V 始终有响应。
+            if self.quick_registered {
+                Some((HotkeyEvent::Quick, false))
+            } else {
+                Some((HotkeyEvent::Main, false))
+            }
         } else if self.quick_registered && id == self.quick_hotkey.id() {
             Some((HotkeyEvent::Quick, self.quick_double_press))
         } else if self.paste_plain_registered && id == self.paste_plain_hotkey.id() {
@@ -1574,7 +1581,8 @@ impl HotkeyListener for DesktopHotkeyListener {
         } else if !allow_main && self.registered {
             self.unregister();
         }
-        // 接管绑定是主窗口的第二入口，与主快捷键同进同退。
+        // unregister() 会连带注销接管绑定，切回前台模式时补回；Clippi 在前台
+        // 时快速窗口按键已注销，此时接管按键按主窗口的 toggle 语义处理。
         self.restore_takeover_binding();
     }
 
@@ -2819,5 +2827,29 @@ mod special_binding_tests {
         );
         listener.finish_recording();
         assert!(!listener.takeover_registered);
+    }
+
+    #[test]
+    fn takeover_opens_the_quick_window_when_quick_paste_is_enabled() {
+        let mut listener = listener();
+        let takeover = parse_hotkey("Win+V").unwrap();
+        listener.takeover_hotkey = takeover;
+        listener.takeover_registered = true;
+        listener.quick_hotkey = parse_hotkey("Alt+Shift+C").unwrap();
+        listener.quick_enabled = true;
+        listener.quick_registered = true;
+
+        // 接管按键呼出免聚焦的快速窗口，不把前台应用顶掉。
+        assert_eq!(
+            listener.match_binding(takeover.id()),
+            Some((HotkeyEvent::Quick, false))
+        );
+
+        // 快速窗口不可用（未启用 / Clippi 前台模式）时退回主窗口，按键不失效。
+        listener.quick_registered = false;
+        assert_eq!(
+            listener.match_binding(takeover.id()),
+            Some((HotkeyEvent::Main, false))
+        );
     }
 }
