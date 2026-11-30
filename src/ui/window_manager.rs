@@ -3942,8 +3942,10 @@ impl WindowManager {
         } else {
             String::new()
         };
+        let win_v_opens_quick = self.state.read(cx).settings.win_v_opens_quick_window;
         self.hotkey = match create_hotkey_listener(&hotkey_str, &quick_hotkey_str) {
-            Ok(hk) => {
+            Ok(mut hk) => {
+                hk.set_win_v_opens_quick_window(win_v_opens_quick);
                 // If a fallback was used, persist the new hotkey and notify the user.
                 if hk.main_fallback_used() {
                     let actual = hk.actual_main_hotkey().to_string();
@@ -4149,6 +4151,14 @@ impl WindowManager {
     /// Get the current Win+V takeover status.
     pub fn win_v_takeover_status(&self) -> WinVTakeoverStatus {
         self.win_v_takeover_status
+    }
+
+    /// 切换 Win+V 的目标窗口。只更新路由偏好，不重新注册任何绑定；
+    /// 下一次按键即按新目标分发。
+    pub fn set_win_v_opens_quick_window(&mut self, quick: bool) {
+        if let Some(ref mut hk) = self.hotkey {
+            hk.set_win_v_opens_quick_window(quick);
+        }
     }
 
     #[cfg(not(target_os = "windows"))]

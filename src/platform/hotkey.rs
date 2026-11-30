@@ -84,6 +84,9 @@ pub trait HotkeyListener {
     fn set_win_v_takeover(&mut self, _enabled: bool) -> Result<(), String> {
         Ok(())
     }
+    /// Choose whether the Win+V takeover opens the quick window. Only stores
+    /// the preference; the next press is routed accordingly. Platform stubs no-op.
+    fn set_win_v_opens_quick_window(&mut self, _quick: bool) {}
     fn start_recording(&mut self);
     fn finish_recording(&mut self);
     fn is_recording(&self) -> bool;
@@ -939,6 +942,8 @@ struct DesktopHotkeyListener {
     /// Current OS registration state of the takeover binding. False when the
     /// user's main hotkey already equals Win+V and serves both roles.
     takeover_registered: bool,
+    /// Win+V 目标：true = 快速窗口，false = 主窗口（用户设置）。
+    takeover_opens_quick: bool,
     /// Actual main hotkey string (may differ from config if fallback used).
     actual_main_hotkey: String,
     /// Actual quick hotkey string (may differ from config if fallback used).
@@ -1069,6 +1074,7 @@ impl DesktopHotkeyListener {
             takeover_hotkey: HotKey::new(None, global_hotkey::hotkey::Code::F24),
             takeover_enabled: false,
             takeover_registered: false,
+            takeover_opens_quick: true,
             actual_main_hotkey: actual_main.clone(),
             actual_quick_hotkey: actual_quick.clone(),
             main_fallback_used: main_fallback,
@@ -1099,11 +1105,11 @@ impl DesktopHotkeyListener {
         if self.registered && id == self.hotkey.id() {
             Some((HotkeyEvent::Main, self.main_double_press))
         } else if self.takeover_registered && id == self.takeover_hotkey.id() {
-            // 接管替代的是系统剪贴板面板，语义是「就地粘贴、不打扰前台」，
-            // 所以优先呼出免聚焦的快速窗口：启动器/IDE 的弹窗不会被当成
-            // 「用户点到了别处」而收回。快速窗口不可用（未启用，或在 Clippi
-            // 内被 register_main_only 注销）时退回主窗口，Win+V 始终有响应。
-            if self.quick_registered {
+            // 接管替代系统剪贴板面板：默认呼出免聚焦快速窗口（「就地粘贴、
+            // 不打扰前台」，启动器/IDE 的弹窗不会被收回）；用户可在设置里
+            // 改为主窗口。快速窗口不可用（未启用，或在 Clippi 内被
+            // register_main_only 注销）时退回主窗口，Win+V 始终有响应。
+            if self.takeover_opens_quick && self.quick_registered {
                 Some((HotkeyEvent::Quick, false))
             } else {
                 Some((HotkeyEvent::Main, false))
@@ -1413,6 +1419,10 @@ impl HotkeyListener for DesktopHotkeyListener {
         self.register_hotkey(hotkey)?;
         self.takeover_registered = true;
         Ok(())
+    }
+
+    fn set_win_v_opens_quick_window(&mut self, quick: bool) {
+        self.takeover_opens_quick = quick;
     }
 
     fn actual_main_hotkey(&self) -> &str {
@@ -2263,6 +2273,7 @@ mod special_binding_tests {
             takeover_hotkey: HotKey::new(None, Code::F24),
             takeover_enabled: false,
             takeover_registered: false,
+            takeover_opens_quick: true,
             actual_main_hotkey: "Double:Ctrl".to_string(),
             actual_quick_hotkey: String::new(),
             main_fallback_used: false,
@@ -2844,6 +2855,14 @@ mod special_binding_tests {
             listener.match_binding(takeover.id()),
             Some((HotkeyEvent::Quick, false))
         );
+
+        // 用户把 Win+V 目标改成主窗口后，不再走快速窗口。
+        listener.set_win_v_opens_quick_window(false);
+        assert_eq!(
+            listener.match_binding(takeover.id()),
+            Some((HotkeyEvent::Main, false))
+        );
+        listener.set_win_v_opens_quick_window(true);
 
         // 快速窗口不可用（未启用 / Clippi 前台模式）时退回主窗口，按键不失效。
         listener.quick_registered = false;

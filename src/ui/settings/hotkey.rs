@@ -954,10 +954,44 @@ impl SettingsPanel {
         // Alt row), so there is exactly one card with inset hairlines, like every
         // other settings group. ---
         if cfg!(target_os = "windows") {
-            let win_v_rows: Vec<AnyElement> = vec![
-                self.render_win_v_takeover_row(takeover_active, takeover_status, _window, cx),
-                self.render_alt_shortcuts_row(alt_shortcuts_enabled, _window, cx),
-            ];
+            let mut win_v_rows: Vec<AnyElement> =
+                vec![self.render_win_v_takeover_row(takeover_active, takeover_status, _window, cx)];
+            // 接管生效时才需要选择目标窗口；关闭时这一行没有意义。
+            if takeover_active {
+                let opens_quick = self.state.read(cx).settings.win_v_opens_quick_window;
+                let state_target = state.clone();
+                let wm_target = wm.clone();
+                let this_target = this.clone();
+                win_v_rows.push(
+                    self.setting_row_with_tabs(
+                        I18nKey::WinVTargetLabel.text(),
+                        if opens_quick {
+                            I18nKey::WinVTargetDescQuick.text()
+                        } else {
+                            I18nKey::WinVTargetDescMain.text()
+                        },
+                        "settings-win-v-target",
+                        &[
+                            ("quick", I18nKey::WinVTargetQuick.text()),
+                            ("main", I18nKey::WinVTargetMain.text()),
+                        ],
+                        if opens_quick { "quick" } else { "main" },
+                        move |key, _window, _cx| {
+                            let quick = key == "quick";
+                            state_target.update(_cx, |s, _cx| {
+                                s.settings.win_v_opens_quick_window = quick;
+                                s.settings.save();
+                            });
+                            wm_target.update(_cx, |wm, _cx| wm.set_win_v_opens_quick_window(quick));
+                            this_target.update(_cx, |_panel, cx| cx.notify());
+                        },
+                        _window,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            win_v_rows.push(self.render_alt_shortcuts_row(alt_shortcuts_enabled, _window, cx));
             container =
                 container.child(self.settings_group(I18nKey::GroupWinVTakeover.text(), win_v_rows));
         }

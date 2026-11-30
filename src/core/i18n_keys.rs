@@ -771,7 +771,12 @@ define_i18n! {
 
     // ─── Win+V takeover ───
     WinVTakeoverLabel:      ("接管系统剪贴板快捷键", "Take over system clipboard shortcut"),
-    WinVTakeoverDesc:       ("让 Win+V 呼出免聚焦的快速窗口，不打断当前应用；快速窗口未启用时打开主窗口。需注销重启后生效。", "Let Win+V open the non-activating quick window without interrupting the current app; opens the main window when quick paste is off. Requires logoff/restart."),
+    WinVTakeoverDesc:       ("让 Win+V 由 Clippi 响应，可打开快速窗口或主窗口。需注销重启后生效。", "Let Clippi handle Win+V and open the quick or main window. Requires logoff/restart."),
+    WinVTargetLabel:        ("Win+V 打开的窗口", "Win+V opens"),
+    WinVTargetQuick:        ("快速窗口", "Quick window"),
+    WinVTargetMain:         ("主窗口", "Main window"),
+    WinVTargetDescQuick:    ("免聚焦，不打断当前应用；快速窗口未启用时打开主窗口", "Non-activating; opens the main window when quick paste is off"),
+    WinVTargetDescMain:     ("打开完整主窗口，可整理和管理条目", "Open the full main window to manage items"),
     WinVTakeoverConfirmTitle:("接管系统 Win+V？", "Take over system Win+V?"),
     WinVTakeoverConfirmMsg: ("Clippi 将修改 Windows 快捷键设置释放 Win+V。不需要管理员权限。注意：将同时禁用 Win+Ctrl/Shift/Alt+V。需要注销或重启后生效；你自己的快捷键 {0} 始终可用。", "Clippi will modify Windows settings to release Win+V. No admin needed. Note: also disables Win+Ctrl/Shift/Alt+V. Requires logoff/restart. Your own hotkey {0} keeps working."),
     WinVTakeoverRestoreTitle:("恢复 Windows 原生 Win+V？", "Restore system Win+V?"),

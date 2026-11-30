@@ -107,6 +107,11 @@ pub struct AppSettings {
     pub hotkey: String,
     #[serde(default)]
     pub replace_system_win_v: bool,
+    /// Win+V 接管的目标窗口：true = 快速粘贴窗口（免聚焦），false = 主窗口。
+    /// 仅在 Windows 接管开启时生效；快速窗口不可用（未启用 / Clippi 前台）
+    /// 时始终回退主窗口，Win+V 不会失联。默认快速窗口。
+    #[serde(default = "default_true")]
+    pub win_v_opens_quick_window: bool,
     #[serde(default = "default_quick_hotkey")]
     pub quick_hotkey: String,
     #[serde(default)]
@@ -139,9 +144,9 @@ pub struct AppSettings {
     pub saved_window_y: i32,
     #[serde(default = "default_card_height_mode")]
     pub card_height_mode: String, // "low" | "medium" | "high" | "auto"
-    /// 纯文本内容预览：卡片内容区、悬停预览与独立预览窗口只显示原始文本，
-    /// 不做富文本 / 链接 / 颜色等样式还原（EcoPaste 式扁平预览）。默认关闭，
-    /// 保持既有的样式化预览。
+    /// 纯文本内容预览：卡片内容区、悬停预览、独立预览窗口与快速粘贴窗口
+    /// 只显示原始文本，不做富文本 / 链接 / 颜色等样式还原（EcoPaste 式
+    /// 扁平预览）。默认关闭，保持既有的样式化预览。
     #[serde(default)]
     pub plain_content_preview: bool,
     /// Single font-size entry: one multiplier (see `ui::font`) applied to every
@@ -476,6 +481,7 @@ impl Default for AppSettings {
             theme_color: default_theme_color(),
             hotkey: "Alt+V".to_string(),
             replace_system_win_v: false,
+            win_v_opens_quick_window: true,
             quick_hotkey: default_quick_hotkey(),
             quick_hotkey_enabled: false,
             quick_window_sync_filters: default_quick_sync_filters(),
@@ -1758,6 +1764,26 @@ mod tests {
         disabled.confirm_delete = false;
         let loaded: AppSettings = toml::from_str(&toml::to_string(&disabled).unwrap()).unwrap();
         assert!(!loaded.confirm_delete);
+    }
+
+    #[test]
+    fn win_v_target_defaults_to_quick_and_round_trips() {
+        assert!(AppSettings::default().win_v_opens_quick_window);
+
+        // 旧配置没有该字段 → 沿用快速窗口，与引入开关前的行为一致。
+        let mut old = toml::Value::try_from(AppSettings::default()).unwrap();
+        old.as_table_mut()
+            .unwrap()
+            .remove("win_v_opens_quick_window");
+        let mut loaded: AppSettings = old.try_into().unwrap();
+        assert!(loaded.win_v_opens_quick_window);
+
+        for quick in [true, false] {
+            loaded.win_v_opens_quick_window = quick;
+            let saved = toml::to_string(&loaded).unwrap();
+            let restored: AppSettings = toml::from_str(&saved).unwrap();
+            assert_eq!(restored.win_v_opens_quick_window, quick);
+        }
     }
 
     #[test]
