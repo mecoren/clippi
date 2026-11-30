@@ -83,42 +83,80 @@ impl SearchBox {
         let list_for_input = list_view.clone();
         let input_for_read = input.clone();
 
+        // The input engine binds Tab to inline indentation and consumes it
+        // before the root can see the key. Intercept Tab globally for the
+        // window: from the search box, jump straight into the list; elsewhere
+        // continue the normal tab-order walk.
+        let input_focus = input.read(cx).focus_handle(cx);
+        // The input's own focus handle is a tab stop by default; our
+        // interceptor already routes Tab out of the search box, so keeping it
+        // would make the walk bounce straight back into the input.
+        input_focus.clone().tab_stop(false);
+        let list_for_tab = list_view.clone();
+        let list_focus = list_view.read(cx).focus_handle(cx);
+        let tab_interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "tab" {
+                return;
+            }
+            let on_search = window
+                .focused(cx)
+                .map(|h| h == input_focus)
+                .unwrap_or(false);
+            if on_search && !event.keystroke.modifiers.shift {
+                list_for_tab.update(cx, |list, cx| list.focus(window, cx));
+            } else if event.keystroke.modifiers.shift {
+                // The input's tab stop is disabled (see above), so Shift+Tab
+                // from the list must jump back into the search box explicitly.
+                if window.focused(cx).map(|h| h == list_focus).unwrap_or(false) {
+                    input_focus.focus(window, cx);
+                } else {
+                    window.focus_prev(cx);
+                }
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+        });
+
         // Each keystroke bumps the generation; a debounced task only applies
         // its keyword if no newer keystroke superseded it.
         let generation = Arc::new(AtomicU64::new(0));
-        let _subscriptions = vec![cx.subscribe(&input, move |_this, _, ev: &InputEvent, cx| {
-            if !matches!(ev, InputEvent::Change) {
-                return;
-            }
-
-            let my_generation = generation.fetch_add(1, Ordering::SeqCst) + 1;
-            let generation = generation.clone();
-            let keyword = input_for_read.read(cx).value().to_string();
-            let state_for_input = state_for_input.clone();
-            let list_for_input = list_for_input.clone();
-            cx.spawn(async move |_this, cx| {
-                // Trailing-edge debounce: wait for the input to stabilize.
-                cx.background_executor()
-                    .timer(Duration::from_millis(SEARCH_DEBOUNCE_MS))
-                    .await;
-                if generation.load(Ordering::SeqCst) != my_generation {
-                    return; // superseded by a newer keystroke
+        let mut _subscriptions =
+            vec![cx.subscribe(&input, move |_this, _, ev: &InputEvent, cx| {
+                if !matches!(ev, InputEvent::Change) {
+                    return;
                 }
-                // gpui 0.3 起 async 上下文的 `update` 直接返回值（旧版的
-                // fallible 语义已移除），错误分支随之取消。
-                let items = state_for_input.update(cx, |state, _cx| {
-                    state.set_keyword(&keyword);
-                    state.visible_items()
-                });
-                list_for_input.update(cx, |list, cx| {
-                    list.set_items(items, cx);
-                    // Typing a keyword is an explicit reorder intent: when
-                    // favorites-first applies, follow the reorder to the top.
-                    list.select_and_scroll_to_top_if_favorites_first(cx);
-                });
-            })
-            .detach();
-        })];
+
+                let my_generation = generation.fetch_add(1, Ordering::SeqCst) + 1;
+                let generation = generation.clone();
+                let keyword = input_for_read.read(cx).value().to_string();
+                let state_for_input = state_for_input.clone();
+                let list_for_input = list_for_input.clone();
+                cx.spawn(async move |_this, cx| {
+                    // Trailing-edge debounce: wait for the input to stabilize.
+                    cx.background_executor()
+                        .timer(Duration::from_millis(SEARCH_DEBOUNCE_MS))
+                        .await;
+                    if generation.load(Ordering::SeqCst) != my_generation {
+                        return; // superseded by a newer keystroke
+                    }
+                    // gpui 0.3 起 async 上下文的 `update` 直接返回值（旧版的
+                    // fallible 语义已移除），错误分支随之取消。
+                    let items = state_for_input.update(cx, |state, _cx| {
+                        state.set_keyword(&keyword);
+                        state.visible_items()
+                    });
+                    list_for_input.update(cx, |list, cx| {
+                        list.set_items(items, cx);
+                        // Typing a keyword is an explicit reorder intent: when
+                        // favorites-first applies, follow the reorder to the top.
+                        list.select_and_scroll_to_top_if_favorites_first(cx);
+                    });
+                })
+                .detach();
+            })];
+
+        _subscriptions.push(tab_interceptor);
 
         Self {
             input,

@@ -238,7 +238,7 @@ impl RootView {
             list.attach_preview_panel(cx);
             list.focus(window, cx);
         });
-        let titlebar = cx.new(|_cx| Titlebar::new(state.clone(), list_view.clone()));
+        let titlebar = cx.new(|cx| Titlebar::new(state.clone(), list_view.clone(), cx));
         let search_box = cx.new(|cx| SearchBox::new(state.clone(), list_view.clone(), window, cx));
         let filter_bar = cx.new(|_cx| FilterBar::new(state.clone(), list_view.clone()));
         let emoji_panel = cx.new(|cx| EmojiPanel::new(state.clone(), window, cx));
@@ -1622,6 +1622,8 @@ impl Render for RootView {
         let root_settings = self.settings_panel.clone();
 
         div()
+            .id("clippi-root")
+            .role(Role::Group)
             .relative()
             .size_full()
             // An invisible border (not padding) is what insets absolutely
@@ -1666,8 +1668,8 @@ impl Render for RootView {
                 }
             })
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                // --- Alt shortcuts for the visible main-window controls ---
                 let k = ev.keystroke.key.as_str();
+                // --- Alt shortcuts for the visible main-window controls ---
                 if (matches!(k, "d" | "e" | "h" | "t") || matches!(k.chars().next(), Some('1'..='9')))
                     && ev.keystroke.modifiers.alt
                     && root_state.read(cx).settings.alt_shortcuts_enabled
@@ -3601,6 +3603,9 @@ impl RootView {
                     self.list_view.update(cx, |list, cx| list.focus(window, cx));
                 }
             }
+            "settings" => self
+                .settings_panel
+                .update(cx, |panel, cx| panel.focus(window, cx)),
             "emoji" => self
                 .emoji_panel
                 .update(cx, |panel, cx| panel.focus(window, cx)),

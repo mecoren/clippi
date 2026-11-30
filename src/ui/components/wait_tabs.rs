@@ -68,6 +68,16 @@ impl RenderOnce for WaitTabs {
         let p = Palette::current(cx);
         let count = labels.len().max(1);
         let selected = selected.min(count - 1);
+        // One focus stop for the whole strip: arrows move selection, so six
+        // separate tab stops would leave five of them unable to receive keys.
+        let focus_handle = window
+            .use_keyed_state(
+                ElementId::Name(format!("{id}:tabs-focus").into()),
+                cx,
+                |_, cx| cx.focus_handle().tab_stop(true),
+            )
+            .read(cx)
+            .clone();
 
         let position = gpui_kit::base::motion::transition(
             (ElementId::Name(id.clone()), "tabs-thumb"),
@@ -97,12 +107,32 @@ impl RenderOnce for WaitTabs {
             );
 
         let mut track = div()
+            .id(ElementId::Name(format!("{id}:tablist").into()))
+            .role(Role::TabList)
             .relative()
             .h(Ctrl::Btn.scaled())
             .rounded(Radius::Lg.scaled())
             .bg(p.background.blend(p.hover))
             .flex()
             .items_center()
+            .track_focus(&focus_handle)
+            .tab_stop(true)
+            .focus_visible(|style| style.border_2().border_color(p.accent))
+            .on_key_down({
+                let on_select = on_select.clone();
+                move |ev: &KeyDownEvent, window, cx| {
+                    if let Some(target) =
+                        tab_target_index(selected, ev.keystroke.key.as_str(), count)
+                    {
+                        cx.stop_propagation();
+                        if target != selected {
+                            if let Some(handler) = on_select.as_ref() {
+                                handler(target, window, cx);
+                            }
+                        }
+                    }
+                }
+            })
             .child(thumb);
 
         for (index, label) in labels.into_iter().enumerate() {
@@ -112,7 +142,6 @@ impl RenderOnce for WaitTabs {
                 div()
                     .id(ElementId::Name(format!("{id}:tab:{index}").into()))
                     .role(Role::Tab)
-                    .tab_stop(true)
                     .aria_label(label.clone())
                     .relative()
                     .flex_1()
@@ -153,5 +182,36 @@ mod tests {
         let (left, width) = segment_slot(2., 6);
         assert!((left - 1. / 3.).abs() < 1e-6);
         assert!((width - 1. / 6.).abs() < 1e-6);
+    }
+}
+
+/// Keyboard target for the tab strip: one focus stop, arrows move selection.
+fn tab_target_index(active: usize, key: &str, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let last = count - 1;
+    match key {
+        "left" | "up" => Some(active.saturating_sub(1)),
+        "right" | "down" => Some((active + 1).min(last)),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::tab_target_index;
+
+    #[test]
+    fn arrows_move_between_tabs_without_wrapping() {
+        assert_eq!(tab_target_index(2, "left", 6), Some(1));
+        assert_eq!(tab_target_index(2, "right", 6), Some(3));
+        assert_eq!(tab_target_index(0, "left", 6), Some(0));
+        assert_eq!(tab_target_index(5, "right", 6), Some(5));
+        assert_eq!(tab_target_index(3, "home", 6), Some(0));
+        assert_eq!(tab_target_index(3, "end", 6), Some(5));
+        assert_eq!(tab_target_index(3, "enter", 6), None);
     }
 }

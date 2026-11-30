@@ -2,6 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::*;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use crate::core::i18n_keys::I18nKey;
@@ -16,7 +18,7 @@ use super::widgets;
 
 /// Shared hit area and hover treatment for every titlebar action. Call sites
 /// add `.aria_label(...)` so the accessible name matches the tooltip.
-fn titlebar_button(id: &'static str, p: &Palette) -> Stateful<Div> {
+fn titlebar_button(id: &'static str, p: &Palette, focus: &FocusHandle) -> Stateful<Div> {
     let p = *p;
     // 悬停/按下与按钮工厂同源：叠一层 `ink` 遮罩，而不是换一整块灰底。
     let hover_scrim = p.ink.opacity(0.06);
@@ -25,6 +27,8 @@ fn titlebar_button(id: &'static str, p: &Palette) -> Stateful<Div> {
         .id(id)
         .role(Role::Button)
         .tab_stop(true)
+        .track_focus(focus)
+        .focus_visible(|style| style.border_2().border_color(p.accent))
         // 图标动效探针覆盖整枚按钮，宿主必须 relative。
         .relative()
         .size(Ctrl::Input.scaled())
@@ -64,6 +68,12 @@ fn titlebar_logo_image() -> Arc<Image> {
     .clone()
 }
 
+type TitlebarAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+fn is_activation_key(ev: &KeyDownEvent) -> bool {
+    matches!(ev.keystroke.key.as_str(), "enter" | "space")
+}
+
 pub enum TitlebarEvent {
     TogglePin,
     ToggleTransfer,
@@ -74,6 +84,7 @@ pub enum TitlebarEvent {
 pub struct Titlebar {
     state: Entity<AppState>,
     list_view: Entity<ClipboardListView>,
+    button_focus: HashMap<&'static str, FocusHandle>,
     pinned: bool,
     emoji_active: bool,
     alt_shortcuts_available: bool,
@@ -83,10 +94,26 @@ pub struct Titlebar {
 }
 
 impl Titlebar {
-    pub fn new(state: Entity<AppState>, list_view: Entity<ClipboardListView>) -> Self {
+    pub fn new(
+        state: Entity<AppState>,
+        list_view: Entity<ClipboardListView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let button_focus = [
+            "titlebar-emoji",
+            "titlebar-hotkeys-filter",
+            "titlebar-transfer-filter",
+            "titlebar-favorites-filter",
+            "titlebar-pin",
+            "titlebar-settings",
+        ]
+        .into_iter()
+        .map(|id| (id, cx.focus_handle().tab_stop(true)))
+        .collect();
         Self {
             state,
             list_view,
+            button_focus,
             pinned: false,
             emoji_active: false,
             alt_shortcuts_available: false,
@@ -210,6 +237,62 @@ impl Render for Titlebar {
         } else {
             crate::core::frontend::PANEL_RADIUS
         };
+        let focus_emoji = self.button_focus["titlebar-emoji"].clone();
+        let focus_hotkeys = self.button_focus["titlebar-hotkeys-filter"].clone();
+        let focus_transfer = self.button_focus["titlebar-transfer-filter"].clone();
+        let focus_favorites = self.button_focus["titlebar-favorites-filter"].clone();
+        let focus_pin = self.button_focus["titlebar-pin"].clone();
+        let focus_settings = self.button_focus["titlebar-settings"].clone();
+        let emoji_action: TitlebarAction = {
+            let entity = emoji_titlebar.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |_, cx| cx.emit(TitlebarEvent::ToggleEmoji));
+            })
+        };
+        let hotkeys_action: TitlebarAction = {
+            let state = hotkey_state.clone();
+            let list_view = hotkey_list_view.clone();
+            let entity = hotkey_titlebar.clone();
+            Rc::new(move |_window, cx| {
+                let items = state.update(cx, |state, _cx| {
+                    state.toggle_hotkeys_filter();
+                    state.visible_items()
+                });
+                list_view.update(cx, |list, cx| list.set_items(items, cx));
+                entity.update(cx, |_titlebar, cx| cx.notify());
+            })
+        };
+        let transfer_action: TitlebarAction = {
+            let entity = transfer_titlebar.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |_, cx| cx.emit(TitlebarEvent::ToggleTransfer));
+            })
+        };
+        let favorites_action: TitlebarAction = {
+            let state = fav_state.clone();
+            let list_view = fav_list_view.clone();
+            let entity = fav_titlebar.clone();
+            Rc::new(move |_window, cx| {
+                let items = state.update(cx, |state, _cx| {
+                    state.toggle_favorites_filter();
+                    state.visible_items()
+                });
+                list_view.update(cx, |list, cx| list.set_items(items, cx));
+                entity.update(cx, |_titlebar, cx| cx.notify());
+            })
+        };
+        let pin_action: TitlebarAction = {
+            let entity = pin_titlebar.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |_titlebar, cx| cx.emit(TitlebarEvent::TogglePin));
+            })
+        };
+        let settings_action: TitlebarAction = {
+            let entity = settings_titlebar.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |_titlebar, cx| cx.emit(TitlebarEvent::OpenSettings));
+            })
+        };
 
         div()
             .flex()
@@ -268,16 +351,23 @@ impl Render for Titlebar {
                             div()
                                 .relative()
                                 .child(
-                                    titlebar_button("titlebar-emoji", &p)
+                                    titlebar_button("titlebar-emoji", &p, &focus_emoji)
                                         .aria_label(I18nKey::EmojiPanel.text())
                                         .when(emoji_active, |button| button.bg(accent_soft))
                                         .tooltip(|window, cx| {
                                             widgets::tooltip(I18nKey::EmojiPanel.text(), window, cx)
                                         })
-                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                            emoji_titlebar.update(cx, |_, cx| {
-                                                cx.emit(TitlebarEvent::ToggleEmoji)
-                                            });
+                                        .on_key_down({
+                                            let action = emoji_action.clone();
+                                            move |ev: &KeyDownEvent, window, cx| {
+                                                if is_activation_key(ev) {
+                                                    cx.stop_propagation();
+                                                    action(window, cx);
+                                                }
+                                            }
+                                        })
+                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                            emoji_action(window, cx);
                                         })
                                         .child(widgets::icon_moving(
                                             "titlebar-emoji",
@@ -304,7 +394,7 @@ impl Render for Titlebar {
                             div()
                                 .relative()
                                 .child(
-                                    titlebar_button("titlebar-hotkeys-filter", &p)
+                                    titlebar_button("titlebar-hotkeys-filter", &p, &focus_hotkeys)
                                         .aria_label(I18nKey::TitlebarTooltipHotkeys.text())
                                         .tooltip(|window, cx| {
                                             widgets::tooltip(
@@ -313,21 +403,18 @@ impl Render for Titlebar {
                                                 cx,
                                             )
                                         })
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_ev, _window, cx| {
-                                                let items =
-                                                    hotkey_state.update(cx, |state, _cx| {
-                                                        state.toggle_hotkeys_filter();
-                                                        state.visible_items()
-                                                    });
-                                                hotkey_list_view.update(cx, |list, cx| {
-                                                    list.set_items(items, cx)
-                                                });
-                                                hotkey_titlebar
-                                                    .update(cx, |_titlebar, cx| cx.notify());
-                                            },
-                                        )
+                                        .on_key_down({
+                                            let action = hotkeys_action.clone();
+                                            move |ev: &KeyDownEvent, window, cx| {
+                                                if is_activation_key(ev) {
+                                                    cx.stop_propagation();
+                                                    action(window, cx);
+                                                }
+                                            }
+                                        })
+                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                            hotkeys_action(window, cx);
+                                        })
                                         .child(widgets::icon_moving(
                                             "titlebar-hotkeys-filter",
                                             "KeyboardIcon",
@@ -354,33 +441,43 @@ impl Render for Titlebar {
                             div()
                                 .relative()
                                 .child(
-                                    titlebar_button("titlebar-transfer-filter", &p)
-                                        .aria_label(I18nKey::TransferStation.text())
-                                        .tooltip(|window, cx| {
-                                            widgets::tooltip(
-                                                I18nKey::TransferStation.text(),
-                                                window,
-                                                cx,
-                                            )
-                                        })
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_ev, _window, cx| {
-                                                transfer_titlebar.update(cx, |_titlebar, cx| {
-                                                    cx.emit(TitlebarEvent::ToggleTransfer);
-                                                });
-                                            },
+                                    titlebar_button(
+                                        "titlebar-transfer-filter",
+                                        &p,
+                                        &focus_transfer,
+                                    )
+                                    .aria_label(I18nKey::TransferStation.text())
+                                    .tooltip(|window, cx| {
+                                        widgets::tooltip(
+                                            I18nKey::TransferStation.text(),
+                                            window,
+                                            cx,
                                         )
-                                        .child(widgets::icon_moving(
-                                            "titlebar-transfer-filter",
-                                            "CloudIcon",
-                                            IconSize::Md.scaled(),
-                                            if transfer_active { accent } else { text_2 },
-                                        ))
-                                        .child(widgets::icon_probe(
+                                    })
+                                    .on_key_down({
+                                        let action = transfer_action.clone();
+                                        move |ev: &KeyDownEvent, window, cx| {
+                                            if is_activation_key(ev) {
+                                                cx.stop_propagation();
+                                                action(window, cx);
+                                            }
+                                        }
+                                    })
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        transfer_action(window, cx);
+                                    })
+                                    .child(widgets::icon_moving(
+                                        "titlebar-transfer-filter",
+                                        "CloudIcon",
+                                        IconSize::Md.scaled(),
+                                        if transfer_active { accent } else { text_2 },
+                                    ))
+                                    .child(
+                                        widgets::icon_probe(
                                             "titlebar-transfer-filter",
                                             CursorStyle::PointingHand,
-                                        )),
+                                        ),
+                                    ),
                                 )
                                 .when(
                                     self.transfer_shortcut_available
@@ -401,39 +498,43 @@ impl Render for Titlebar {
                             div()
                                 .relative()
                                 .child(
-                                    titlebar_button("titlebar-favorites-filter", &p)
-                                        .aria_label(I18nKey::TitlebarTooltipFavorites.text())
-                                        .tooltip(|window, cx| {
-                                            widgets::tooltip(
-                                                I18nKey::TitlebarTooltipFavorites.text(),
-                                                window,
-                                                cx,
-                                            )
-                                        })
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_ev, _window, cx| {
-                                                let items = fav_state.update(cx, |state, _cx| {
-                                                    state.toggle_favorites_filter();
-                                                    state.visible_items()
-                                                });
-                                                fav_list_view.update(cx, |list, cx| {
-                                                    list.set_items(items, cx)
-                                                });
-                                                fav_titlebar
-                                                    .update(cx, |_titlebar, cx| cx.notify());
-                                            },
+                                    titlebar_button(
+                                        "titlebar-favorites-filter",
+                                        &p,
+                                        &focus_favorites,
+                                    )
+                                    .aria_label(I18nKey::TitlebarTooltipFavorites.text())
+                                    .tooltip(|window, cx| {
+                                        widgets::tooltip(
+                                            I18nKey::TitlebarTooltipFavorites.text(),
+                                            window,
+                                            cx,
                                         )
-                                        .child(widgets::icon_moving(
-                                            "titlebar-favorites-filter",
-                                            "StarIcon",
-                                            IconSize::Md.scaled(),
-                                            if fav_active { fav_color } else { text_2 },
-                                        ))
-                                        .child(widgets::icon_probe(
+                                    })
+                                    .on_key_down({
+                                        let action = favorites_action.clone();
+                                        move |ev: &KeyDownEvent, window, cx| {
+                                            if is_activation_key(ev) {
+                                                cx.stop_propagation();
+                                                action(window, cx);
+                                            }
+                                        }
+                                    })
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        favorites_action(window, cx);
+                                    })
+                                    .child(widgets::icon_moving(
+                                        "titlebar-favorites-filter",
+                                        "StarIcon",
+                                        IconSize::Md.scaled(),
+                                        if fav_active { fav_color } else { text_2 },
+                                    ))
+                                    .child(
+                                        widgets::icon_probe(
                                             "titlebar-favorites-filter",
                                             CursorStyle::PointingHand,
-                                        )),
+                                        ),
+                                    ),
                                 )
                                 .when(
                                     self.alt_shortcuts_available && favorite_hint_progress > 0.001,
@@ -449,7 +550,7 @@ impl Render for Titlebar {
                     })
                     // --- Pin button (28x28) ---
                     .child(
-                        titlebar_button("titlebar-pin", &p)
+                        titlebar_button("titlebar-pin", &p, &focus_pin)
                             .aria_label(if pinned {
                                 I18nKey::TitlebarTooltipUnpin.text()
                             } else {
@@ -463,10 +564,17 @@ impl Render for Titlebar {
                                 };
                                 widgets::tooltip(label, window, cx)
                             })
-                            .on_mouse_down(MouseButton::Left, move |_ev, _window, cx| {
-                                pin_titlebar.update(cx, |_titlebar, cx| {
-                                    cx.emit(TitlebarEvent::TogglePin);
-                                });
+                            .on_key_down({
+                                let action = pin_action.clone();
+                                move |ev: &KeyDownEvent, window, cx| {
+                                    if is_activation_key(ev) {
+                                        cx.stop_propagation();
+                                        action(window, cx);
+                                    }
+                                }
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                pin_action(window, cx);
                             })
                             .child(widgets::icon_moving(
                                 "titlebar-pin",
@@ -481,15 +589,22 @@ impl Render for Titlebar {
                     )
                     // --- Settings button (28x28) ---
                     .child(
-                        titlebar_button("titlebar-settings", &p)
+                        titlebar_button("titlebar-settings", &p, &focus_settings)
                             .aria_label(I18nKey::SettingsTitle.text())
                             .tooltip(|window, cx| {
                                 widgets::tooltip(I18nKey::SettingsTitle.text(), window, cx)
                             })
-                            .on_mouse_down(MouseButton::Left, move |_ev, _window, cx| {
-                                settings_titlebar.update(cx, |_titlebar, cx| {
-                                    cx.emit(TitlebarEvent::OpenSettings);
-                                });
+                            .on_key_down({
+                                let action = settings_action.clone();
+                                move |ev: &KeyDownEvent, window, cx| {
+                                    if is_activation_key(ev) {
+                                        cx.stop_propagation();
+                                        action(window, cx);
+                                    }
+                                }
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                settings_action(window, cx);
                             })
                             .child(widgets::icon_moving(
                                 "titlebar-settings",

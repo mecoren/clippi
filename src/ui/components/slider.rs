@@ -25,6 +25,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
@@ -358,6 +359,14 @@ impl RenderOnce for SteppedSlider {
         let colors = colors.unwrap_or_else(|| SteppedSliderColors::from_palette(&p));
         let count = detents.len().max(1);
         let active = active.min(count - 1);
+        let focus_handle = window
+            .use_keyed_state(
+                ElementId::NamedChild(Arc::new(id.clone()), "slider-focus".into()),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
 
         // Geometry: the labelled stops define the layout — they span the full
         // row (first at the left end, last at the right end) and the unlabelled
@@ -448,6 +457,28 @@ impl RenderOnce for SteppedSlider {
                 .w_full()
                 .h(px(TRACK_BAND + LABEL_BAND))
                 .cursor(CursorStyle::PointingHand)
+                .track_focus(&focus_handle)
+                .tab_stop(true)
+                .role(Role::Slider)
+                .focus_visible(|style| style.border_2().border_color(p.accent))
+                .on_key_down({
+                    let interactive = interactive.clone();
+                    let travel = travel.clone();
+                    move |ev: &KeyDownEvent, window, cx| {
+                        let Some(target) =
+                            slider_target_index(active, ev.keystroke.key.as_str(), count)
+                        else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        if target == active {
+                            return;
+                        }
+                        if let Some(fraction) = travel.get(target).copied() {
+                            interactive(fraction, window, cx);
+                        }
+                    }
+                })
                 .on_mouse_down(MouseButton::Left, {
                     let bounds = bounds.clone();
                     let drag_state = state.clone();
@@ -1015,5 +1046,36 @@ mod tests {
             (value - 0.56).abs() < 1e-6,
             "knob should follow, got {value}"
         );
+    }
+}
+
+/// Keyboard target for the slider: arrows step one detent, Home/End jump.
+fn slider_target_index(active: usize, key: &str, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let last = count - 1;
+    match key {
+        "left" | "down" => Some(active.saturating_sub(1)),
+        "right" | "up" => Some((active + 1).min(last)),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::slider_target_index;
+
+    #[test]
+    fn arrow_keys_step_one_detent() {
+        assert_eq!(slider_target_index(2, "left", 7), Some(1));
+        assert_eq!(slider_target_index(2, "right", 7), Some(3));
+        assert_eq!(slider_target_index(0, "left", 7), Some(0));
+        assert_eq!(slider_target_index(6, "right", 7), Some(6));
+        assert_eq!(slider_target_index(2, "home", 7), Some(0));
+        assert_eq!(slider_target_index(2, "end", 7), Some(6));
+        assert_eq!(slider_target_index(2, "space", 7), None);
     }
 }

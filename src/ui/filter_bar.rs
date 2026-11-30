@@ -8,6 +8,7 @@ use crate::ui::font::fs;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui::{InteractiveElement, StatefulInteractiveElement};
+use std::rc::Rc;
 
 use crate::core::frontend::PANEL_OFFSET_X;
 use crate::core::i18n_keys::I18nKey;
@@ -25,6 +26,8 @@ pub(crate) struct FilterDef {
     pub icon: &'static str,
     pub label_key: I18nKey,
 }
+
+type ChipAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(crate) const FILTER_TYPES: &[FilterDef] = &[
     FilterDef {
@@ -198,6 +201,7 @@ pub(crate) fn source_app_chip_width(bar_width: f32, visible_types: usize, gap: f
 }
 
 /// Source choices and interactions shared by the main and nonactivating quick window.
+#[allow(clippy::too_many_arguments)] // layout + focus handles + activation all belong to one strip
 pub(crate) fn source_app_filter_bar(
     snapshot: &AppState,
     filters: &crate::core::filters::ClipboardFilters,
@@ -205,6 +209,7 @@ pub(crate) fn source_app_filter_bar(
     scroll: &ScrollHandle,
     owner: EntityId,
     layout: super::components::scroll_filter_bar::ScrollFilterLayout<'_>,
+    focus: &[FocusHandle],
     on_select: impl Fn(Option<&str>, &mut App) + 'static,
 ) -> Div {
     let chip_width = layout.chip_width;
@@ -247,6 +252,17 @@ pub(crate) fn source_app_filter_bar(
         let tooltip = SharedString::from(label.clone());
         let on_select = on_select.clone();
         let scroll = scroll.clone();
+        let name_for_activate = name.clone();
+        let activate: ChipAction = {
+            let on_select = on_select.clone();
+            let scroll = scroll.clone();
+            Rc::new(move |_window, cx| {
+                if name_for_activate.is_none() {
+                    scroll.set_offset(Point::default());
+                }
+                on_select(name_for_activate.as_deref(), cx);
+            })
+        };
         choices_ui.push(
             super::components::scroll_filter_bar::scroll_filter_chip(
                 ("source-app", index),
@@ -260,12 +276,20 @@ pub(crate) fn source_app_filter_bar(
             .text_size(typography::font(type_role::BODY))
             .text_color(if active { p.accent } else { p.ink_2 })
             .tooltip(move |window, cx| widgets::tooltip(tooltip.clone(), window, cx))
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                cx.stop_propagation();
-                if name.is_none() {
-                    scroll.set_offset(Point::default());
+            .track_focus(&focus[index])
+            .focus_visible(|style| style.border_2().border_color(p.accent))
+            .on_key_down({
+                let activate = activate.clone();
+                move |ev: &KeyDownEvent, window, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        activate(window, cx);
+                    }
                 }
-                on_select(name.as_deref(), cx);
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                activate(window, cx);
             })
             .child(widgets::icon_probe(
                 format!("source-app:{index}"),
@@ -340,10 +364,29 @@ impl FilterBar {
         }
     }
 
-    fn source_bar(&self, chip_width: f32, chip_gap: f32, cx: &mut Context<Self>) -> Div {
+    fn source_bar(
+        &self,
+        chip_width: f32,
+        chip_gap: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let state = self.state.clone();
         let list = self.list_view.clone();
         let p = Palette::current(cx);
+        let source_count = self.state.read(cx).source_app_names.len();
+        let focus: Vec<FocusHandle> = (0..=source_count)
+            .map(|index| {
+                window
+                    .use_keyed_state(
+                        ElementId::Name(format!("source-app-focus:{index}").into()),
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
         source_app_filter_bar(
             self.state.read(cx),
             &self.state.read(cx).filters,
@@ -355,6 +398,7 @@ impl FilterBar {
                 chip_gap,
                 scroll_left: &self.source_scroll_left,
             },
+            &focus,
             move |name, cx| {
                 let items = state.update(cx, |state, cx| {
                     state.set_source_app_filter(name);
@@ -427,6 +471,36 @@ impl Render for FilterBar {
             TYPE_FILTER_TEXT_GAP
         };
         let chip_width = type_filter_chip_width(bar_width, visible_entries.len(), chip_gap);
+        // Stable per-type focus handles: each chip becomes one tab stop with
+        // Enter/Space activation instead of a dead `tab_stop(true)`.
+        let type_focus: Vec<FocusHandle> = visible_entries
+            .iter()
+            .map(|filter| {
+                window
+                    .use_keyed_state(
+                        ElementId::Name(format!("filter-type-focus:{}", filter.key).into()),
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
+        let tag_focus = window
+            .use_keyed_state(ElementId::Name("filter-tags-focus".into()), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let tag_action: ChipAction = {
+            let this = this.clone();
+            Rc::new(move |_window, cx| {
+                this.update(cx, |bar, cx| {
+                    bar.tag_panel_open = !bar.tag_panel_open;
+                    cx.notify();
+                });
+            })
+        };
         // Identical to `chip_width` whenever at least two types are visible.
         let source_chip_width = source_app_chip_width(bar_width, visible_entries.len(), chip_gap);
 
@@ -495,6 +569,15 @@ impl Render for FilterBar {
                                     // Fixed column width (same one the source row
                                     // uses) instead of `flex_1`: equal fractions
                                     // would round differently and drift the edges.
+                                    let activate: ChipAction = {
+                                        let state = state.clone();
+                                        let list_view = list_view.clone();
+                                        let this = this.clone();
+                                        Rc::new(move |_window, cx| {
+                                            Self::apply_type_filter(&state, &list_view, key, cx);
+                                            this.update(cx, |_bar, cx| cx.notify());
+                                        })
+                                    };
                                     let button =
                                         super::components::scroll_filter_bar::scroll_filter_chip(
                                             ("filter-type", index),
@@ -505,20 +588,30 @@ impl Render for FilterBar {
                                         .relative()
                                         .aria_label(label)
                                         .overflow_hidden()
+                                        .track_focus(&type_focus[index])
+                                        .focus_visible(|style| {
+                                            style.border_2().border_color(accent)
+                                        })
                                         .when(icon_only, move |button| {
                                             button.tooltip(move |window, cx| {
                                                 widgets::tooltip(label, window, cx)
                                             })
                                         })
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_ev, _window, cx| {
-                                                Self::apply_type_filter(
-                                                    &state, &list_view, key, cx,
-                                                );
-                                                this.update(cx, |_bar, cx| cx.notify());
-                                            },
-                                        )
+                                        .on_key_down({
+                                            let activate = activate.clone();
+                                            move |ev: &KeyDownEvent, window, cx| {
+                                                if matches!(
+                                                    ev.keystroke.key.as_str(),
+                                                    "enter" | "space"
+                                                ) {
+                                                    cx.stop_propagation();
+                                                    activate(window, cx);
+                                                }
+                                            }
+                                        })
+                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                            activate(window, cx);
+                                        })
                                         .child(widgets::icon_probe(
                                             control,
                                             CursorStyle::PointingHand,
@@ -585,14 +678,19 @@ impl Render for FilterBar {
                                 inactive_button_bg
                             })
                             .cursor(CursorStyle::PointingHand)
-                            .on_mouse_down(MouseButton::Left, {
-                                let this = this.clone();
-                                move |_ev, _window, cx| {
-                                    this.update(cx, |bar, cx| {
-                                        bar.tag_panel_open = !bar.tag_panel_open;
-                                        cx.notify();
-                                    });
+                            .track_focus(&tag_focus)
+                            .focus_visible(|style| style.border_2().border_color(accent))
+                            .on_key_down({
+                                let action = tag_action.clone();
+                                move |ev: &KeyDownEvent, window, cx| {
+                                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                        cx.stop_propagation();
+                                        action(window, cx);
+                                    }
                                 }
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                tag_action(window, cx);
                             })
                             .child(widgets::icon_moving(
                                 "filter-tags",
@@ -617,7 +715,7 @@ impl Render for FilterBar {
             .gap(px(4.))
             .child(type_bar)
             .when(source_enabled, |bar| {
-                bar.child(self.source_bar(source_chip_width, chip_gap, cx))
+                bar.child(self.source_bar(source_chip_width, chip_gap, window, cx))
             })
             .child(
                 canvas(

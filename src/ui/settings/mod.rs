@@ -47,6 +47,9 @@ use crate::ui::design::typography::{self, type_role};
 use crate::ui::widgets;
 use crate::ui::window_manager::WindowManager;
 
+/// Shared back-button activation used by both mouse and keyboard handlers.
+type BackAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Events emitted by the settings panel.
 pub enum SettingsEvent {
     /// User clicked the back button — return to clipboard view.
@@ -143,6 +146,8 @@ pub struct SettingsPanel {
     pub copy_sound_anim_gen: u64,
     /// Focus handle for keyboard events (ESC to go back).
     focus_handle: FocusHandle,
+    /// Focus handle for the back button so Tab/Enter can leave the settings page.
+    back_focus: FocusHandle,
 
     // ── Config sync ──
     /// Selected backend ID for config sync (defaults to first available).
@@ -249,6 +254,7 @@ impl SettingsPanel {
             backend_collapse_states: HashMap::new(),
             page_entrance: widgets::PageEntrance::settled(),
             focus_handle: cx.focus_handle(),
+            back_focus: cx.focus_handle().tab_stop(true),
             backend_panel,
             changelog_open: false,
             changelog_detail: None,
@@ -552,8 +558,25 @@ impl Render for SettingsPanel {
         let p = self.palette;
         let this = cx.entity().clone();
         let focus_handle = self.focus_handle.clone();
+        let back_focus = self.back_focus.clone();
+        let go_back: BackAction = Rc::new({
+            let this = this.clone();
+            move |_window, cx| {
+                this.update(cx, |panel, cx| {
+                    // The changelog is a sub-page: the same arrow first returns to
+                    // the version tab before leaving settings.
+                    if panel.changelog_open {
+                        panel.close_changelog(cx);
+                    } else {
+                        cx.emit(SettingsEvent::Back);
+                    }
+                });
+            }
+        });
 
         div()
+            .id("clippi-settings")
+            .role(Role::Group)
             .flex()
             .flex_col()
             .flex_1()
@@ -575,6 +598,12 @@ impl Render for SettingsPanel {
                     // --- Back button (28x28, Lucide) ---
                     .child(
                         div()
+                            .id("clippi-settings-back")
+                            .role(Role::Button)
+                            .aria_label(I18nKey::SettingsBack.text())
+                            .tab_stop(true)
+                            .track_focus(&back_focus)
+                            .focus_visible(|style| style.border_2().border_color(p.accent))
                             .relative()
                             .w(Ctrl::Input.scaled())
                             .h(Ctrl::Input.scaled())
@@ -585,17 +614,19 @@ impl Render for SettingsPanel {
                             .cursor(CursorStyle::PointingHand)
                             .hover(move |style| style.bg(p.ink.opacity(0.06)))
                             .on_mouse_down(MouseButton::Left, {
-                                let this = this.clone();
-                                move |_ev, _window, cx| {
-                                    this.update(cx, |panel, cx| {
-                                        // The changelog is a sub-page: the same
-                                        // arrow first returns to the version tab.
-                                        if panel.changelog_open {
-                                            panel.close_changelog(cx);
-                                        } else {
-                                            cx.emit(SettingsEvent::Back);
-                                        }
-                                    });
+                                let go_back = go_back.clone();
+                                move |_ev, window, cx| {
+                                    cx.stop_propagation();
+                                    go_back(window, cx);
+                                }
+                            })
+                            .on_key_down({
+                                let go_back = go_back.clone();
+                                move |ev: &KeyDownEvent, window, cx| {
+                                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                        cx.stop_propagation();
+                                        go_back(window, cx);
+                                    }
                                 }
                             })
                             .child(widgets::icon_moving(
@@ -733,6 +764,12 @@ impl Render for SettingsPanel {
 // --- Reusable control helpers ---
 
 impl SettingsPanel {
+    /// Focus the back button when the settings page opens, so Tab starts from
+    /// the page's first control instead of the window root.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.back_focus.focus(window, cx);
+    }
+
     /// 卡片展开/收起这类高度与不透明度的帧间过渡（时长与曲线取动效令牌）。
     fn transition_f32(
         window: &mut Window,

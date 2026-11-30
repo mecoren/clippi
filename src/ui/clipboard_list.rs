@@ -597,7 +597,7 @@ impl ClipboardListView {
             wheel_scroll,
             filter_signature: String::new(),
             restore_scroll_to_latest: true,
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             selected_ids: Vec::new(),
             selected_index: None,
             anchor_index: None,
@@ -1114,6 +1114,12 @@ impl ClipboardListView {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus_handle.focus(window, cx);
+    }
+
+    /// The list's focus handle, so callers can route keys back into it or
+    /// recognize when it owns focus without touching private state.
+    pub fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 
     fn select_index(
