@@ -907,6 +907,7 @@ impl QuickPasteView {
         let p = Palette::current(cx);
         let state = self.state.read(cx);
         let auto_fetch_title = state.settings.auto_fetch_url_title;
+        let plain_content_preview = state.settings.plain_content_preview;
         let items = state.quick_items();
 
         // 先过滤再分页：`slot` 始终是当前视口内的 0..4，数字徽标显示 slot + 1。
@@ -980,7 +981,7 @@ impl QuickPasteView {
                 } else {
                     None
                 };
-                let styled_first_line = styled_preview(item);
+                let styled_first_line = styled_preview(item, plain_content_preview);
                 (
                     slot,
                     item.id,
@@ -2300,8 +2301,15 @@ fn type_icon(item: &ClipboardItem) -> &'static str {
 /// Split preview into (label, optional_subtitle) for rich display.
 /// URL: (site/domain, page title or path)  Path: (leaf, full path)
 /// Extract the first line of styled HTML for quick-window preview.
-/// Returns `None` when the item has no styled HTML → falls back to plain text.
-fn styled_preview(item: &ClipboardItem) -> Option<Vec<rich_preview::StyledHtmlSpan>> {
+/// Returns `None` when the item has no styled HTML, or when 「纯文本内容预览」
+/// is on → falls back to plain text, matching the main window's cards.
+fn styled_preview(
+    item: &ClipboardItem,
+    plain_content_preview: bool,
+) -> Option<Vec<rich_preview::StyledHtmlSpan>> {
+    if plain_content_preview {
+        return None;
+    }
     let rich = RichData::from_json(&item.rich_data);
     let html = rich.html.as_deref()?;
     if html.trim().is_empty() {
@@ -2496,7 +2504,7 @@ mod tests {
     use super::{
         collect_quick_item_indices, compute_alt_modes, is_quick_item_available,
         normalize_quick_selection, quick_item_available_by_id, shows_note_preview,
-        snapshot_selected_id, VISIBLE_ROWS,
+        snapshot_selected_id, styled_preview, VISIBLE_ROWS,
     };
     use crate::core::types::FileInfo;
     use crate::core::types::{ClipboardItem, ContentType, FileData, RichData};
@@ -2591,6 +2599,23 @@ mod tests {
             .enumerate()
             .filter_map(|(slot, &source_index)| items.get(source_index).map(|it| (slot, it.id)))
             .collect()
+    }
+
+    fn styled_rich_item(id: i64) -> ClipboardItem {
+        let rich = RichData {
+            html: Some(r#"<p><span style='color:#ff0000'>styled text</span></p>"#.into()),
+            ..Default::default()
+        };
+        make_item(id, ContentType::RichText, "", "", &rich.to_json())
+    }
+
+    #[test]
+    fn plain_content_preview_hides_the_styled_rich_line() {
+        let item = styled_rich_item(1);
+        // 关闭纯文本预览：保留富文本行内样式（快速窗口原有行为）。
+        assert!(styled_preview(&item, false).is_some());
+        // 开启纯文本预览：不解析富文本样式，回退到纯文本行。
+        assert!(styled_preview(&item, true).is_none());
     }
 
     #[test]
