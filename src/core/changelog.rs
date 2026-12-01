@@ -24,6 +24,7 @@ const VERSION_HEADING: &str = "# Version ";
 /// missing from this table simply show no date — adding a row is all a new
 /// release needs to appear with one in the list.
 const RELEASE_DATES: &[(&str, &str)] = &[
+    ("0.6.2", "2026-12-01"),
     ("0.6.1", "2026-11-30"),
     ("0.6.0", "2026-11-26"),
     ("0.5.9", "2026-11-23"),
