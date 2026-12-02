@@ -45,6 +45,14 @@ const FOCUS_TIMEOUT_MS: u64 = 500;
 const VK_MENU_KEY: u16 = 0x12;
 #[cfg(target_os = "windows")]
 const VK_LWIN_KEY: u16 = 0x5B;
+/// `dwExtraInfo` stamped on every key Clippi injects for the paste.
+///
+/// The quick popup's keyboard hook ignores injected input only with this
+/// stamp: remote-control tools, on-screen keyboards and automation tools
+/// inject ordinary typing with the same `LLKHF_INJECTED` flag, and those
+/// keystrokes have to reach the popup like physical ones.
+#[cfg(target_os = "windows")]
+pub(crate) const PASTE_EXTRA_INFO: usize = 0x434C_5050; // "CLPP"
 
 #[cfg(target_os = "windows")]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,7 +396,7 @@ fn set_key_input(input: &mut INPUT, vk: u16, key_up: bool) {
         wScan: scan_code,
         dwFlags: flags,
         time: 0,
-        dwExtraInfo: 0,
+        dwExtraInfo: PASTE_EXTRA_INFO,
     }
 }
 

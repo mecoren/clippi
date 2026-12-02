@@ -1104,7 +1104,6 @@ impl WindowManager {
             self.handle_quick_key(key, cx);
         }
     }
-
     fn update_quick_type_shortcuts(&self, cx: &Context<Self>) {
         let state = self.state.read(cx);
         let count = if state.settings.alt_shortcuts_enabled {
@@ -4561,6 +4560,17 @@ impl WindowManager {
         // Route keystrokes to the popup for this session. The hook claims the
         // keys the popup owns (navigation, paste, search text) and lets other
         // shortcuts through. Windows also passes through active IME composition.
+        #[cfg(target_os = "windows")]
+        {
+            // Windows removes a low-level hook that overruns
+            // `LowLevelHooksTimeout` without telling the process; the popup
+            // then keeps painting and the mouse keeps working while arrows and
+            // search are dead for the rest of the session. Reinstall per
+            // session so that state cannot outlive one popup.
+            if let Err(error) = keyboard_hook::refresh() {
+                log::warn!("quick paste keyboard hook unavailable: {error}");
+            }
+        }
         #[cfg(target_os = "macos")]
         if !keyboard_hook::is_available() {
             if let Err(error) = keyboard_hook::install() {

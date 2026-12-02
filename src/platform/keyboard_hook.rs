@@ -6,8 +6,9 @@
 //! `WH_KEYBOARD_LL` hook observes keystrokes before any window sees them, claims
 //! the ones that belong to the popup (navigation, paste, digits, plain text,
 //! backspace) and lets unrelated modified shortcuts through. On Windows an
-//! active IME composition also keeps its keys; macOS cannot currently make the
-//! same guarantee for every foreground application.
+//! active IME composition keeps its keys until the search box enters its
+//! text-entry state; macOS cannot currently make the same guarantee for every
+//! foreground application.
 //!
 //! Claimed keys are queued here and drained by the window manager's fast poll on
 //! the GPUI thread; this module never touches GPUI state.
@@ -19,9 +20,12 @@
 //!
 //! The popup never owns an input method or borrows another thread's input
 //! queue. Search characters are translated here; Chinese items can be found
-//! using full pinyin or initials. Windows passes keys through during an active
-//! target composition. Modified shortcuts generally remain with that app,
-//! except for the explicit quick-popup commands.
+//! using full pinyin or initials. Keys belonging to an active composition in
+//! the target application stay with its IME until the search box owns the
+//! input; modified shortcuts generally remain with that app, except for the
+//! explicit quick-popup commands. The Windows hook is reinstalled for every
+//! popup session, because Windows silently drops a low-level hook that overruns
+//! its callback timeout.
 
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicUsize;
@@ -148,12 +152,22 @@ mod windows_impl {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
         GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-        GUITHREADINFO, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG,
+        GUITHREADINFO, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG,
         WH_KEYBOARD_LL, WM_QUIT,
     };
 
     static HOOK: AtomicUsize = AtomicUsize::new(0);
-    static HOOK_THREAD: AtomicUsize = AtomicUsize::new(0);
+    /// Thread id and join handle of the pump that installed `HOOK`. Keeping the
+    /// handle lets a refresh wait for the old pump to finish before the
+    /// replacement goes in, and lets it avoid posting to a thread id that the
+    /// system already reused.
+    type Pump = (u32, std::thread::JoinHandle<()>);
+    static PUMP: OnceLock<Mutex<Option<Pump>>> = OnceLock::new();
+
+    fn pump() -> &'static Mutex<Option<Pump>> {
+        PUMP.get_or_init(|| Mutex::new(None))
+    }
+
     /// Virtual keys whose key-down was claimed, so their key-up is swallowed
     /// too instead of reaching the target window as a stray release.
     static CLAIMED: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
@@ -172,9 +186,9 @@ mod windows_impl {
         if HOOK.load(Ordering::SeqCst) != 0 {
             return Ok(());
         }
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(0);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<u32, String>>(0);
 
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
             // SAFETY: `GetCurrentThreadId` returns a constant thread id, and
             // `SetWindowsHookExW` with `WH_KEYBOARD_LL` and a null module handle
             // installs a desktop-wide hook whose callback lives in this binary.
@@ -189,37 +203,76 @@ mod windows_impl {
                 return;
             }
             HOOK.store(hook as usize, Ordering::SeqCst);
-            HOOK_THREAD.store(thread_id as usize, Ordering::SeqCst);
-            let _ = tx.send(Ok(()));
+            let _ = tx.send(Ok(thread_id));
 
             // Low-level hooks are dispatched through the installing thread's
             // message queue, so this thread has to keep pumping. `WM_QUIT`
-            // (posted by `uninstall`) ends the loop.
+            // (posted by `retire_current`) ends the loop.
             let mut message: MSG = unsafe { std::mem::zeroed() };
             // SAFETY: standard blocking message pump; the hook callbacks are
             // delivered while `GetMessageW` waits.
             while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {}
 
-            // SAFETY: `hook` came from `SetWindowsHookExW` above and is removed
-            // exactly once.
+            // SAFETY: `hook` came from `SetWindowsHookExW` above. `retire_current`
+            // may have removed it already, in which case this is a no-op. The
+            // slots belong to the replacement and are not touched from here.
             unsafe { UnhookWindowsHookEx(hook) };
-            HOOK.store(0, Ordering::SeqCst);
-            HOOK_THREAD.store(0, Ordering::SeqCst);
         });
 
         match rx.recv() {
-            Ok(result) => result,
-            Err(_) => Err("keyboard hook thread exited before installing".to_string()),
+            Ok(Ok(thread_id)) => {
+                if let Ok(mut slot) = pump().lock() {
+                    *slot = Some((thread_id, worker));
+                }
+                Ok(())
+            }
+            Ok(Err(error)) => {
+                let _ = worker.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = worker.join();
+                Err("keyboard hook thread exited before installing".to_string())
+            }
         }
     }
 
-    pub fn uninstall() {
-        let thread_id = HOOK_THREAD.load(Ordering::SeqCst) as u32;
-        if thread_id != 0 {
-            // SAFETY: `PostThreadMessageW` only posts `WM_QUIT` to the hook
-            // thread's queue; the thread stays alive until it processes it.
-            unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };
+    /// Remove the current hook and wait until its pump thread has exited.
+    ///
+    /// Waiting is what makes the replacement safe: the old pump clears nothing
+    /// global, but a second hook installed while the old callback can still
+    /// fire would claim every key twice. The thread is asked to quit only while
+    /// it is still running, so a reused thread id never receives `WM_QUIT`.
+    fn retire_current() {
+        let hook = HOOK.swap(0, Ordering::SeqCst) as HHOOK;
+        // SAFETY: the handle came from `SetWindowsHookExW` in this process.
+        if !hook.is_null() {
+            unsafe { UnhookWindowsHookEx(hook) };
         }
+        let previous = pump().lock().ok().and_then(|mut slot| slot.take());
+        if let Some((thread_id, worker)) = previous {
+            if !worker.is_finished() {
+                // SAFETY: the id belongs to a pump thread that is still running.
+                unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };
+            }
+            let _ = worker.join();
+        }
+    }
+
+    /// Reinstall the hook before a popup session.
+    ///
+    /// Windows silently removes a `WH_KEYBOARD_LL` hook whose callback exceeds
+    /// `LowLevelHooksTimeout`, and nothing reports it: the mouse keeps working
+    /// and the caret keeps blinking, but every arrow key and search character
+    /// goes to the application underneath for the rest of the session. Starting
+    /// each session from a fresh hook means that state cannot outlive one popup.
+    pub fn refresh() -> Result<(), String> {
+        retire_current();
+        install()
+    }
+
+    pub fn uninstall() {
+        retire_current();
     }
 
     pub fn is_installed() -> bool {
@@ -265,11 +318,13 @@ mod windows_impl {
 
     /// Whether an input method is composing for the focused window.
     ///
-    /// While a composition is open every key belongs to the IME: pinyin typing
-    /// and — most importantly — digit candidate selection must not be
+    /// While a composition is open the IME keeps the keys it needs: pinyin
+    /// typing and — most importantly — digit candidate selection must not be
     /// intercepted by the popup. Losing that keystroke would silently break the
-    /// user's candidate choice, so the input method always wins over the
-    /// popup's digit shortcuts.
+    /// user's candidate choice, so the input method wins over the popup's digit
+    /// shortcuts. An armed search box never reaches this check: the popup owns
+    /// its characters, and the IMM query itself is not safe to repeat inside a
+    /// low-level hook (see `keyboard_proc`).
     fn ime_is_composing() -> bool {
         let Some(target) = focus_window() else {
             return false;
@@ -400,8 +455,13 @@ mod windows_impl {
         }
         // SAFETY: for `code >= 0` the system passes a `KBDLLHOOKSTRUCT`.
         let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-        // Never touch our own injected input (the paste keystroke).
-        if info.flags & LLKHF_INJECTED != 0 {
+        // Never touch Clippi's own injected paste keystroke. Remote-control
+        // tools, on-screen keyboards and automation inject ordinary typing
+        // with the same flag but without this stamp; dropping those would
+        // leave the popup with a blinking caret and no input.
+        if info.flags & LLKHF_INJECTED != 0
+            && info.dwExtraInfo == crate::platform::paste::PASTE_EXTRA_INFO
+        {
             return pass_through();
         }
         let key_up = info.flags & LLKHF_UP != 0;
@@ -446,9 +506,18 @@ mod windows_impl {
         }
 
         let search_editing = is_search_armed();
-        let ime_composing = ime_is_composing();
-        // `VK_PROCESSKEY` means the IME is already handling this key.
-        if vk == VK_PROCESSKEY || ime_composing {
+        // `VK_PROCESSKEY` means the IME itself owns this key.
+        if vk == VK_PROCESSKEY {
+            return pass_through();
+        }
+        // An armed search box owns its characters, so the input method is not
+        // consulted at all: `ImmGetContext` has to reach into the foreground
+        // application, and one slow answer is enough for Windows to drop the
+        // whole hook (`LowLevelHooksTimeout`) — after which arrows and search
+        // go dead for the rest of the session. While the search box is idle the
+        // input method keeps the keys of a running composition (candidate
+        // digits, candidate navigation and Enter all belong to it).
+        if !search_editing && ime_is_composing() {
             return pass_through();
         }
 
@@ -905,6 +974,15 @@ pub fn install() -> Result<(), String> {
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn install() -> Result<(), String> {
     Ok(())
+}
+
+/// Reinstall the hook before each popup session (Windows only).
+///
+/// Windows drops a low-level hook that misses `LowLevelHooksTimeout` without
+/// telling the process; this makes the next session start from a live hook.
+#[cfg(target_os = "windows")]
+pub fn refresh() -> Result<(), String> {
+    windows_impl::refresh()
 }
 
 #[cfg(target_os = "windows")]

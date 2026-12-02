@@ -524,7 +524,6 @@ impl QuickPasteView {
     /// 中文搜索使用全拼与首字母，例如 `gzjh` 匹配「工作计划」。
     /// 快速窗口不接管系统输入法，任何搜索操作都不获取原生焦点。
     pub fn activate_search(&mut self, cx: &mut Context<Self>) {
-        crate::platform::keyboard_hook::set_search_armed(true);
         self.focus_query(cx);
     }
 
@@ -547,6 +546,9 @@ impl QuickPasteView {
     /// 已经聚焦时只把相位拉回「可见」并按真实文本光标的行为重置节奏，
     /// 不重建任务，避免连续输入时每敲一个字就重启一次闪烁循环。
     fn focus_query(&mut self, cx: &mut Context<Self>) {
+        // 光标出现即代表搜索框接管按键：点击、Tab、自动聚焦和「键入第一个
+        // 字符」四条路径都经过这里，按键归属不会因入口不同而分叉。
+        crate::platform::keyboard_hook::set_search_armed(true);
         if !self.query_focused {
             self.query_focused = true;
             self.start_cursor_blink(cx);
