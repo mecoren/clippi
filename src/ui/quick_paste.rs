@@ -660,7 +660,10 @@ impl QuickPasteView {
         let keyword = self.query.clone();
         let (db_path, query) = {
             let state = self.state.read(cx);
-            (state.db_path_for_job(), state.quick_query_snapshot())
+            (
+                state.db_path_for_job(),
+                state.quick_query_snapshot(&keyword),
+            )
         };
         let revision = query.revision;
         let generation = self.query_debounce_generation;

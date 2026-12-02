@@ -1071,7 +1071,7 @@ impl AppState {
     /// The popup has its own keyword and no hotkeys-only control. Keyword
     /// searches use the same full-content paginated query as the main list.
     fn load_quick_items(&self) -> Vec<ClipboardItem> {
-        match load_quick_items(&self.db, &self.quick_query_snapshot()) {
+        match load_quick_items(&self.db, &self.quick_query_snapshot(&self.quick_keyword)) {
             Ok(items) => items,
             Err(e) => {
                 log::error!("Failed to reload quick window items: {e}");
@@ -1081,10 +1081,16 @@ impl AppState {
     }
 
     /// Owned snapshot the background quick-window query can move off-thread.
-    pub(crate) fn quick_query_snapshot(&self) -> QuickQuery {
+    ///
+    /// The keyword is passed in instead of read from `self.quick_keyword`: the
+    /// background query runs for the text currently in the search box, which is
+    /// committed to the state only after the result comes back. Reading the
+    /// state here would build every page from the previous query and leave the
+    /// list one debounce step behind the box.
+    pub(crate) fn quick_query_snapshot(&self, keyword: &str) -> QuickQuery {
         QuickQuery {
             filters: self.quick_filters().clone(),
-            keyword: self.quick_keyword.clone(),
+            keyword: keyword.to_string(),
             limit: quick_query_limit_for(self.settings.max_items),
             order_by: self.order_by(),
             filter_foreign_paths: self.settings.filter_foreign_paths,
@@ -8231,8 +8237,12 @@ mod tests {
                 None,
             ))
             .unwrap();
-        state.quick_keyword = "hello".into();
-        let query = state.quick_query_snapshot();
+        // The state still holds the previous committed query; the snapshot has
+        // to be built for the text currently in the search box, otherwise every
+        // background page lags one debounce step behind.
+        state.quick_keyword = "stale".into();
+        let query = state.quick_query_snapshot("hello");
+        assert_eq!(query.keyword, "hello");
         let items = load_quick_items(&state.db, &query).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].full_text, "hello quick query");
