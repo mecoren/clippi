@@ -35,6 +35,15 @@ const KEYWORD_SEARCH_SCAN_MULTIPLIER: usize = 8;
 /// future "the window froze while searching" report can be checked against the
 /// log instead of reproduced.
 const KEYWORD_SEARCH_SLOW_LOG: std::time::Duration = std::time::Duration::from_millis(100);
+/// Rich-text HTML payloads larger than this are not stripped for keyword
+/// search when the row has a plain-text copy.
+///
+/// A clipboard capture of a whole document can carry megabytes of Office/WPS
+/// markup whose visible text is already in `full_text`. Re-extracting it on
+/// every keystroke was the single largest cost of a keyword scan; the cap keeps
+/// only inline rich text on the expensive path. Local history measured on
+/// 2026-12-02: 20.1 MB of markup total, 1.7 MB under this cap.
+const KEYWORD_HTML_SEARCH_MAX_BYTES: usize = 64 * 1024;
 /// 主列表首批（以及每次扩容后的目标增量）加载多少行。
 ///
 /// 全量预载让启动随历史长度线性变慢（100 万条实测 5.4 s，其中标签分批
@@ -419,11 +428,23 @@ fn item_matches_normalized_terms(item: &ClipboardItem, terms: &[String]) -> bool
             return true;
         }
         if let Some(source) = html_source {
-            let field = html_field.get_or_insert_with(|| {
-                crate::core::search::TextField::new(html_text::visible_text(source))
-            });
-            if field.matches(term) {
-                return true;
+            // `visible_text` is the dominant per-row cost of a keyword scan
+            // (Office/WPS payloads reach tens of KB, whole captured documents
+            // reach megabytes). A payload is only re-parsed when the term can
+            // appear in the markup at all. Oversized payloads — whole documents
+            // rather than inline rich text — are searched through their
+            // plain-text copy in `full_text` instead of being stripped again on
+            // every keystroke.
+            let searchable = item.full_text.is_empty()
+                || (source.len() <= KEYWORD_HTML_SEARCH_MAX_BYTES
+                    && raw_html_may_contain(source, term));
+            if searchable {
+                let field = html_field.get_or_insert_with(|| {
+                    crate::core::search::TextField::new(html_text::visible_text(source))
+                });
+                if field.matches(term) {
+                    return true;
+                }
             }
         }
         if rich_fields.iter().any(|field| field.matches(term)) {
@@ -434,6 +455,47 @@ fn item_matches_normalized_terms(item: &ClipboardItem, terms: &[String]) -> bool
         }
         tag_fields.iter().any(|field| field.matches(term))
     })
+}
+
+/// Cheap necessary condition before extracting visible text from a rich-text
+/// HTML payload.
+///
+/// ASCII terms are compared byte-wise case-insensitively (UTF-8 continuation
+/// bytes are never ASCII, so this cannot produce a false match); other terms
+/// use the exact substring. The one deliberate gap: an ASCII term could also
+/// match the payload's pinyin forms, but when `full_text` already carries the
+/// same content — the normal capture shape — that hit is found on `full_text`.
+/// Payloads without any plain text still take the exact extraction path.
+fn raw_html_may_contain(markup: &str, term: &str) -> bool {
+    if term.is_ascii() {
+        ascii_case_insensitive_contains(markup.as_bytes(), term.as_bytes())
+    } else {
+        markup.contains(term)
+    }
+}
+
+fn ascii_case_insensitive_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    let first = needle[0].to_ascii_lowercase();
+    let last_start = haystack.len() - needle.len();
+    let mut start = 0usize;
+    while start <= last_start {
+        if haystack[start].to_ascii_lowercase() == first
+            && haystack[start..start + needle.len()]
+                .iter()
+                .zip(needle)
+                .all(|(hay, want)| hay.eq_ignore_ascii_case(want))
+        {
+            return true;
+        }
+        start += 1;
+    }
+    false
 }
 
 fn truncate_chars(text: &mut String, limit: usize) {
@@ -7380,6 +7442,59 @@ mod tests {
         state.reload_items();
 
         assert_eq!(state.items.len(), 1);
+    }
+
+    #[test]
+    fn raw_html_prefilter_is_case_insensitive_and_conservative() {
+        let markup = r#"<div><span style="color:#ff00aa">API Key</span></div>"#;
+        // The term may be cased differently in the payload.
+        assert!(raw_html_may_contain(markup, "api"));
+        assert!(raw_html_may_contain(markup, "key"));
+        // A term that is not in the raw markup cannot be in the visible text.
+        assert!(!raw_html_may_contain(markup, "zzz"));
+        // Non-ASCII terms take the exact substring path.
+        assert!(raw_html_may_contain("<p>富文本命中</p>", "富文本"));
+        assert!(!raw_html_may_contain("<p>富文本命中</p>", "不存在"));
+
+        assert!(ascii_case_insensitive_contains(b"AbC", b"bc"));
+        assert!(!ascii_case_insensitive_contains(b"AbC", b"bd"));
+        assert!(!ascii_case_insensitive_contains(b"a", b"ab"));
+        assert!(ascii_case_insensitive_contains(b"a", b""));
+    }
+
+    #[test]
+    fn keyword_search_searches_oversized_html_through_full_text_only() {
+        let (mut state, _dirty) = test_state();
+        let mut item = make_item(1, ContentType::RichText, false, "plain fallback");
+        let mut html = String::with_capacity(KEYWORD_HTML_SEARCH_MAX_BYTES + 64);
+        html.push_str("<p>");
+        while html.len() <= KEYWORD_HTML_SEARCH_MAX_BYTES {
+            html.push_str("filler ");
+        }
+        html.push_str("uniquemarker</p>");
+        assert!(html.len() > KEYWORD_HTML_SEARCH_MAX_BYTES);
+        item.rich_data = RichData {
+            html: Some(html),
+            ..Default::default()
+        }
+        .to_json();
+        state.db.upsert(&item).unwrap();
+
+        state.filters.set_keyword("uniquemarker");
+        state.reload_items();
+        assert_eq!(
+            state.items.len(),
+            0,
+            "oversized markup is searched via its plain-text copy, not stripped again"
+        );
+
+        state.filters.set_keyword("fallback");
+        state.reload_items();
+        assert_eq!(
+            state.items.len(),
+            1,
+            "the plain-text copy is still searched"
+        );
     }
 
     #[test]
