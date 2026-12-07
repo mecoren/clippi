@@ -143,6 +143,9 @@ git push origin wait
 
 - `README.md` 与 `README_EN.md` 必须同步修改，且改动不要落在 bot 自动刷新的贡献墙段落。
 - 剪贴板内容属于用户敏感数据：禁止写入日志、提交信息、测试夹具或文档示例，测试用自造假数据。
+- 测试截图、UI 自测截图、录屏、性能采样原始文件属于本地调试产物，**禁止提交**。本地截图统一放 `.out/`，`screenshots/`、`.screenshots/`、`docs/ui-redesign/baseline/` 与 `*截图*` / `screenshot-*` 类文件已在 `.gitignore` 中忽略；不要为了「方便查看」把截图塞进 `docs/images/` 或提交历史。
+- 截图/录屏前必须清空剪贴板历史改用自造数据，确认画面不含真实剪贴板条目、文件路径、账号、令牌、聊天记录等隐私。确需入库的文档配图（仅限 `docs/images/`、`assets/`）先人工复核内容再提交。
+- 禁止提交数据库、配置导出、日志、`.env*`、密钥/凭据及任何可能含真实剪贴板内容的文件。发现漏网文件先补 `.gitignore`；若已进入提交历史，先向用户确认再清理历史。
 - 版本号、`RELEASES.md`、`release.yml` / `publish-oss.yml` / `contributors.yml`、`dist-workspace.toml`、`installer.nsi` 由发布流程维护（见第 10 节），非任务要求不要改动。`ci.yml` 是本地校验门禁（见第 8 节），不归发布流程管，改校验规则时改它。
 
 ### 6.8 开关组件与动画（硬约束）
@@ -185,7 +188,7 @@ cargo test
 - 本次改动涉及 UI（新增按钮、菜单项、tooltip、空态、设置项等）时，按 6.2 的「新增功能时的国际化清单」逐项过一遍：文案已登记、动作名与 tooltip 映射同时补齐、中英文都不留空。
 - 推送 `wait`（或向 `wait` 开 PR）会触发 `.github/workflows/ci.yml`：`windows-latest` 上依次跑 `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。它是上面那份校验的远端版本，红了就是没完成；工具链在文件里锁版本（新 stable 会带来新 clippy lint），调整时与本地同步。
 - 合并后执行一次 `git diff --stat wait@{1} wait`，确认改动规模与预期一致，没有意外的大面积回退。
-- 不要提交 `target/`、临时脚本、调试输出。
+- 不要提交 `target/`、临时脚本、调试输出、测试截图/录屏与含真实剪贴板数据的文件（忽略规则见 6.7）。
 
 ### 冒烟验证
 

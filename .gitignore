@@ -33,6 +33,29 @@ docs/POST.md
 
 # 本地自测产物（截图、竞品报告草稿、临时日志）
 .out/
+screenshots/
+.screenshots/
+
+# 临时截图/录屏（可能含真实剪贴板画面），不入库
+*.screenshot.png
+*-screenshot.png
+screenshot-*.png
+screenshot-*.jpg
+Screenshot_*.png
+*截图*.png
+*截图*.jpg
 
 # UI 基准截图与 manifest：本机采集、不入库（需要时重跑 scripts/capture_ui_baseline.ps1）
 docs/ui-redesign/baseline/
+
+# 本地数据导出与凭据（可能含真实剪贴板/账号信息）
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.dump
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.*
