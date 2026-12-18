@@ -749,6 +749,10 @@ pub struct WindowManager {
     /// Flyout spring velocity, shared across retargets so the motion never
     /// restarts while the pointer moves between (or within) cards.
     preview_flyout_spring_velocity: Rc<Cell<[f32; 4]>>,
+    /// In-flight first placement of the flyout window (native window move).
+    /// Kept alive while it runs; dropping cancels a placement that has not
+    /// started yet. See [`Self::place_preview_flyout_deferred`].
+    preview_flyout_place_task: Option<Task<()>>,
     _preview_flyout_closed_subscription: Option<Subscription>,
     // --- Card → flyout connector overlay (click-through) ---
     preview_connector_window: Option<AnyWindowHandle>,
@@ -982,6 +986,7 @@ impl WindowManager {
             preview_flyout_native: None,
             preview_flyout_anim_gen: Rc::new(Cell::new(0)),
             preview_flyout_spring_velocity: Rc::new(Cell::new([0.; 4])),
+            preview_flyout_place_task: None,
             _preview_flyout_closed_subscription: None,
             preview_connector_window: None,
             preview_connector_view: None,
@@ -5272,26 +5277,13 @@ impl WindowManager {
         generation.set(my_generation);
 
         let resting = from == to && self.preview_flyout_spring_velocity.get() == [0.; 4];
-        if !animate || resting || cx.reduce_motion() {
+        // 首次展示（原生窗口还没有画布）或本次直接吸附时，窗口摆放必须回到
+        // 任务体里执行：`SetWindowPos` 会同步派发 WM_MOVE / WM_SIZE /
+        // WM_DISPLAYCHANGE，显示变化的回调会再次借用 App（`AsyncApp::update`），
+        // 在借用内移动原生窗口会 panic（release 偶发闪退）。
+        if !animate || resting || cx.reduce_motion() || attachment.canvas_origin().is_none() {
             self.preview_flyout_spring_velocity.set([0.; 4]);
-            if attachment.place(to) {
-                let origin = attachment.canvas_origin().unwrap_or((to.0, to.1));
-                if let Some(view) = self.preview_flyout_view.clone() {
-                    view.update(cx, |view, cx| {
-                        view.set_card_screen_rect(origin, to, cx);
-                        view.set_anim_size(None, cx);
-                    });
-                }
-                // SetWindowPos ran inside the App borrow, so its re-entrant
-                // bounds callback was skipped; sync the viewport before the
-                // next draw paints the snapped canvas.
-                let _ = cx.update_window(flyout_handle, |_, window, cx| {
-                    window.bounds_changed(cx);
-                });
-            }
-            if let Some(connector) = self.preview_connector_view.clone() {
-                connector.update(cx, |view, cx| view.set_target_rect(to, cx));
-            }
+            self.place_preview_flyout_deferred(to, cx);
             return;
         }
 
@@ -5311,6 +5303,53 @@ impl WindowManager {
         let _ = cx.update_window(flyout_handle, move |_, window, _| {
             window.on_next_frame(move |window, cx| flyout_anim_step(window, cx, anim));
         });
+    }
+
+    /// Move the native flyout window to `to` from a task body.
+    ///
+    /// `SetWindowPos` dispatches WM_MOVE / WM_SIZE / WM_DISPLAYCHANGE
+    /// synchronously. GPUI's display-change callback re-enters
+    /// `AsyncApp::update`, so moving the window while the App is already
+    /// borrowed panics (the release "闪退" case). The connector overlay follows
+    /// the same pattern: native work in the task, view state written back after.
+    fn place_preview_flyout_deferred(
+        &mut self,
+        to: crate::platform::preview_flyout::LogicalRect,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(attachment) = self.preview_flyout_attachment.clone() else {
+            return;
+        };
+        let Some(flyout_handle) = self.preview_flyout_window else {
+            return;
+        };
+        let view = self.preview_flyout_view.clone();
+        let connector = self.preview_connector_view.clone();
+        let generation = self.preview_flyout_anim_gen.clone();
+        let my_generation = generation.get();
+        self.preview_flyout_place_task = Some(cx.spawn(async move |_, cx| {
+            // 排到任务时可能已经隐藏或重定向：这次摆放作废。
+            if generation.get() != my_generation {
+                return;
+            }
+            if !attachment.place(to) {
+                return;
+            }
+            let origin = attachment.canvas_origin().unwrap_or((to.0, to.1));
+            if let Some(view) = view {
+                view.update(cx, |view, cx| {
+                    view.set_card_screen_rect(origin, to, cx);
+                    view.set_anim_size(None, cx);
+                });
+            }
+            if let Some(connector) = connector {
+                connector.update(cx, |view, cx| view.set_target_rect(to, cx));
+            }
+            // 画布是在任务体里才真正显示的，GPUI 缓存的窗口 bounds 需要显式同步。
+            let _ = cx.update_window(flyout_handle, |_, window, cx| {
+                window.bounds_changed(cx);
+            });
+        }));
     }
 
     fn hide_connector(&mut self, cx: &mut Context<Self>) {
@@ -5631,6 +5670,8 @@ impl WindowManager {
         let gen = self.preview_flyout_anim_gen.get().wrapping_add(1);
         self.preview_flyout_anim_gen.set(gen);
         self.preview_flyout_spring_velocity.set([0.; 4]);
+        // 取消尚未执行的首次摆放；已排队的任务看到旧 generation 会直接返回。
+        self.preview_flyout_place_task = None;
     }
 
     fn main_native_handle(&self) -> Option<isize> {
