@@ -6,6 +6,7 @@
 //! （`rune::Runtime`）直接驱动 [`views::view`]。
 
 pub mod actions;
+pub mod runtime;
 pub mod state;
 pub mod theme;
 pub mod ui;
@@ -54,6 +55,13 @@ mod shell_tests {
         rune::App::new(desktop_spec())
             .with_state(test_state())
             .headless_runtime(WINDOW_SIZE, Env::new(system_dark, 2.0))
+    }
+
+    /// 高窗口无头运行时：设置页内容很长，测试里用大视口一次铺开（免去滚动）。
+    fn boot_tall() -> Runtime<State> {
+        rune::App::new(desktop_spec())
+            .with_state(test_state())
+            .headless_runtime((1000.0, 4000.0), Env::new(false, 2.0))
     }
 
     /// 按键在下一帧才应用（与真实事件循环一致）。
@@ -507,6 +515,115 @@ mod shell_tests {
         assert!(rt.find("sidebar-tag-12").is_none());
         rt.click("sidebar-tag-11");
         assert!(rt.state.app.filters.tag_ids.contains(&11));
+    }
+
+    #[test]
+    fn settings_tabs_switch_and_controls_persist() {
+        let mut rt = boot_tall();
+        rt.frame(0.0);
+        rt.click("titlebar-settings");
+        assert_eq!(rt.state.view, View::Settings);
+        rt.frame(0.016);
+        assert!(rt.find("settings-view").is_some());
+        assert!(rt.find("settings-general").is_some());
+        rt.click("settings-tab-1");
+        rt.frame(0.016);
+        assert_eq!(rt.state.ui.settings_tab, 1);
+        assert!(rt.find("settings-clips").is_some());
+        let before = rt.state.app.settings.confirm_delete;
+        rt.click("set-confirm-delete");
+        assert_eq!(rt.state.app.settings.confirm_delete, !before);
+        rt.click("set-confirm-delete");
+        rt.click("settings-tab-0");
+        rt.frame(0.016);
+        rt.click("set-theme-dark");
+        assert_eq!(rt.state.app.settings.theme, "dark");
+        assert!(rt.state.theme.dark, "theme applies immediately");
+        rt.click("set-theme-light");
+        assert!(!rt.state.theme.dark);
+        rt.click("settings-tab-2");
+        rt.frame(0.016);
+        assert!(rt.find("settings-keys").is_some());
+        rt.click("settings-tab-3");
+        rt.frame(0.016);
+        assert!(rt.find("settings-data").is_some());
+        rt.click("settings-tab-4");
+        rt.frame(0.016);
+        assert!(rt.find("settings-sync").is_some());
+        rt.click("backend-add-local-action");
+        assert_eq!(rt.state.app.settings.sync_backends.len(), 1);
+        rt.click("settings-tab-5");
+        rt.frame(0.016);
+        assert!(rt.find("settings-about").is_some());
+        let first_version = clippi_core::core::changelog::versions()[0].version;
+        let key = format!("changelog-{first_version}");
+        rt.click(key.as_str());
+        rt.frame(0.016);
+        assert_eq!(rt.state.ui.changelog_detail.as_deref(), Some(first_version));
+        assert!(rt.find("changelog-detail").is_some());
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert!(rt.state.ui.changelog_detail.is_none());
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert_eq!(rt.state.view, View::Clipboard);
+    }
+
+    #[test]
+    fn clear_data_requires_two_held_confirmations() {
+        let mut rt = boot_tall();
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.open_settings_tab(3);
+        rt.frame(0.0);
+        rt.click("clear-data-open");
+        match &rt.state.ui.panel {
+            Some(crate::state::Panel::Confirm(confirm)) => {
+                assert_eq!(confirm.hold_seconds, 5);
+                assert!(matches!(
+                    confirm.action,
+                    crate::state::ConfirmAction::ClearData { step: 1 }
+                ));
+            }
+            _ => panic!("expected clear data confirm"),
+        }
+        // 冷静期没走完，Enter 不放行。
+        rt.frame(0.1);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Enter));
+        assert!(matches!(
+            rt.state.ui.panel,
+            Some(crate::state::Panel::Confirm(_))
+        ));
+        // 走完第一步冷静期：确认后进入第二步并重新计时（仍是 Confirm）。
+        for _ in 0..30 {
+            rt.frame(0.2);
+        }
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Enter));
+        match &rt.state.ui.panel {
+            Some(crate::state::Panel::Confirm(confirm)) => {
+                assert!(matches!(
+                    confirm.action,
+                    crate::state::ConfirmAction::ClearData { step: 2 }
+                ));
+                assert_eq!(confirm.hold_seconds, 5);
+                assert!(rt.state.ui.hold_left > 0, "second step resets the hold");
+            }
+            _ => panic!("expected step 2 confirm"),
+        }
+    }
+
+    #[test]
+    fn quick_view_keys_navigate_and_escape_returns_to_clipboard() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.view = View::Quick;
+        rt.state.select_single(1);
+        rt.frame(0.0);
+        assert!(rt.find("quick-view").is_some());
+        assert!(rt.find("titlebar").is_none(), "quick view has no titlebar");
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Down));
+        assert_eq!(rt.state.ui.selected_ids, vec![2]);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Up));
+        assert_eq!(rt.state.ui.selected_ids, vec![1]);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert_eq!(rt.state.view, View::Clipboard);
     }
 
     #[test]

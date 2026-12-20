@@ -32,6 +32,8 @@ pub enum View {
     Settings,
     Edit,
     Emoji,
+    /// 快速粘贴模式（在同一窗口内以紧凑布局呈现；由快速热键 / Win+V 接管唤起）。
+    Quick,
     /// 设计令牌预览页（仅无头场景 `gallery` 使用；真实应用不会切到这里）。
     Gallery,
 }
@@ -96,6 +98,16 @@ pub struct UiState {
     pub tag_query: TextEdit,
     /// 传输站视图里选中的条目（按哈希）。
     pub transfer_selected: Vec<String>,
+    /// 设置页当前标签（0 通用 / 1 剪贴板 / 2 快捷键 / 3 数据 / 4 同步 / 5 版本）。
+    pub settings_tab: usize,
+    /// 版本页打开的单条更新日志详情（版本号）。
+    pub changelog_detail: Option<String>,
+    /// 本地备份 / 恢复用的路径输入。
+    pub backup_path: TextEdit,
+    /// 清空数据的三个「包含」选项。
+    pub clear_include_favorites: bool,
+    pub clear_include_tagged: bool,
+    pub clear_include_noted: bool,
     /// 编辑面板会话（打开编辑 / 新建条目时存在）。
     pub edit: Option<EditSession>,
     /// Emoji 面板状态。
@@ -147,8 +159,21 @@ impl Default for EmojiState {
 /// 确认弹窗里的动作（阶段 3：删除；阶段 6 起扩展清空数据 / 恢复备份等）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfirmAction {
-    Delete { ids: Vec<i64> },
-    DeleteTransfer { hashes: Vec<String> },
+    Delete {
+        ids: Vec<i64>,
+    },
+    DeleteTransfer {
+        hashes: Vec<String>,
+    },
+    /// 清空剪贴板历史（两步确认；`step` 1 → 2）。
+    ClearData {
+        step: u8,
+    },
+    /// 从本地备份恢复（两步确认；`step` 1 → 2）。
+    RestoreBackup {
+        path: String,
+        step: u8,
+    },
 }
 
 /// 确认弹窗（冷静期 `hold_seconds > 0` 时倒计时走完前确认钮禁用）。
@@ -200,6 +225,12 @@ impl UiState {
             hold_left: 0,
             tag_query: TextEdit::new(""),
             transfer_selected: Vec::new(),
+            settings_tab: 0,
+            changelog_detail: None,
+            backup_path: TextEdit::new(""),
+            clear_include_favorites: false,
+            clear_include_tagged: false,
+            clear_include_noted: false,
             edit: None,
             emoji: EmojiState::default(),
             preview_id: None,
@@ -222,6 +253,10 @@ pub struct State {
     pub toast: Option<Toast>,
     /// 应用句柄（后台线程把解码结果回填状态用；无头测试里为 `None`）。
     pub handle: Option<AppHandle<State>>,
+    /// 后台服务运行时（剪贴板 / 同步 / 传输站 / 热键 / 托盘 / 更新；无头测试里为 `None`）。
+    pub runtime: Option<Box<crate::runtime::Runtime>>,
+    /// 主窗口当前是否持有焦点（`App::on_focus` 钩子维护，用于失焦自动隐藏）。
+    pub focused: bool,
     /// 图片解码缓存（`setup` 里用 waker 创建）。
     pub images: Option<std::sync::Arc<ImageCache>>,
     thumbs: HashMap<i64, rune::Image>,
@@ -241,6 +276,8 @@ impl State {
             pinned: false,
             toast: None,
             handle: None,
+            runtime: None,
+            focused: false,
             images: None,
             thumbs: HashMap::new(),
             thumb_pending: HashSet::new(),
@@ -513,6 +550,107 @@ impl State {
         }
     }
 
+    /// 打开设置页并切到指定标签。
+    pub fn open_settings_tab(&mut self, tab: usize) {
+        self.ui.settings_tab = tab;
+        self.ui.changelog_detail = None;
+        self.view = View::Settings;
+    }
+
+    /// 设置改动后统一收尾：主题即时生效、运行时重载服务、保存到磁盘。
+    pub fn save_settings(&mut self) {
+        self.app.settings.save();
+        self.refresh_theme();
+        let mut runtime = self.runtime.take();
+        if let Some(rt) = runtime.as_mut() {
+            rt.apply_settings(&self.app.settings, &self.app.items);
+        }
+        self.runtime = runtime;
+    }
+
+    /// 语言切换：立即应用到 i18n 引擎（所有视图下一帧按新语言重绘）、保存、刷新托盘文案。
+    pub fn apply_language_now(&mut self) {
+        apply_language(&self.app.settings);
+        self.app.settings.save();
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.refresh_language();
+        }
+    }
+
+    /// 开始录制全局热键（无运行时 / 无头的环境只做视觉提示）。
+    pub fn request_hotkey_recording(&mut self, slot: u8) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.start_recording(slot);
+        }
+    }
+
+    /// 手动检查更新。
+    pub fn start_update_check(&mut self) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.start_update_check();
+        }
+    }
+
+    /// 下载并准备更新。
+    pub fn start_update_download(&mut self) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.start_update_download();
+        }
+    }
+
+    /// 安装已准备好的更新并退出。
+    pub fn install_update(&mut self) {
+        let mut runtime = self.runtime.take();
+        if let Some(rt) = runtime.as_mut() {
+            rt.install_update(self);
+        }
+        self.runtime = runtime;
+    }
+
+    /// 打开「清空数据」两步确认（第 1 步）。
+    pub fn request_clear_data(&mut self) {
+        let count = self.clearable_count();
+        let title = I18nKey::ConfirmClearDataStep1Title.text().to_owned();
+        let message = I18nKey::ConfirmClearDataMsg.fmt(&[&count.to_string()]);
+        self.open_confirm(Confirm {
+            title,
+            message,
+            confirm_label: I18nKey::DialogStepContinue.text().to_owned(),
+            danger: true,
+            hold_seconds: 5,
+            started_at: None,
+            action: ConfirmAction::ClearData { step: 1 },
+        });
+    }
+
+    /// 当前选项下会被清空的条数。
+    pub fn clearable_count(&self) -> u32 {
+        self.app
+            .db
+            .count_clearable_history(
+                self.ui.clear_include_favorites,
+                self.ui.clear_include_tagged,
+                self.ui.clear_include_noted,
+            )
+            .unwrap_or(0)
+    }
+
+    /// 打开「恢复备份」两步确认（第 1 步）。
+    pub fn request_restore_backup(&mut self, path: String) {
+        let mut message = I18nKey::RestoreConfirmStep1Msg.text().to_owned();
+        message.push_str(&format!("\n· {}", I18nKey::BackupSettings.text()));
+        message.push_str(&format!("\n· {}", I18nKey::BackupData.text()));
+        self.open_confirm(Confirm {
+            title: I18nKey::RestoreConfirmStep1Title.text().to_owned(),
+            message,
+            confirm_label: I18nKey::DialogStepContinue.text().to_owned(),
+            danger: true,
+            hold_seconds: 5,
+            started_at: None,
+            action: ConfirmAction::RestoreBackup { path, step: 1 },
+        })
+    }
+
     /// 切换某个类型筛选在配置里的可见性（阶段 3：点击切换；拖拽排序待后续）。
     pub fn toggle_type_filter_visible(&mut self, key: &str) {
         let settings = &mut self.app.settings;
@@ -752,6 +890,13 @@ pub fn poll(state: &mut State, t: f64, tx: &mut Tx) -> bool {
         state.ui.transfer_selected.clear();
         dirty = true;
     }
+    if state.runtime.is_some() {
+        let mut runtime = state.runtime.take();
+        if let Some(rt) = runtime.as_mut() {
+            dirty |= rt.poll(state, t, tx);
+        }
+        state.runtime = runtime;
+    }
     if state.view == View::Emoji && state.ui.emoji.query.text != state.ui.emoji.applied {
         state.ui.emoji.applied = state.ui.emoji.query.text.clone();
         state.ui.emoji.selected = 0;
@@ -808,6 +953,11 @@ fn panel_key(s: &mut State, key: &KeyEvent) -> bool {
     }
 }
 
+/// 方向键移动选中项（快速模式与运行时热键动作共用）。
+pub fn step_selection(s: &mut State, delta: i64) {
+    move_selection(s, delta);
+}
+
 fn move_selection(s: &mut State, delta: i64) {
     let count = s.app.items.len();
     if count == 0 {
@@ -826,7 +976,8 @@ fn move_selection(s: &mut State, delta: i64) {
     s.select_single(id);
 }
 
-fn paste_selection(s: &mut State, plain: bool, tx: &mut Tx) {
+/// 粘贴当前选中的条目（Enter / Shift+Enter；批量多选时批量粘贴）。
+pub fn paste_selection(s: &mut State, plain: bool, tx: &mut Tx) {
     let ids = s.ui.selected_ids.clone();
     if ids.is_empty() {
         return;
@@ -842,6 +993,7 @@ fn paste_selection(s: &mut State, plain: bool, tx: &mut Tx) {
         };
         actions::dispatch(s, action, Some(ids[0]), tx);
     }
+    crate::runtime::hide_after_paste(s, tx);
 }
 
 fn paste_bitmap_or_default(s: &mut State, tx: &mut Tx) {
@@ -869,8 +1021,8 @@ fn request_delete_selection(s: &mut State) {
     }
 }
 
-/// Esc 链（列表无面板时）：收缩多选 → 清空单选 → 清空搜索（隐藏窗口在阶段 7 接入）。
-fn escape(s: &mut State) {
+/// Esc 链（列表无面板时）：收缩多选 → 清空单选 → 清空搜索 → 隐藏窗口。
+fn escape(s: &mut State, tx: &mut Tx) {
     if s.ui.selected_ids.len() > 1 {
         let first = s.ui.selected_ids[0];
         s.select_single(first);
@@ -882,6 +1034,112 @@ fn escape(s: &mut State) {
     }
     if !s.ui.search.text.is_empty() {
         s.ui.search.replace_text("");
+        return;
+    }
+    let mut runtime = s.runtime.take();
+    if let Some(rt) = runtime.as_mut() {
+        rt.hide_now(tx);
+    }
+    s.runtime = runtime;
+}
+
+/// 快速模式按键：↑↓ 选择、Enter 粘贴、Shift+Enter 纯文本、Ctrl+Enter 位图、Esc 清搜索再收起。
+fn quick_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let cmd = primary_mods(key);
+    if matches!(&key.key, Key::Escape) {
+        if key.mods.shift {
+            return false;
+        }
+        if !s.ui.search.text.is_empty() {
+            s.ui.search.replace_text("");
+            return true;
+        }
+        s.view = View::Clipboard;
+        s.clear_selection();
+        if let Some(runtime) = s.runtime.as_mut() {
+            runtime.hide_now(tx);
+        }
+        return true;
+    }
+    if matches!(&key.key, Key::Enter) {
+        if cmd {
+            if key.mods.shift {
+                if let Some(id) = s.primary_selected() {
+                    let transform = s.app.settings.last_clean_paste_transform();
+                    actions::dispatch(s, Action::CleanPaste(transform), Some(id), tx);
+                }
+                crate::runtime::hide_after_paste(s, tx);
+            } else {
+                paste_bitmap_or_default(s, tx);
+            }
+            crate::runtime::hide_after_paste(s, tx);
+        } else {
+            paste_selection(s, key.mods.shift, tx);
+        }
+        return true;
+    }
+    let alt_only =
+        key.mods.alt && !key.mods.cmd && !key.mods.ctrl && !key.mods.logo && !key.mods.shift;
+    if alt_only {
+        if let Some(ch) = letter(key)
+            && ('1'..='9').contains(&ch)
+        {
+            let slot = (ch as u8 - b'1') as usize;
+            if let Some(type_key) = actions::type_key_at(&s.app.settings, slot) {
+                s.app.toggle_type_filter(type_key);
+                return true;
+            }
+        }
+        return false;
+    }
+    if cmd {
+        if let Some(ch) = letter(key) {
+            match ch {
+                'd' => {
+                    s.app.toggle_favorites_filter();
+                    return true;
+                }
+                'a' => {
+                    s.select_all();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        return false;
+    }
+    match &key.key {
+        Key::Up => {
+            move_selection(s, -1);
+            true
+        }
+        Key::Down => {
+            move_selection(s, 1);
+            true
+        }
+        Key::Delete | Key::Backspace => {
+            request_delete_selection(s);
+            true
+        }
+        Key::Function(2) => {
+            if let Some(id) = s.primary_selected()
+                && let Some(item) = s.app.items.iter().find(|item| item.id == id)
+            {
+                let note = item.note.clone();
+                s.start_note_edit(id, &note);
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// `App::on_focus` 钩子：记录焦点变化（失焦自动隐藏在运行时轮询里判定）。
+pub fn on_focus(state: &mut State, focused: bool, tx: &mut Tx) {
+    if state.focused != focused {
+        state.focused = focused;
+        tx.request_poll();
     }
 }
 
@@ -893,10 +1151,22 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.view == View::Emoji {
         return crate::views::emoji::on_key(s, key, tx);
     }
+    if s.view == View::Quick {
+        return quick_key(s, key, tx);
+    }
     if s.view == View::Edit {
         if matches!(&key.key, Key::Escape) {
             let auto = s.app.settings.edit_auto_save;
             s.close_editor(auto);
+            return true;
+        }
+        return false;
+    }
+    if s.view == View::Settings {
+        if matches!(&key.key, Key::Escape) {
+            if !crate::views::settings::handle_escape(s) {
+                s.view = View::Clipboard;
+            }
             return true;
         }
         return false;
@@ -1008,7 +1278,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match &key.key {
         Key::Escape => {
-            escape(s);
+            escape(s, tx);
             true
         }
         Key::Up => {

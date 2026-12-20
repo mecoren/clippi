@@ -13,13 +13,14 @@ pub mod gallery;
 pub mod list;
 pub mod panels;
 pub mod search_box;
+pub mod settings;
 pub mod sidebar;
 pub mod titlebar;
 pub mod toast;
 pub mod transfer;
 
 use clippi_core::core::i18n_keys::I18nKey;
-use rune::{Cx, El, col, text};
+use rune::{Cx, El, col};
 
 use crate::state::{State, View};
 use crate::theme::{Palette, Typography};
@@ -112,6 +113,44 @@ pub const SCENES: &[Scene] = &[
         s.app.has_transfer_files = true;
         s.app.transfer_entries = transfer::demo_entries();
     }),
+    ("settings", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_settings_tab(0);
+    }),
+    ("settings-clips", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_settings_tab(1);
+    }),
+    ("settings-keys", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_settings_tab(2);
+    }),
+    ("settings-data", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_settings_tab(3);
+    }),
+    ("settings-sync", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_settings_tab(4);
+    }),
+    ("settings-about", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_settings_tab(5);
+    }),
+    ("quick", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items = fixture::demo_items();
+        s.app.total_item_count = s.app.items.len() as u32;
+        s.view = View::Quick;
+        s.select_single(1);
+    }),
     ("empty", |s| {
         s.app.settings.theme = "light".to_owned();
         s.refresh_theme();
@@ -130,18 +169,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = &s.theme.palette;
     let t = &s.theme.typography;
     let window_width = cx.window_width();
-    let mut root = col()
-        .key("root")
-        .w_full()
-        .h_full()
-        .fill(p.air)
-        .child(titlebar::view(s, p, t));
+    let mut root = col().key("root").w_full().h_full().fill(p.air);
+    if s.view != View::Quick {
+        root = root.child(titlebar::view(s, p, t));
+    }
     root = match s.view {
         View::Clipboard => root
             .child(clipboard_view(s, p, t, window_width))
             .child(bottom_bar::view(s, p, t)),
+        View::Quick => root.child(quick_view(s, p, t)),
         View::Gallery => root.child(gallery::view(s)),
-        View::Settings => root.child(stub_view(p, t, I18nKey::SettingsTitle.text())),
+        View::Settings => root.child(settings::view(s, p, t, window_width)),
         View::Edit => root.child(edit::view(s, p, t, window_width)),
         View::Emoji => root.child(emoji::view(s, p, t, window_width)),
     };
@@ -152,6 +190,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(toast::view(s, p, t));
     }
     root
+}
+
+/// 快速粘贴视图：搜索框 + 列表（紧凑布局，无标题栏 / 筛选条 / 底栏）。
+fn quick_view(s: &State, p: &Palette, t: &Typography) -> El {
+    col()
+        .key("quick-view")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(p.air)
+        .pt(6.0)
+        .child(search_box::view(s, p, t))
+        .child(list::view(s, p, t))
 }
 
 fn clipboard_view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> El {
@@ -178,14 +229,4 @@ fn clipboard_view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> 
         view = view.child(strip);
     }
     view.child(list::view(s, p, t))
-}
-
-fn stub_view(p: &Palette, t: &Typography, title: &str) -> El {
-    col()
-        .key("view-stub")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .center()
-        .child(text(title.to_owned()).font(t.title).color(p.titanium))
 }

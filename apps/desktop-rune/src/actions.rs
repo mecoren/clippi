@@ -839,6 +839,98 @@ pub fn run_confirm(s: &mut State, action: &ConfirmAction) {
             s.app.delete_transfer_entries(hashes);
             s.ui.transfer_selected.retain(|hash| !hashes.contains(hash));
         }
+        ConfirmAction::ClearData { step } => clear_data_step(s, *step),
+        ConfirmAction::RestoreBackup { path, step } => restore_backup_step(s, path, *step),
+    }
+}
+
+/// 清空数据两步确认：第 1 步重新弹出第 2 步（重置冷静期），第 2 步执行清空 + 缓存维护。
+fn clear_data_step(s: &mut State, step: u8) {
+    if step < 2 {
+        let count = s.clearable_count();
+        let title = I18nKey::ConfirmClearDataStep2Title.text().to_owned();
+        let message = I18nKey::ConfirmClearDataStep2Msg.fmt(&[&count.to_string()]);
+        s.open_confirm(Confirm {
+            title,
+            message,
+            confirm_label: I18nKey::BtnClearData.text().to_owned(),
+            danger: true,
+            hold_seconds: 5,
+            started_at: None,
+            action: ConfirmAction::ClearData { step: 2 },
+        });
+        return;
+    }
+    let fav = s.ui.clear_include_favorites;
+    let tagged = s.ui.clear_include_tagged;
+    let noted = s.ui.clear_include_noted;
+    let device = s.app.settings.sync_device_name.clone();
+    match s
+        .app
+        .db
+        .clear_clipboard_history(&device, fav, tagged, noted)
+    {
+        Ok(result) => {
+            let _ = clippi_core::core::cache_cleanup::run_cache_maintenance(&s.app.db);
+            s.app.reload_items();
+            s.clear_selection();
+            let message = if result.deleted_items == 0 {
+                I18nKey::ToastClearDataEmpty.text().to_owned()
+            } else {
+                I18nKey::ToastClearDataDone.fmt(&[&result.deleted_items.to_string()])
+            };
+            s.show_toast(message, false);
+        }
+        Err(error) => {
+            log::error!("clear data failed: {error}");
+            s.show_toast(I18nKey::ErrDataOp.text(), true);
+        }
+    }
+}
+
+/// 从本地备份恢复：第 1 步弹第 2 步（重置冷静期）；第 2 步恢复设置/数据并重启。
+fn restore_backup_step(s: &mut State, path: &str, step: u8) {
+    if step < 2 {
+        s.open_confirm(Confirm {
+            title: I18nKey::RestoreConfirmStep2Title.text().to_owned(),
+            message: I18nKey::RestoreConfirmStep2Msg.text().to_owned(),
+            confirm_label: I18nKey::RestoreConfirmFinalLabel.text().to_owned(),
+            danger: true,
+            hold_seconds: 5,
+            started_at: None,
+            action: ConfirmAction::RestoreBackup {
+                path: path.to_owned(),
+                step: 2,
+            },
+        });
+        return;
+    }
+    let restored = (|| -> Result<clippi_core::core::settings::AppSettings, String> {
+        let prepared = clippi_core::core::backup::prepare_restore(std::path::Path::new(path))?;
+        let contents = prepared.contents();
+        let current = s.app.settings.clone();
+        let merged = prepared.restore(&current, contents)?;
+        merged.save_atomic_to(&clippi_core::core::paths::config_path())?;
+        Ok(merged)
+    })();
+    match restored {
+        Ok(settings) => {
+            s.app.settings = settings;
+            if let Some(handle) = s.handle.clone() {
+                handle.quit();
+            } else {
+                s.show_toast(I18nKey::LocalBackupDone.text(), false);
+            }
+        }
+        Err(error) => {
+            log::error!("restore backup failed: {error}");
+            let message = if error == clippi_core::core::backup::PLATFORM_MISMATCH {
+                I18nKey::LocalRestorePlatformMismatch.text().to_owned()
+            } else {
+                I18nKey::LocalRestoreFailed.text().to_owned()
+            };
+            s.show_toast(message, true);
+        }
     }
 }
 
@@ -1041,6 +1133,19 @@ pub fn dispatch(s: &mut State, action: Action, id: Option<i64>, tx: &mut rune::T
             request_delete(s, ids);
         }
     }
+    if matches!(
+        action,
+        Action::Paste
+            | Action::PastePlain
+            | Action::PasteImageBitmap
+            | Action::PasteAsRgb
+            | Action::PasteAsHex
+            | Action::PasteOcr
+            | Action::PasteFilePath
+    ) {
+        crate::runtime::hide_after_paste(s, tx);
+    }
+    // 条目级 / 最近热键的注册表在条目或设置变化后由设置页与运行时同步。
     let _ = (tx, Palette::light().air);
 }
 
