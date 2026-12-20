@@ -1,27 +1,35 @@
-//! 视图层。
+//! 视图层：主窗口壳（标题栏 / 搜索框 / 筛选条 / 列表 / 底栏 / 提示）与视图路由。
 //!
-//! 阶段 1 只有一张设计令牌预览页（`--scene dark` / `light` 出图），用来在无头快照里校准
-//! 调色板、字阶与圆角；阶段 2 起由主界面壳（标题栏 / 搜索框 / 筛选条 / 列表 / 底栏）替换，
-//! 预览页保留为 `gallery` 场景供设计回归使用。
+//! 主窗口内切换的视图（设置 / 编辑 / Emoji）都在这一层路由；阶段 2 先落剪贴板主页，
+//! 其余视图在阶段 4（编辑 / Emoji）与阶段 6（设置）接入，当前渲染占位标题。
 
-use clippi_core::core::channel;
+pub mod bottom_bar;
+pub mod card;
+pub mod filter_bar;
+pub mod fixture;
+pub mod gallery;
+pub mod list;
+pub mod search_box;
+pub mod titlebar;
+pub mod toast;
+
 use clippi_core::core::i18n_keys::I18nKey;
-use rune::{Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Cx, El, col, text};
 
-use crate::state::State;
-use crate::theme::{self, Palette, radius, space};
+use crate::state::{State, View};
+use crate::theme::{Palette, Typography};
 
 /// 一个无头场景：名字 + 把状态改到该场景形态。
 pub type Scene = (&'static str, fn(&mut State));
 
-/// 无头场景：默认跟随系统；`dark` / `light` 强制外观，`large` 放大字号。
+/// 无头场景：亮/暗/大字号、空态、加载失败、设计令牌预览页。
 pub const SCENES: &[Scene] = &[
-    ("dark", |s| {
-        s.app.settings.theme = "dark".to_owned();
-        s.refresh_theme();
-    }),
     ("light", |s| {
         s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+    }),
+    ("dark", |s| {
+        s.app.settings.theme = "dark".to_owned();
         s.refresh_theme();
     }),
     ("large", |s| {
@@ -29,194 +37,74 @@ pub const SCENES: &[Scene] = &[
         s.app.settings.font_size_scale = Some(1.30);
         s.refresh_theme();
     }),
+    ("fixtures", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items = fixture::demo_items();
+        s.app.total_item_count = s.app.items.len() as u32;
+        s.app.has_favorite_items = true;
+    }),
+    ("gallery", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.view = View::Gallery;
+    }),
+    ("empty", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items.clear();
+        s.app.total_item_count = 0;
+    }),
+    ("error", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items.clear();
+        s.app.load_error = Some("database is locked".to_owned());
+    }),
 ];
 
-pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = &s.theme.palette;
     let t = &s.theme.typography;
-    let body = col()
-        .key("theme-gallery")
-        .w_full()
-        .gap(space::XL)
-        .px(space::XL)
-        .pb(space::XXL)
-        .child(section_title(p, t, "Palette"))
-        .child(palette_grid(p, t))
-        .child(section_title(p, t, "Typography"))
-        .child(typography_samples(p, t))
-        .child(section_title(p, t, "Controls"))
-        .child(control_samples(p, t));
-
-    col()
+    let window_width = cx.window_width();
+    let mut root = col()
         .key("root")
         .w_full()
         .h_full()
         .fill(p.air)
-        .child(titlebar(p, t))
-        .child(
-            body.scroll(ScrollSpec::default())
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll_edge_fade(14.0),
-        )
-}
-
-fn titlebar(p: &Palette, t: &theme::Typography) -> El {
-    row()
-        .key("titlebar")
-        .w_full()
-        .h(crate::TITLEBAR_HEIGHT)
-        .px(space::LG)
-        .gap(space::MD)
-        .center_y()
-        .window_drag()
-        .child(
-            text(channel::display_name())
-                .font(t.body_medium)
-                .color(p.titanium),
-        )
-        .child(
-            text(I18nKey::PreviewTitle.text())
-                .font(t.caption)
-                .color(p.titanium_2),
-        )
-        .child(el().grow(1.0))
-        .child(
-            el().size(28.0, 28.0)
-                .radius(radius::CARD)
-                .fill(p.glass)
-                .border(1.0, p.glass_rim)
-                .center()
-                .child(text("+").font(t.title).color(p.ink)),
-        )
-}
-
-fn section_title(p: &Palette, t: &theme::Typography, title: &str) -> El {
-    text(title).font(t.title).color(p.ink)
-}
-
-fn palette_grid(p: &Palette, t: &theme::Typography) -> El {
-    let swatches: [(&str, rune::Color); 14] = [
-        ("air", p.air),
-        ("surface", p.surface),
-        ("tile", p.tile),
-        ("ink", p.ink),
-        ("titanium", p.titanium),
-        ("titanium2", p.titanium_2),
-        ("accent", p.accent),
-        ("jade", p.jade),
-        ("ember", p.ember),
-        ("fav", p.fav),
-        ("pin", p.pin),
-        ("glass", p.glass),
-        ("flyout", p.flyout),
-        ("scrim", p.scrim),
-    ];
-    let mut grid = col().key("palette-grid").gap(space::MD);
-    for chunk in swatches.chunks(2) {
-        let mut line = row().gap(space::MD);
-        for (name, color) in chunk {
-            line = line.child(
-                row()
-                    .grow(1.0)
-                    .h(44.0)
-                    .gap(space::MD)
-                    .center_y()
-                    .px(space::MD)
-                    .radius(radius::CARD)
-                    .fill(p.card())
-                    .border(1.0, p.hairline)
-                    .child(
-                        el().size(24.0, 24.0)
-                            .radius(radius::SM)
-                            .fill(*color)
-                            .border(1.0, p.hairline),
-                    )
-                    .child(text(*name).font(t.body).color(p.titanium)),
-            );
-        }
-        grid = grid.child(line);
+        .child(titlebar::view(s, p, t));
+    root = match s.view {
+        View::Clipboard => root
+            .child(clipboard_view(s, p, t, window_width))
+            .child(bottom_bar::view(s, p, t)),
+        View::Gallery => root.child(gallery::view(s)),
+        View::Settings => root.child(stub_view(p, t, I18nKey::SettingsTitle.text())),
+        View::Edit => root.child(stub_view(p, t, I18nKey::EditPanelTitle.text())),
+        View::Emoji => root.child(stub_view(p, t, I18nKey::EmojiPanel.text())),
+    };
+    if s.toast.is_some() {
+        root = root.child(toast::view(s, p, t));
     }
-    grid
+    root
 }
 
-fn typography_samples(p: &Palette, t: &theme::Typography) -> El {
+fn clipboard_view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> El {
     col()
-        .key("typography-card")
+        .key("clipboard-view")
         .w_full()
-        .gap(space::SM)
-        .padding(space::LG)
-        .radius(radius::CARD)
-        .fill(p.card())
-        .border(1.0, p.hairline)
-        .child(text("Display 22 — 剪贴板历史").font(t.display).color(p.ink))
-        .child(
-            text("Title 17 — 设置与对话框标题")
-                .font(t.title)
-                .color(p.ink),
-        )
-        .child(
-            text("Base 14 — 设置行标题 Setting row")
-                .font(t.base)
-                .color(p.ink),
-        )
-        .child(
-            text("Body 13 — 卡片正文与说明文字")
-                .font(t.body)
-                .color(p.titanium),
-        )
-        .child(
-            text("Caption 12 — 说明、时间与徽标")
-                .font(t.caption)
-                .color(p.titanium_2),
-        )
+        .grow(1.0)
+        .min_h(0.0)
+        .child(search_box::view(s, p, t))
+        .child(filter_bar::view(s, p, t, window_width))
+        .child(list::view(s, p, t))
 }
 
-fn control_samples(p: &Palette, t: &theme::Typography) -> El {
-    row()
-        .key("control-samples")
+fn stub_view(p: &Palette, t: &Typography, title: &str) -> El {
+    col()
+        .key("view-stub")
         .w_full()
-        .gap(space::MD)
-        .center_y()
-        .child(
-            el().h(32.0)
-                .px(space::XL)
-                .radius(radius::PILL)
-                .fill(p.primary_glass())
-                .center()
-                .child(
-                    text("Primary")
-                        .font(t.body_medium)
-                        .color(p.on_primary_glass()),
-                ),
-        )
-        .child(
-            el().h(32.0)
-                .px(space::XL)
-                .radius(radius::PILL)
-                .fill(p.glass)
-                .border(1.0, p.glass_rim)
-                .center()
-                .child(text("Glass").font(t.body_medium).color(p.ink)),
-        )
-        .child(
-            el().h(24.0)
-                .px(space::MD)
-                .radius(radius::PILL)
-                .fill(p.accent_soft())
-                .center()
-                .child(text("Active").font(t.caption).color(p.accent)),
-        )
-        .child(
-            el().w(40.0)
-                .h(24.0)
-                .radius(radius::PILL)
-                .fill(p.accent)
-                .child(
-                    el().absolute(18.0, 3.0)
-                        .size(18.0, 18.0)
-                        .radius(radius::PILL)
-                        .fill(p.on_accent),
-                ),
-        )
+        .grow(1.0)
+        .min_h(0.0)
+        .center()
+        .child(text(title.to_owned()).font(t.title).color(p.titanium))
 }

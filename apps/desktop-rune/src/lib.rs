@@ -7,6 +7,7 @@
 
 pub mod state;
 pub mod theme;
+pub mod ui;
 pub mod views;
 
 use rune::AppSpec;
@@ -44,6 +45,7 @@ pub fn desktop_spec() -> AppSpec<State> {
 mod shell_tests {
     use super::*;
     use crate::state::test_support::test_state;
+    use crate::state::{State, View};
     use rune::{Env, Runtime};
 
     fn boot(system_dark: bool) -> Runtime<State> {
@@ -55,29 +57,62 @@ mod shell_tests {
         )
     }
 
+    fn apply_scene(s: &mut State, name: &str) {
+        let (_, apply) = views::SCENES
+            .iter()
+            .find(|(scene, _)| *scene == name)
+            .unwrap_or_else(|| panic!("no scene {name}"));
+        apply(s);
+    }
+
     #[test]
-    fn shell_renders_the_titlebar_and_the_theme_gallery() {
+    fn shell_renders_titlebar_search_filters_and_the_empty_list() {
         let mut rt = boot(false);
         rt.frame(0.0);
         assert!(rt.find("root").is_some(), "root column");
         assert!(rt.find("titlebar").is_some(), "titlebar");
-        assert!(rt.find("palette-grid").is_some(), "palette swatches");
-        assert!(rt.find("typography-card").is_some(), "typography samples");
-        assert!(rt.find("control-samples").is_some(), "control samples");
+        assert!(rt.find("search-row").is_some(), "search row");
+        assert!(rt.find("search-input").is_some(), "search input");
+        assert!(rt.find("filter-bar").is_some(), "filter bar");
+        assert!(rt.find("filter-type-plain_text").is_some(), "text chip");
+        assert!(rt.find("filter-type-contact").is_some(), "contact chip");
+        assert!(rt.find("filter-tags").is_some(), "tag button");
+        assert!(rt.find("list-empty").is_some(), "empty state");
+        assert!(rt.find("bottom-bar").is_some(), "bottom bar");
     }
 
     #[test]
-    fn scenes_switch_theme_mode_and_font_scale() {
+    fn scenes_switch_theme_mode_font_scale_empty_and_error_states() {
         let mut s = test_state();
-        for (name, apply) in views::SCENES {
-            apply(&mut s);
-            match *name {
-                "dark" => assert!(s.theme.dark, "dark scene"),
-                "light" => assert!(!s.theme.dark, "light scene"),
-                "large" => assert!((s.theme.scale - 1.30).abs() < 1e-6, "large scene"),
-                other => panic!("unexpected scene {other}"),
-            }
-        }
+        apply_scene(&mut s, "dark");
+        assert!(s.theme.dark, "dark scene");
+        apply_scene(&mut s, "light");
+        assert!(!s.theme.dark, "light scene");
+        apply_scene(&mut s, "large");
+        assert!((s.theme.scale - 1.30).abs() < 1e-6, "large scene");
+        apply_scene(&mut s, "empty");
+        assert!(s.app.items.is_empty() && s.app.total_item_count == 0);
+        apply_scene(&mut s, "error");
+        assert!(s.app.load_error.is_some());
+
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "error");
+        rt.frame(0.0);
+        assert!(rt.find("list-error").is_some());
+        assert!(rt.find("list-retry").is_some());
+    }
+
+    #[test]
+    fn gallery_scene_renders_the_design_tokens() {
+        let mut s = test_state();
+        apply_scene(&mut s, "gallery");
+        assert_eq!(s.view, View::Gallery);
+        let mut rt = Runtime::new(s, views::view, WINDOW_SIZE, Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("theme-gallery").is_some());
+        assert!(rt.find("palette-grid").is_some());
+        assert!(rt.find("typography-card").is_some());
+        assert!(rt.find("control-samples").is_some());
     }
 
     #[test]
@@ -88,5 +123,40 @@ mod shell_tests {
         assert_eq!(spec.min_size, Some(WINDOW_MIN_SIZE));
         assert_eq!(spec.families, (theme::FAMILY_UI, theme::FAMILY_MONO));
         assert!(spec.poll.is_some() && spec.on_key.is_some() && spec.setup.is_some());
+    }
+
+    #[test]
+    fn all_i18n_keys_render_text_for_the_shell() {
+        // 主窗口壳用到的文案键都有中英文两栏且非空（与 gpui 壳的 i18n 单测同口径）。
+        use clippi_core::core::i18n_keys::I18nKey;
+        for key in [
+            I18nKey::TitlebarItemCount,
+            I18nKey::TitlebarTooltipHotkeys,
+            I18nKey::TitlebarTooltipFavorites,
+            I18nKey::TitlebarTooltipPin,
+            I18nKey::TitlebarTooltipUnpin,
+            I18nKey::SearchPlaceholderFull,
+            I18nKey::FilterTextLabel,
+            I18nKey::FilterRtfLabel,
+            I18nKey::FilterImageLabel,
+            I18nKey::FilterFilesLabel,
+            I18nKey::FilterLinksLabel,
+            I18nKey::FilterPathLabel,
+            I18nKey::FilterColorLabel,
+            I18nKey::FilterContactLabel,
+            I18nKey::FilterTagsTooltip,
+            I18nKey::SourceAppFilterAll,
+            I18nKey::ListNoItems,
+            I18nKey::ListEmptyHint,
+            I18nKey::ListLoadFailed,
+            I18nKey::ListLoadFailedRetry,
+            I18nKey::BottomBarNoApp,
+            I18nKey::SettingsTitle,
+            I18nKey::EmojiPanel,
+            I18nKey::EditPanelTitle,
+        ] {
+            assert!(!key.chinese().trim().is_empty(), "{key:?} zh");
+            assert!(!key.english().trim().is_empty(), "{key:?} en");
+        }
     }
 }

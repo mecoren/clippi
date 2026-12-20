@@ -10,12 +10,20 @@ use rune::{App, ColorScheme, Titlebar, WindowOptions};
 
 fn main() {
     prepare_process();
-    App::new(desktop_spec())
+    let mut app = App::new(desktop_spec());
+    let handle = app.handle();
+    app = app
+        // 状态初始化时把应用句柄放进 State：后台解码缩略图等任务用 `AppHandle::update` 回填。
+        .init(move || {
+            let mut state = clippi_rune::state::init();
+            state.handle = Some(handle.clone());
+            state
+        })
         // 自绘标题栏（没有系统标题钮：与 gpui 壳一致，标题栏右侧是应用自己的圆钮）。
         .titlebar(Titlebar::new(TITLEBAR_HEIGHT).controls(false))
         .color_scheme(ColorScheme::System)
-        .window_options(WindowOptions::default().max_size(WINDOW_MAX_SIZE))
-        .run();
+        .window_options(WindowOptions::default().max_size(WINDOW_MAX_SIZE));
+    app.run();
 }
 
 /// 便携模式判定必须先于读取任何设置 / 写日志（与 gpui 壳的启动顺序一致）。

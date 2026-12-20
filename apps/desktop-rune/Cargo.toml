@@ -19,7 +19,9 @@ default = []
 tooling = ["rune/tooling"]
 
 [dependencies]
-# Rune 与 Rune Kit 必须同一 rev（见 crates/rune/README.md「Depending on Rune」）；rune-kit 在阶段 2 控件层用到时再加入。
+# Rune 与 Rune Kit 必须同一 rev（见 crates/rune/README.md「Depending on Rune」）；
+# 阶段 2 的控件层基于 rune 原语自绘（设计令牌门禁要求），rune-kit 在用到它的部件
+# （Markdown / 菜单等）时再加回来并锁定同一 rev。
 # 升级时两行一起改，并同步 apps/desktop-rune/README.md 里记录的上游 rev。
 rune = { git = "https://github.com/anomalyco/rune", rev = "0b4d08db69b4fe984872eba04c5dc13279b3f828" }
 # UI 无关逻辑（设置、数据库、剪贴板/热键/托盘平台能力、后台服务、AppState）与 gpui 壳共用。
