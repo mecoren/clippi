@@ -12,6 +12,7 @@ pub mod fixture;
 pub mod gallery;
 pub mod list;
 pub mod panels;
+pub mod preview;
 pub mod search_box;
 pub mod settings;
 pub mod sidebar;
@@ -143,6 +144,13 @@ pub const SCENES: &[Scene] = &[
         s.refresh_theme();
         s.open_settings_tab(5);
     }),
+    ("preview", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items = fixture::demo_items();
+        s.app.total_item_count = s.app.items.len() as u32;
+        s.ui.preview_id = Some(1);
+    }),
     ("quick", |s| {
         s.app.settings.theme = "light".to_owned();
         s.refresh_theme();
@@ -183,6 +191,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         View::Edit => root.child(edit::view(s, p, t, window_width)),
         View::Emoji => root.child(emoji::view(s, p, t, window_width)),
     };
+    if let Some(layer) = preview::view(s, p, t, window_width) {
+        root = root.child(layer);
+    }
     if let Some(layer) = panels::view(s, p, t, window_width) {
         root = root.child(layer);
     }

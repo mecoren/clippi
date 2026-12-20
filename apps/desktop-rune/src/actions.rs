@@ -944,8 +944,12 @@ pub fn dispatch(s: &mut State, action: Action, id: Option<i64>, tx: &mut rune::T
             }
         }
         Action::Preview => {
-            // 预览窗在阶段 5 接入；先切出提示，避免静默无反应。
-            s.show_toast(I18nKey::PreviewTitle.text(), false);
+            if let Some(id) = id
+                && s.app.items.iter().any(|item| item.id == id)
+            {
+                s.ui.preview_id = Some(id);
+                s.ui.preview_zoom = 1.0;
+            }
         }
         Action::Paste => {
             if let Some(id) = id {

@@ -488,6 +488,42 @@ mod shell_tests {
     }
 
     #[test]
+    fn preview_overlay_opens_with_ctrl_p_zooms_and_esc_closes() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        rt.click("item-1");
+        let ctrl_p = rune::KeyEvent {
+            key: rune::Key::Text("p".to_owned()),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: true,
+                ..rune::Mods::NONE
+            },
+        };
+        press(&mut rt, ctrl_p.clone());
+        assert_eq!(rt.state.ui.preview_id, Some(1));
+        rt.frame(0.016);
+        assert!(rt.find("preview-panel").is_some());
+        assert!(rt.find("preview-copy").is_some());
+        assert!(rt.find("preview-text").is_some());
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert!(rt.state.ui.preview_id.is_none());
+        // 图片条目：缩放按钮更新 preview_zoom 并夹在 0.25–8。
+        rt.state.ui.preview_id = Some(8);
+        rt.state.ui.preview_zoom = 1.0;
+        rt.frame(0.016);
+        assert!(rt.find("preview-zoom-controls").is_some());
+        rt.click("preview-zoom-in");
+        assert!(rt.state.ui.preview_zoom > 1.0);
+        rt.click("preview-zoom-reset");
+        assert!((rt.state.ui.preview_zoom - 1.0).abs() < 1e-6);
+        rt.click("preview-close");
+        assert!(rt.state.ui.preview_id.is_none());
+        let _ = ctrl_p;
+    }
+
+    #[test]
     fn tag_sidebar_shows_pinned_and_toggles_the_filter() {
         use clippi_core::core::types::TagInfo;
         let mut rt = boot(false);
@@ -541,6 +577,15 @@ mod shell_tests {
         assert!(rt.state.theme.dark, "theme applies immediately");
         rt.click("set-theme-light");
         assert!(!rt.state.theme.dark);
+        // 语言切换即时生效：共享 i18n 引擎换到 English，再切回中文。
+        rt.click("set-language-en");
+        rt.frame(0.016);
+        assert_eq!(
+            clippi_core::core::i18n_keys::I18nKey::SettingsTitle.text(),
+            "Settings"
+        );
+        rt.click("set-language-system");
+        rt.frame(0.016);
         rt.click("settings-tab-2");
         rt.frame(0.016);
         assert!(rt.find("settings-keys").is_some());

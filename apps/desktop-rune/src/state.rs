@@ -112,8 +112,10 @@ pub struct UiState {
     pub edit: Option<EditSession>,
     /// Emoji 面板状态。
     pub emoji: EmojiState,
-    /// 预览面板（阶段 5：主窗口内浮层预览的目标条目 id）。
+    /// 预览浮层的目标条目 id。
     pub preview_id: Option<i64>,
+    /// 预览图片缩放（0.25–8×）。
+    pub preview_zoom: f32,
 }
 
 /// 编辑面板会话：输入框、类型、查找替换条。
@@ -234,6 +236,7 @@ impl UiState {
             edit: None,
             emoji: EmojiState::default(),
             preview_id: None,
+            preview_zoom: 1.0,
         }
     }
 }
@@ -1145,6 +1148,10 @@ pub fn on_focus(state: &mut State, focused: bool, tx: &mut Tx) {
 
 /// `AppSpec::on_key`：未被焦点控件消费的按键（面板按键 / 列表快捷键 / Alt 组合 / Esc 链）。
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.ui.preview_id.is_some() && matches!(&key.key, Key::Escape) {
+        s.ui.preview_id = None;
+        return true;
+    }
     if panel_key(s, key) {
         return true;
     }
@@ -1262,8 +1269,11 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             'p' => {
-                if let Some(id) = s.primary_selected() {
-                    actions::dispatch(s, Action::Preview, Some(id), tx);
+                if s.ui.preview_id.is_some() {
+                    s.ui.preview_id = None;
+                } else if let Some(id) = s.primary_selected() {
+                    s.ui.preview_id = Some(id);
+                    s.ui.preview_zoom = 1.0;
                 }
                 return true;
             }

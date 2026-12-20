@@ -58,6 +58,8 @@ pub struct Runtime {
     /// 下载完成后解析到的更新信息。
     update_resolved: Arc<Mutex<Option<UpdateInfo>>>,
     downloading_update: bool,
+    /// 上次看到的系统明暗 / 强调色（跟随系统外观时用来发现变化）。
+    last_system: (bool, Option<(u8, u8, u8)>),
     /// 正在录制哪个热键：0 主热键 / 1 快速热键 / 2 纯文本热键 / 3.. 最近 N 条（槽位 = value - 3）。
     pub recording: Option<u8>,
 }
@@ -106,6 +108,10 @@ impl Runtime {
             update_progress: Arc::new(Mutex::new(UpdatePhase::Idle)),
             update_resolved: Arc::new(Mutex::new(None)),
             downloading_update: false,
+            last_system: (
+                clippi_core::core::settings::is_system_dark_mode(),
+                clippi_core::platform::accent::read_system_accent(),
+            ),
             recording: None,
         };
         runtime.apply_settings(settings, &state.app.items);
@@ -198,6 +204,8 @@ impl Runtime {
         self.clipboard.set_record_files(settings.record_files);
         self.sync.reload_from_settings(settings);
         self.transfer.reload_from_settings(settings);
+        // 窗口过渡动画：设置三态（None 跟随系统，这里按开启处理；无动画的 rune 壳不影响布局）。
+        clippi_core::platform::window_motion::set_enabled(settings.window_motion.unwrap_or(true));
         if let Some(hk) = self.hotkey.as_mut() {
             let _ = hk.update_hotkey(&settings.hotkey);
             let quick = if settings.quick_hotkey_enabled {
@@ -558,6 +566,17 @@ impl Runtime {
         // --- 更新检查结果 / 下载进度 ---
         dirty |= self.poll_update_result(state);
         dirty |= self.poll_update_download();
+
+        // --- 系统外观变化（主题 / 强调色跟随系统时即时刷新） ---
+        let system = (
+            clippi_core::core::settings::is_system_dark_mode(),
+            clippi_core::platform::accent::read_system_accent(),
+        );
+        if system != self.last_system {
+            self.last_system = system;
+            state.refresh_theme();
+            dirty = true;
+        }
 
         // --- 失焦自动隐藏 ---
         if state.focused {

@@ -19,10 +19,10 @@
 | A07 | 快速粘贴窗口：430 宽、5×44 行、类型条 30、标签/来源行 26、提示条 34；非激活置顶；光标/插入点定位 | `ui/quick_paste.rs`、`platform/quick_window.rs` | views/quick + overlay | T,S,M | 🟡 阶段 7：快速热键 → 主窗口内「快速模式」（搜索 + 列表、↑↓/Enter/Shift+Enter/Ctrl+Enter/Esc、Alt+1–9）；未做独立非激活小窗与光标定位 |
 | A08 | 快速窗口按键：↑↓ 选项、←→/PgUp/PgDn 翻页、Enter 粘贴、Shift 纯文本、Ctrl+Enter 高级、Esc 先清搜索再关、Backspace、Tab 搜索开关、1–5 槽位、Alt+1–9 类型 | `platform/keyboard_hook.rs`、`ui/quick_paste.rs` | runtime/quick_keys | T,M | ⬜ 阶段 7 |
 | A09 | 快速窗口高级粘贴提示（位图/路径/OCR/文件路径/RGB/HEX/收藏/删除，删除二次确认，松开继续） | `ui/quick_paste.rs:2097-2170` | views/quick | T,S | ⬜ 阶段 7 |
-| A10 | 悬停预览浮窗：延迟 300/500/1000ms、紧凑页 340×≤480 → 展开 760×560、重定向、隐藏时机、复制/打开预览 | `ui/preview/{panel,flyout}.rs`、`ui/clipboard_list.rs:1868-2434` | views/flyout + overlay | T,S,M | ⬜ 阶段 5 |
-| A11 | 连接线浮层（卡片 → 浮窗的强调色曲线） | `ui/preview/{connector,connector_overlay}.rs` | views/connector | T,S | ⬜ 阶段 5 |
-| A12 | 独立预览窗口：760×560、最小 480×360、头部（类型角标/标题/元信息/复制/关闭）、Esc 关闭并回焦主窗 | `ui/preview/window.rs` | views/preview_window | T,S,M | ⬜ 阶段 5 |
-| A13 | 预览内容：文本/RTF、富文本、Markdown（MD/源码两标签）、图片缩放 0.25–8×（指针锚点、拖拽平移、双击/`0` 复位、`+`/`-`）、文件列表 ≤64 行 | `ui/preview/{window,content}.rs`、`ui/rich_preview.rs` | views/preview_content | T,S | ⬜ 阶段 5 |
+| A10 | 悬停预览浮窗：延迟 300/500/1000ms、紧凑页 340×≤480 → 展开 760×560、重定向、隐藏时机、复制/打开预览 | `ui/preview/{panel,flyout}.rs`、`ui/clipboard_list.rs:1868-2434` | views/flyout + overlay | T,S,M | 🟡 阶段 5：主窗口内预览浮层（Ctrl+P / 右键预览 / 卡片更多，Esc / 关闭 / 点遮罩收起）；悬停自动浮窗与展开重定向未做 |
+| A11 | 连接线浮层（卡片 → 浮窗的强调色曲线） | `ui/preview/{connector,connector_overlay}.rs` | views/connector | T,S | ⬜ 未做（rune 壳没有独立浮窗，无连接线） |
+| A12 | 独立预览窗口：760×560、最小 480×360、头部（类型角标/标题/元信息/复制/关闭）、Esc 关闭并回焦主窗 | `ui/preview/window.rs` | views/preview_window | T,S,M | 🟡 阶段 5：以主窗口内浮层实现（头部类型角标 / 时间与备注 / 复制 / 关闭 / Esc）；未开独立原生窗口 |
+| A13 | 预览内容：文本/RTF、富文本、Markdown（MD/源码两标签）、图片缩放 0.25–8×（指针锚点、拖拽平移、双击/`0` 复位、`+`/`-`）、文件列表 ≤64 行 | `ui/preview/{window,content}.rs`、`ui/rich_preview.rs` | views/preview_content | T,S | 🟡 阶段 5：文本 / RTF / HTML 可见文本 / 空态 / 过大提示、图片 0.25–8× 缩放与 100% 复位、文件列表 ≤64 行与截断提示；Markdown 双标签与拖拽平移 / 指针锚点未做 |
 | A14 | 托盘：图标、版本行（更新红点）、检查更新、显示窗口、设置、重启、退出；双击显示；语言实时刷新 | `platform/tray.rs` | 复用 `platform::tray` | M | ✅ 阶段 7：复用 `TrayManager`（显示 / 设置 / 重启 / 退出 / 检查更新、更新红点、语言刷新） |
 | A15 | 单实例（按渠道 19876/19877）、`--restart` | `main.rs:42-74` | runtime/single_instance | M | ✅ 阶段 7：按渠道端口单实例、`--restart` 与无头工具跳过检测 |
 | A16 | 原生对话框：数据库路径另存、后端目录选择、致命错误框 | `ui/settings/data.rs`、`ui/add_backend.rs`、`platform/error_dialog.rs` | 复用 rfd / error_dialog | M | ⬜ 阶段 6 |
@@ -43,8 +43,8 @@
 | B10 | 底栏：前台应用图标 + 名称 — 窗口标题；加入/移出剪辑黑名单、加热键黑名单（含提示与确认） | `ui/bottom_bar.rs` | views/bottom_bar | T,S | 🟡 阶段 2：前台应用显示已落；黑名单快捷钮随确认对话框在阶段 3/7 接入 |
 | B11 | Toast：信息/警告、动作按钮、3s/5s/15s 时长、点击关闭 | `ui/components/toast.rs`、`ui/root.rs:3346-3440` | ui/toast | T,S | 🟡 阶段 2：信息/警告 + 3s 到期已落；动作按钮待阶段 3/7 |
 | B12 | 视图切换：剪贴板 ↔ 设置 ↔ Emoji ↔ 编辑，入场动效 | `ui/root.rs:3616-3626` | state/router | T,S | ✅ 阶段 6：剪贴板 ↔ 设置 ↔ Emoji ↔ 编辑 ↔ 快速模式全部接线（入场动效未做） |
-| B13 | 主题：亮/暗/跟随系统；强调色默认/跟随系统；字体族与字号缩放；界面/窗口动效两档（可跟随系统） | `ui/design/palette.rs`、`ui/motion_pref.rs` | theme/ | T,S | 🟡 阶段 2：亮/暗/跟随系统、强调色默认/跟随系统、字号缩放已落；动效两档与减少动效待阶段 8 |
-| B14 | 国际化：跟随系统 / 中文 / English，全部文案经 `I18nKey`，切换即时刷新 | `core/i18n_keys.rs` | 复用 `I18nKey` | T | ⬜ 阶段 8 |
+| B13 | 主题：亮/暗/跟随系统；强调色默认/跟随系统；字体族与字号缩放；界面/窗口动效两档（可跟随系统） | `ui/design/palette.rs`、`ui/motion_pref.rs` | theme/ | T,S | ✅ 阶段 8：亮/暗/跟随系统、强调色默认/跟随系统、字号缩放即时生效；系统明暗 / 强调色变化运行时自动刷新；动效三态已存设置（rune 壳无页面缓动，减少动效天然满足） |
+| B14 | 国际化：跟随系统 / 中文 / English，全部文案经 `I18nKey`，切换即时刷新 | `core/i18n_keys.rs` | 复用 `I18nKey` | T | ✅ 阶段 8：设置里切换语言即时刷新界面与托盘文案（共享 i18n 引擎，单测覆盖） |
 
 ## C. 动作与交互
 

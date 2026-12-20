@@ -96,3 +96,16 @@ cargo run -- --script script.json --video demo.mp4
   `env!("CLIPPI_APP_VERSION")` 注入；`Cargo.toml` 里的 `version = "0.0.0"` 不参与任何逻辑。
 - 启动日志（`clippi.log`，与 gpui 壳同一个日志文件）第一行：
   `startup: clippi-rune <版本> channel=<dev|release> build=<sha> built=<时间> started=<时间> exe=<路径>`。
+
+## 当前状态（阶段 0–8 已落）
+
+- 主窗口：标题栏（Logo / 名称 / 计数 / 6 按钮）、搜索框 + 新建条目、类型 / 来源筛选条、标签内嵌条、虚拟化卡片列表、
+  底栏、Toast、右键菜单 / 批量工具栏 / 标签选择器 / 标签面板 / 类型配置 / 确认弹窗、内联备注（F2）。
+- 二级视图：编辑面板（10 类型、工具条、查找替换、分屏预览）、Emoji / 颜文字 / 符号面板、传输站视图、快速模式视图。
+- 预览浮层（Ctrl+P / 右键 / 卡片菜单）：文本 / RTF / HTML / 图片缩放 / 文件列表。
+- 设置页 6 标签（通用 / 剪贴板 / 快捷键 / 数据 / 同步 / 版本）+ 更新日志子页；清空数据 / 恢复备份两步 5s 确认。
+- 运行时（`src/runtime.rs`）：200ms 轮询（剪贴板采集 / 同步 / 传输站 / 更新 / 热键 / 托盘 / 自动隐藏）、全局热键、
+  托盘菜单、单实例、更新检查 / 下载 / 安装、语言与系统外观实时刷新。
+- 共享逻辑都在 `crates/clippi-core`（与 gpui 壳同一份实现）；未完成的细节与缺口逐项记录在
+  `docs/rune-ui/feature-parity.md`（🟡 行）。
+
