@@ -12,14 +12,14 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
 use crate::ui::design::motion;
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::Radius;
 use crate::ui::design::typography;
 use crate::ui::transition::keyed_transition;
 use crate::ui::window_manager::{WindowManager, WindowManagerEvent};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 /// Toast 进出时长（`t-fast`）：AC-6 只允许 167 / 250 ms，不再自定 220。
 fn toast_anim_duration() -> Duration {
@@ -57,7 +57,7 @@ use super::tag_filter::{render_edit_panel, TagDeleteTarget, TagFilterEvent, TagF
 use super::tag_picker::TagPickerPanel;
 use super::titlebar::{Titlebar, TitlebarEvent};
 use super::type_filter_config::TypeFilterConfigPanel;
-use crate::core::frontend::{PANEL_MARGIN, PANEL_OFFSET_X, PANEL_RADIUS, SYSTEM_DRAWN_FRAME};
+use clippi_core::core::frontend::{PANEL_MARGIN, PANEL_OFFSET_X, PANEL_RADIUS, SYSTEM_DRAWN_FRAME};
 
 /// Mode shortcuts may always close their own panel, but cannot jump between
 /// emoji and transfer modes. Hint visibility is a separate clipboard-only rule.
@@ -84,9 +84,9 @@ struct PanelFade {
 impl PanelFade {
     fn progress(&self) -> f32 {
         let duration = if self.to > self.from {
-            crate::platform::window_motion::fade_in()
+            clippi_core::platform::window_motion::fade_in()
         } else {
-            crate::platform::window_motion::fade_out()
+            clippi_core::platform::window_motion::fade_out()
         };
         (self.started.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.)
     }
@@ -506,7 +506,7 @@ impl RootView {
                         cx.notify();
                         return;
                     }
-                    use crate::services::update::UpdatePhase;
+                    use clippi_core::services::update::UpdatePhase;
                     match phase {
                         UpdatePhase::Checking => {
                             this._toast_timer = None;
@@ -923,7 +923,7 @@ impl RootView {
                                 let mut list = this.state.read(cx).settings.paste_shortcuts.clone();
                                 // Remove existing entry for same app (overwrite)
                                 list.retain(|e| e.app_name != *app_name);
-                                list.push(crate::core::settings::PasteShortcutEntry {
+                                list.push(clippi_core::core::settings::PasteShortcutEntry {
                                     app_name: app_name.clone(),
                                     shortcut: shortcut.clone(),
                                 });
@@ -2092,15 +2092,15 @@ impl Render for RootView {
                             } else if let Some(ref clip_item) = item {
                                 // Check if this is a transfer station entry
                                 let fd =
-                                    crate::core::types::FileData::from_json(&clip_item.file_data);
+                                    clippi_core::core::types::FileData::from_json(&clip_item.file_data);
                                 if self.state.read(cx).transfer_filter_active && fd.is_transfer() {
                                     let is_local = clip_item.tags.iter().any(|t| {
                                         t.name
-                                            == crate::core::i18n_keys::I18nKey::TransferLocal.text()
+                                            == clippi_core::core::i18n_keys::I18nKey::TransferLocal.text()
                                     });
                                     let is_pinned = clip_item.tags.iter().any(|t| {
                                         t.uid
-                                            == crate::core::transfer_types::TRANSFER_STATUS_PINNED_UID
+                                            == clippi_core::core::transfer_types::TRANSFER_STATUS_PINNED_UID
                                     });
                                     ContextMenu::for_transfer_entry(is_local, is_pinned)
                                         .with_position(menu_x, menu_y, win_w, win_h)
@@ -2492,7 +2492,7 @@ impl Render for RootView {
                             let state = state.clone();
                             let foreground_app = foreground_app.clone();
                             move |_window: &mut Window, cx: &mut App| {
-                                if crate::core::settings::is_app_in_list(
+                                if clippi_core::core::settings::is_app_in_list(
                                     &state.read(cx).settings.hotkey_blacklist,
                                     &foreground_app,
                                 ) {
@@ -2708,7 +2708,7 @@ impl Render for RootView {
                             let state = state.clone();
                             let foreground_app = foreground_app.clone();
                             move |_window: &mut Window, cx: &mut App| {
-                                if crate::core::settings::is_app_in_list(
+                                if clippi_core::core::settings::is_app_in_list(
                                     &state.read(cx).settings.clipboard_app_blacklist,
                                     &foreground_app,
                                 ) {
@@ -2808,7 +2808,7 @@ impl Render for RootView {
             .when(changelog_detail_visible, |root| {
                 let settings = self.settings_panel.clone();
                 let version = changelog_detail.unwrap_or_default();
-                let badge = crate::core::changelog::version(version)
+                let badge = clippi_core::core::changelog::version(version)
                     .and_then(|entry| entry.date)
                     .unwrap_or_default()
                     .to_owned();
@@ -3163,7 +3163,7 @@ impl Render for RootView {
                                 let app_name = app_name.clone();
                                 move |_window, cx| {
                                     app_state.update(cx, |s, _cx| {
-                                        if !crate::core::settings::is_app_in_list(
+                                        if !clippi_core::core::settings::is_app_in_list(
                                             &s.settings.clipboard_app_blacklist,
                                             &app_name,
                                         ) {
@@ -3204,7 +3204,7 @@ impl Render for RootView {
                                 move |_window, cx| {
                                     app_state.update(cx, |s, _cx| {
                                         s.settings.clipboard_app_blacklist.retain(|a| {
-                                            !crate::core::settings::is_app_in_list(
+                                            !clippi_core::core::settings::is_app_in_list(
                                                 std::slice::from_ref(a),
                                                 &app_name,
                                             )
@@ -3726,7 +3726,7 @@ impl RootView {
 
     /// 从指定透明度开始过渡（真实呼出时从 0 起，保证整段淡入）。
     fn fade_panel_from(&mut self, from: f32, to: f32) {
-        if !crate::platform::window_motion::enabled() || (from - to).abs() < 1e-3 {
+        if !clippi_core::platform::window_motion::enabled() || (from - to).abs() < 1e-3 {
             self.panel_fade = None;
             return;
         }
@@ -3739,7 +3739,7 @@ impl RootView {
 
     /// 本帧的面板透明度；过渡期间自行请求下一帧，结束后清掉状态。
     fn panel_opacity(&mut self, window: &Window) -> f32 {
-        if !crate::platform::window_motion::enabled() {
+        if !clippi_core::platform::window_motion::enabled() {
             self.panel_fade = None;
             return 1.;
         }

@@ -6,11 +6,11 @@ use gpui::*;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 
-use crate::core::i18n_keys::I18nKey;
-use crate::services::update::UpdatePhase;
 use crate::ui::design::size::Radius;
 use crate::ui::widgets;
 use crate::ui::widgets::ButtonExt;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::services::update::UpdatePhase;
 
 use super::SettingsPanel;
 
@@ -66,7 +66,7 @@ impl SettingsPanel {
                     // the titlebar and tray use.
                     .child(format!(
                         "{} v{}",
-                        crate::core::channel::display_name(),
+                        clippi_core::core::channel::display_name(),
                         current_version
                     )),
             )
@@ -162,9 +162,9 @@ impl SettingsPanel {
                     .on_mouse_down(MouseButton::Left, |_ev, _window, _cx| {
                         // This build's own repository — `Cargo.toml`'s `repository`,
                         // the same value the update check queries.
-                        if let Some(url) = crate::services::update::releases_page_url() {
+                        if let Some(url) = clippi_core::services::update::releases_page_url() {
                             std::thread::spawn(move || {
-                                crate::services::update::open_releases_page(&url);
+                                clippi_core::services::update::open_releases_page(&url);
                             });
                         }
                     })
@@ -292,7 +292,7 @@ type ButtonState = (String, String, bool, Option<ButtonClickHandler>);
 /// Determine the unified button state from the current update phase.
 fn button_state(
     phase: &UpdatePhase,
-    update_available: &Option<crate::services::update::UpdateInfo>,
+    update_available: &Option<clippi_core::services::update::UpdateInfo>,
     wm: &gpui::Entity<crate::ui::window_manager::WindowManager>,
 ) -> ButtonState {
     match phase {

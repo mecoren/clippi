@@ -14,8 +14,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::ui::transition::keyed_transition;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 use super::clipboard_list::{ClipboardListEvent, ClipboardListView};
 use super::design::palette::Palette;
@@ -163,7 +163,7 @@ impl SearchBox {
             picker: None,
             state,
             list_view,
-            last_lang_version: crate::core::i18n::lang_version(),
+            last_lang_version: clippi_core::core::i18n::lang_version(),
             new_item_hovered: false,
             _subscriptions,
         }
@@ -201,7 +201,7 @@ impl SearchBox {
 impl Render for SearchBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 语言切换时刷新 InputState.placeholder
-        let current = crate::core::i18n::lang_version();
+        let current = clippi_core::core::i18n::lang_version();
         if self.last_lang_version != current {
             self.last_lang_version = current;
             self.input.update(cx, |state, cx| {

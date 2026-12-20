@@ -6,8 +6,6 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::core::settings::migrate_database;
 use crate::ui::components::confirm_dialog::{start_hold_countdown, ConfirmDialog, ConfirmStep};
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::{Ctrl, Radius};
@@ -15,10 +13,12 @@ use crate::ui::font::fs;
 use crate::ui::settings::SettingsEvent;
 use crate::ui::widgets;
 use crate::ui::widgets::ButtonExt;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::settings::migrate_database;
 
 use super::SettingsPanel;
-use crate::core::backup::{BackupContents, PreparedRestore};
 use crate::ui::components::app_list_dialog::{render_app_list_dialog, AppListDialogParams};
+use clippi_core::core::backup::{BackupContents, PreparedRestore};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -76,8 +76,10 @@ impl SettingsPanel {
             let result = if let Some(file) = selected {
                 let path = file.path().to_path_buf();
                 Some(
-                    cx.background_spawn(async move { crate::core::backup::prepare_restore(&path) })
-                        .await,
+                    cx.background_spawn(async move {
+                        clippi_core::core::backup::prepare_restore(&path)
+                    })
+                    .await,
                 )
             } else {
                 None
@@ -98,7 +100,7 @@ impl SettingsPanel {
                         Some(Err(error)) => {
                             log::error!("Read local backup failed: {error}");
                             cx.emit(SettingsEvent::DataError(
-                                if error == crate::core::backup::PLATFORM_MISMATCH {
+                                if error == clippi_core::core::backup::PLATFORM_MISMATCH {
                                     I18nKey::LocalRestorePlatformMismatch.text()
                                 } else {
                                     I18nKey::LocalRestoreFailed.text()
@@ -172,8 +174,12 @@ impl SettingsPanel {
                     Some(
                         cx.background_spawn(async move {
                             let _guard = background_guard;
-                            crate::core::backup::create_selected(&settings, &path, dialog.selected)
-                                .map(|()| None)
+                            clippi_core::core::backup::create_selected(
+                                &settings,
+                                &path,
+                                dialog.selected,
+                            )
+                            .map(|()| None)
                         })
                         .await,
                     )
@@ -197,16 +203,18 @@ impl SettingsPanel {
                                 settings.db_path = previous.db_path.clone();
                             }
                             let commit =
-                                settings.save_atomic_to(&crate::core::paths::config_path());
-                            match commit.and_then(|()| crate::core::settings::spawn_new_process()) {
+                                settings.save_atomic_to(&clippi_core::core::paths::config_path());
+                            match commit
+                                .and_then(|()| clippi_core::core::settings::spawn_new_process())
+                            {
                                 Ok(()) => {
                                     panel.state.update(cx, |state, _| state.settings = settings);
                                     cx.quit();
                                 }
                                 Err(error) => {
                                     log::error!("Local restore commit/restart failed: {error}");
-                                    if let Err(rollback) =
-                                        previous.save_atomic_to(&crate::core::paths::config_path())
+                                    if let Err(rollback) = previous
+                                        .save_atomic_to(&clippi_core::core::paths::config_path())
                                     {
                                         log::error!("Restore settings rollback failed: {rollback}");
                                     }
@@ -546,7 +554,7 @@ impl SettingsPanel {
     /// Save the max-items value and exit editing mode.
     fn save_max_items(&mut self, cx: &mut Context<Self>) {
         let text = self.max_items_input.read(cx).value().to_string();
-        let n = crate::core::settings::clamp_max_items(text.trim().parse().unwrap_or(0));
+        let n = clippi_core::core::settings::clamp_max_items(text.trim().parse().unwrap_or(0));
         self.state.update(cx, |s, _cx| {
             s.settings.max_items = n;
             s.settings.save();
@@ -595,7 +603,7 @@ impl SettingsPanel {
         // --- Snapshot current values. ---
         let app = self.state.read(cx);
         let db_path_display = app.settings.resolve_db_path();
-        let db_path_str = crate::core::paths::without_verbatim_prefix(&db_path_display)
+        let db_path_str = clippi_core::core::paths::without_verbatim_prefix(&db_path_display)
             .to_string_lossy()
             .to_string();
         let maintenance_running = self.window_manager.read(cx).is_maintenance_running();
@@ -712,7 +720,7 @@ impl SettingsPanel {
                                     }
                                     // AppState mutations run on this thread; drain usage jobs
                                     // before checkpointing and copying, with no await in between.
-                                    if !crate::services::usage_touch::flush() {
+                                    if !clippi_core::services::usage_touch::flush() {
                                         task_panel.update(cx, |_panel, cx| {
                                             cx.emit(SettingsEvent::DataError(
                                                 I18nKey::ErrUsagePending.text().into(),
@@ -747,7 +755,7 @@ impl SettingsPanel {
                                                 });
                                                 return;
                                             }
-                                            match crate::core::settings::spawn_new_process() {
+                                            match clippi_core::core::settings::spawn_new_process() {
                                                 Ok(()) => {
                                                     state.update(cx, |s, _cx| {
                                                         s.settings = migrated;
@@ -1378,15 +1386,15 @@ impl SettingsPanel {
         if self.window_manager.read(cx).is_maintenance_running() {
             return;
         }
-        let portable_path = crate::core::paths::portable_db_path()
+        let portable_path = clippi_core::core::paths::portable_db_path()
             .to_string_lossy()
             .to_string();
-        let system_path = crate::core::paths::system_data_dir()
+        let system_path = clippi_core::core::paths::system_data_dir()
             .join("clippi.db")
             .to_string_lossy()
             .to_string();
 
-        let currently_portable = crate::core::paths::is_portable_mode();
+        let currently_portable = clippi_core::core::paths::is_portable_mode();
 
         self.reset_data_dialog = Some(ResetDataDirState {
             selected: if currently_portable {
@@ -1433,7 +1441,7 @@ impl SettingsPanel {
             .ok()
             .and_then(|p| p.parent().map(|p| p.to_path_buf()))
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let sys_data = crate::core::paths::system_data_dir();
+        let sys_data = clippi_core::core::paths::system_data_dir();
 
         let (target_db, target_config, new_db_path) = match dialog.selected {
             StorageMode::Portable => (
@@ -1456,7 +1464,7 @@ impl SettingsPanel {
 
         // Drain usage writes before checkpointing. This handler runs on the UI
         // thread without yielding until the migration and restart are requested.
-        if !crate::services::usage_touch::flush() {
+        if !clippi_core::services::usage_touch::flush() {
             cx.emit(SettingsEvent::DataError(
                 I18nKey::ErrUsagePending.text().into(),
             ));
@@ -1493,7 +1501,7 @@ impl SettingsPanel {
                 Ok(()) => {
                     // The merge branch copies images too; keep both paths in
                     // sync so the new directory owns its cache and thumbnails.
-                    let copied = crate::core::paths::merge_cache_dirs(&old_path, &target_db);
+                    let copied = clippi_core::core::paths::merge_cache_dirs(&old_path, &target_db);
                     if copied > 0 {
                         log::info!("reset: copied {copied} cached files");
                     }
@@ -1541,7 +1549,7 @@ impl SettingsPanel {
         // A failed merge must never fall back to copying the source over the
         // target: the target already holds its own history, and the user chose
         // "merge" on that promise. Abort and leave both databases untouched.
-        let target = match crate::core::db::Database::open(&target_db.to_string_lossy()) {
+        let target = match clippi_core::core::db::Database::open(&target_db.to_string_lossy()) {
             Ok(target) => target,
             Err(e) => {
                 log::error!("reset: failed to open target DB: {e}");
@@ -1576,20 +1584,21 @@ impl SettingsPanel {
         let source_settings = self.state.read(cx).settings.clone();
         let merged = if target_config.exists() {
             match std::fs::read_to_string(target_config) {
-                Ok(content) => match toml::from_str::<crate::core::settings::AppSettings>(&content)
-                {
-                    Ok(target_settings) => crate::core::settings::merge_configs(
-                        &source_settings,
-                        &target_settings,
-                        new_db_path,
-                    ),
-                    Err(e) => {
-                        log::warn!("reset: failed to parse target config, using source: {e}");
-                        let mut s = source_settings.clone();
-                        s.db_path = new_db_path.to_string();
-                        s
+                Ok(content) => {
+                    match toml::from_str::<clippi_core::core::settings::AppSettings>(&content) {
+                        Ok(target_settings) => clippi_core::core::settings::merge_configs(
+                            &source_settings,
+                            &target_settings,
+                            new_db_path,
+                        ),
+                        Err(e) => {
+                            log::warn!("reset: failed to parse target config, using source: {e}");
+                            let mut s = source_settings.clone();
+                            s.db_path = new_db_path.to_string();
+                            s
+                        }
                     }
-                },
+                }
                 Err(e) => {
                     log::warn!("reset: failed to read target config, using source: {e}");
                     let mut s = source_settings.clone();
@@ -1603,7 +1612,7 @@ impl SettingsPanel {
             s
         };
         // ── 3. Merge cached files (images + file cache). ──
-        let copied = crate::core::paths::merge_cache_dirs(old_path, target_db);
+        let copied = clippi_core::core::paths::merge_cache_dirs(old_path, target_db);
         if copied > 0 {
             log::info!("reset: copied {copied} cached files");
         }
@@ -1632,7 +1641,7 @@ impl SettingsPanel {
     fn finalize_reset(
         &mut self,
         target_config: &std::path::Path,
-        settings: crate::core::settings::AppSettings,
+        settings: clippi_core::core::settings::AppSettings,
         exe_dir: &std::path::Path,
         selected: StorageMode,
         cx: &mut Context<Self>,
@@ -1664,7 +1673,7 @@ impl SettingsPanel {
             }
         }
 
-        match crate::core::settings::spawn_new_process() {
+        match clippi_core::core::settings::spawn_new_process() {
             Ok(()) => {
                 self.state.update(cx, |s, _cx| s.settings = settings);
             }
@@ -1901,7 +1910,7 @@ fn remap_migrated_paths(
     let new_dir = new_db
         .parent()
         .ok_or_else(|| "target database has no parent directory".to_string())?;
-    let db = crate::core::db::Database::open_for_job(&new_db.to_string_lossy())
+    let db = clippi_core::core::db::Database::open_for_job(&new_db.to_string_lossy())
         .map_err(|e| format!("open migrated database: {e}"))?;
     db.remap_cached_paths(old_dir, new_dir)
         .map_err(|e| format!("rewrite cached paths: {e}"))

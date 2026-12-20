@@ -11,7 +11,7 @@ use gpui::{
     Styled, Window,
 };
 
-use crate::core::secret::{MaskedValue, SensitivePreviewPart};
+use clippi_core::core::secret::{MaskedValue, SensitivePreviewPart};
 
 /// A lightweight `RenderOnce` component that renders structured
 /// `SensitivePreviewPart` segments with uniform styling.

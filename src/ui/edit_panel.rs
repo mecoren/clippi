@@ -12,10 +12,10 @@ use percent_encoding::percent_decode_str;
 use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::core::find_replace;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::types::{ClipboardItem, RichData};
-use crate::state::app::AppState;
+use clippi_core::core::find_replace;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::types::{ClipboardItem, RichData};
+use clippi_core::state::app::AppState;
 
 use super::design::palette::Palette;
 use super::design::size::{Ctrl, IconSize, Radius, Space};
@@ -132,7 +132,7 @@ impl EditPanel {
             last_session: 0,
             is_new: false,
             preview_generation: 0,
-            last_lang_version: crate::core::i18n::lang_version(),
+            last_lang_version: clippi_core::core::i18n::lang_version(),
             split_ratio: 0.5,
             split_dragging: None,
             split_drag_start_ratio: 0.5,
@@ -450,7 +450,7 @@ impl EditPanel {
 impl Render for EditPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 语言切换时刷新 InputState placeholder
-        let current = crate::core::i18n::lang_version();
+        let current = clippi_core::core::i18n::lang_version();
         if self.last_lang_version != current {
             self.last_lang_version = current;
             self.content_input.update(cx, |state, cx| {
@@ -600,7 +600,7 @@ impl Render for EditPanel {
                                 this.update(cx, |panel, cx| {
                                     let text = panel.content_input.read(cx).value().to_string();
                                     let html = panel.selected_type == "html";
-                                    let links = crate::core::links::extract_content(
+                                    let links = clippi_core::core::links::extract_content(
                                         if html { "" } else { &text },
                                         html.then_some(text.as_str()),
                                     );

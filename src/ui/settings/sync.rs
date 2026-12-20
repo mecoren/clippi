@@ -9,9 +9,6 @@ use gpui::prelude::*;
 use gpui::*;
 use gpui_kit::component::scroll::ScrollableElement;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::services::gpui_sync::format_last_sync;
-use crate::state::sync::BackendStatus;
 use crate::ui::components::wait_switch::WaitToggleSwitch;
 use crate::ui::components::wait_tabs::WaitTabs;
 use crate::ui::design::motion;
@@ -20,6 +17,9 @@ use crate::ui::design::size::{Radius, Space};
 use crate::ui::design::typography::{self, type_role};
 use crate::ui::transition::keyed_transition;
 use crate::ui::widgets::{self, ButtonExt, PillTone};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::services::gpui_sync::format_last_sync;
+use clippi_core::state::sync::BackendStatus;
 
 use super::{BackendCollapseState, SettingsPanel};
 
@@ -377,7 +377,7 @@ impl SettingsPanel {
                 let backends = this.read(cx).state.read(cx).settings.sync_backends.clone();
                 if let Some(config) = backends.iter().find(|backend| &backend.id == id) {
                     if let Some(backend) =
-                        crate::services::backends::create_config_snapshot_backend(config)
+                        clippi_core::services::backends::create_config_snapshot_backend(config)
                     {
                         wm.update(cx, |wm, _cx| wm.start_config_download(backend));
                     }

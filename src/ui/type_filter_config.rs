@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
 use crate::ui::transition::keyed_transition;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 use super::components::reorder::{
     drag_grip, ease_in_out, row_drag_position, GRABBING_CURSOR, GRAB_CURSOR,

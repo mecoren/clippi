@@ -23,7 +23,7 @@ use crate::ui::font::fs;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::core::i18n_keys::I18nKey;
+use clippi_core::core::i18n_keys::I18nKey;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -259,7 +259,7 @@ impl ConfirmDialog {
 
     /// Add paste shortcut confirmation.
     pub fn add_paste_shortcut(app_name: &str, shortcut: &str) -> Self {
-        let shortcut = crate::platform::hotkey::hotkey_display(shortcut);
+        let shortcut = clippi_core::platform::hotkey::hotkey_display(shortcut);
         Self::new()
             .title(I18nKey::HotkeyPasteShortcutConfirmAddTitle.text())
             .message(I18nKey::HotkeyPasteShortcutConfirmAddMsg.fmt(&[app_name, &shortcut]))

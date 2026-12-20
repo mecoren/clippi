@@ -10,10 +10,10 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 
-use crate::core::changelog;
-use crate::core::i18n_keys::I18nKey;
 use crate::ui::design::size::Space;
 use crate::ui::widgets;
+use clippi_core::core::changelog;
+use clippi_core::core::i18n_keys::I18nKey;
 
 use super::SettingsPanel;
 

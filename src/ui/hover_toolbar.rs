@@ -55,8 +55,8 @@ use gpui::*;
 
 use super::widgets;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::core::types::{ContentType, RichData};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::types::{ContentType, RichData};
 
 use super::design::motion;
 use super::design::palette::Palette;
@@ -82,7 +82,7 @@ pub struct HoverToolbarProps {
 }
 
 /// Link entries already represent a URL; extraction is for text containing links.
-pub fn item_has_extractable_links(item: &crate::core::types::ClipboardItem) -> bool {
+pub fn item_has_extractable_links(item: &clippi_core::core::types::ClipboardItem) -> bool {
     item.meta_type != "link"
         && matches!(
             item.content_type,
@@ -94,28 +94,27 @@ pub fn item_has_extractable_links(item: &crate::core::types::ClipboardItem) -> b
 impl HoverToolbarProps {
     /// Derive from a ClipboardItem with external selection context.
     pub fn from_item(
-        item: &crate::core::types::ClipboardItem,
+        item: &clippi_core::core::types::ClipboardItem,
         selected_count: usize,
         is_selected: bool,
     ) -> Self {
         Self {
             is_transfer: item.id < 0 && item.meta_type == "transfer",
-            transfer_is_local: crate::core::types::FileData::from_json(&item.file_data)
+            transfer_is_local: clippi_core::core::types::FileData::from_json(&item.file_data)
                 .files
                 .first()
                 .is_some_and(|file| !file.path.is_empty()),
-            transfer_pinned: item
-                .tags
-                .iter()
-                .any(|tag| tag.uid == crate::core::transfer_types::TRANSFER_STATUS_PINNED_UID),
+            transfer_pinned: item.tags.iter().any(|tag| {
+                tag.uid == clippi_core::core::transfer_types::TRANSFER_STATUS_PINNED_UID
+            }),
             content_type: item.content_type,
             meta_type: item.meta_type.clone(),
             full_text: item.full_text.clone(),
             has_rich_content: matches!(
                 item.display_kind(),
-                crate::core::types::DisplayKind::Html
-                    | crate::core::types::DisplayKind::Markdown
-                    | crate::core::types::DisplayKind::Rtf
+                clippi_core::core::types::DisplayKind::Html
+                    | clippi_core::core::types::DisplayKind::Markdown
+                    | clippi_core::core::types::DisplayKind::Rtf
             ),
             has_qr_code: {
                 let rich = RichData::from_json(&item.rich_data);
@@ -148,8 +147,8 @@ pub(crate) fn single_open_action(props: &HoverToolbarProps) -> Option<&'static s
     }
     if props.meta_type == "path" {
         // A path that does not exist on this machine has nothing to reveal.
-        return (crate::core::types::path_is_native(&props.full_text)
-            && crate::core::types::path_exists(&props.full_text))
+        return (clippi_core::core::types::path_is_native(&props.full_text)
+            && clippi_core::core::types::path_exists(&props.full_text))
         .then_some("open_location");
     }
     match props.content_type {
@@ -638,7 +637,7 @@ impl RenderOnce for HoverToolbar {
 #[cfg(test)]
 mod open_action_tests {
     use super::{item_has_extractable_links, single_open_action, HoverToolbarProps};
-    use crate::core::types::{ClipboardItem, ContentType, RichData};
+    use clippi_core::core::types::{ClipboardItem, ContentType, RichData};
 
     fn props_for(item: &ClipboardItem) -> HoverToolbarProps {
         HoverToolbarProps::from_item(item, 1, false)

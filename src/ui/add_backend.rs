@@ -10,10 +10,6 @@ use gpui::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::core::settings::{compose_webdav_url, BackendConfig};
-use crate::services::backends::local_folder::detect_presets;
-use crate::services::gpui_sync::test_webdav_connection;
 use crate::ui::design::motion;
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::{Ctrl, IconSize, Radius, Space};
@@ -21,6 +17,10 @@ use crate::ui::design::typography::{self, type_role};
 use crate::ui::transition::keyed_transition;
 use crate::ui::widgets::{self, ButtonExt, Tone};
 use crate::ui::window_manager::{WebDavBackendForm, WindowManager};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::settings::{compose_webdav_url, BackendConfig};
+use clippi_core::services::backends::local_folder::detect_presets;
+use clippi_core::services::gpui_sync::test_webdav_connection;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditorStep {
@@ -87,7 +87,7 @@ impl AddBackendPanel {
             test_error: String::new(),
             _test_task: None,
             _folder_dialog_task: None,
-            last_lang_version: crate::core::i18n::lang_version(),
+            last_lang_version: clippi_core::core::i18n::lang_version(),
             _input_subscriptions: Vec::new(),
         };
         for input in [
@@ -616,7 +616,7 @@ impl AddBackendPanel {
 impl Render for AddBackendPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 语言切换时刷新 InputState placeholder
-        let current = crate::core::i18n::lang_version();
+        let current = clippi_core::core::i18n::lang_version();
         if self.last_lang_version != current {
             self.last_lang_version = current;
             self.name_input.update(cx, |state, cx| {

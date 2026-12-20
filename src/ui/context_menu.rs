@@ -20,8 +20,8 @@ use super::widgets;
 
 use super::hover_toolbar::{single_open_action, HoverToolbarProps};
 
-use crate::core::i18n_keys::I18nKey;
-use crate::core::types::{ClipboardItem, ContentType};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::types::{ClipboardItem, ContentType};
 
 type MenuActionHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type MenuDismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -52,17 +52,17 @@ pub struct MenuItemContext {
 }
 
 impl MenuItemContext {
-    pub fn from_item(item: &crate::core::types::ClipboardItem) -> Self {
-        use crate::core::types::{ContentType, DisplayKind};
+    pub fn from_item(item: &clippi_core::core::types::ClipboardItem) -> Self {
+        use clippi_core::core::types::{ContentType, DisplayKind};
         let is_color = item.meta_type == "color";
         // --- is_hex = true → show "Paste as RGB" (convert FROM hex) ---
-        let is_hex = is_color && crate::core::color::is_hex_format(&item.full_text);
+        let is_hex = is_color && clippi_core::core::color::is_hex_format(&item.full_text);
         // Only show "paste as plain text" when item has actual rich formatting
         let is_rich_text = matches!(
             item.display_kind(),
             DisplayKind::Html | DisplayKind::Markdown | DisplayKind::Rtf
         );
-        let file_data = crate::core::types::FileData::from_json(&item.file_data);
+        let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
         let is_transfer = item.content_type == ContentType::File
             && (file_data.is_transfer() || !file_data.remote_hash.is_empty());
         Self {
@@ -75,8 +75,8 @@ impl MenuItemContext {
             is_pinned: item.pinned,
             is_link: item.meta_type == "link",
             is_path: item.meta_type == "path"
-                && crate::core::types::path_is_native(&item.full_text)
-                && crate::core::types::path_exists(&item.full_text),
+                && clippi_core::core::types::path_is_native(&item.full_text)
+                && clippi_core::core::types::path_exists(&item.full_text),
             opens_in_editor: matches!(
                 item.content_type,
                 ContentType::PlainText | ContentType::RichText
@@ -683,8 +683,8 @@ impl ContextMenu {
     /// 动作名带 `clean_paste:` 前缀，分发处按前缀取变换 id，避免为五种
     /// 变换各写一个 `match` 分支。
     pub fn for_clean_paste() -> Self {
-        use crate::core::i18n_keys::text_transform_label;
-        let items = crate::core::text_transform::TextTransform::ALL
+        use clippi_core::core::i18n_keys::text_transform_label;
+        let items = clippi_core::core::text_transform::TextTransform::ALL
             .into_iter()
             .map(|transform| RawMenuItem {
                 label: text_transform_label(transform).into(),

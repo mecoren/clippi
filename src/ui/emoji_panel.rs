@@ -8,10 +8,10 @@ use super::design::palette::Palette;
 use super::filter_bar::{filter_chip, filter_toolbar};
 use super::font::fs;
 use super::widgets;
-use crate::core::emoji::{self, EmojiEntry};
-use crate::core::i18n_keys::I18nKey;
-use crate::core::{kaomoji, symbols};
-use crate::state::app::AppState;
+use clippi_core::core::emoji::{self, EmojiEntry};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::{kaomoji, symbols};
+use clippi_core::state::app::AppState;
 
 const EMOJI_CATEGORIES: &[(I18nKey, &str)] = &[
     (I18nKey::EmojiRecent, "ClockIcon"),
@@ -100,7 +100,7 @@ impl EmojiPanel {
             scroll: UniformListScrollHandle::new(),
             category_scroll: ScrollHandle::new(),
             category_scroll_left: std::cell::Cell::new(false),
-            lang_version: crate::core::i18n::lang_version(),
+            lang_version: clippi_core::core::i18n::lang_version(),
             _subscription: subscription,
         };
         panel.rebuild(cx);
@@ -317,7 +317,7 @@ impl Render for EmojiPanel {
             self.columns = columns;
             self.rebuild(cx);
         }
-        let version = crate::core::i18n::lang_version();
+        let version = clippi_core::core::i18n::lang_version();
         if version != self.lang_version {
             self.lang_version = version;
             let placeholder = self.search_placeholder();
@@ -578,8 +578,8 @@ impl Render for EmojiPanel {
 #[cfg(test)]
 mod tests {
     use super::{vertical_selection, EMOJI_CATEGORIES};
-    use crate::core::i18n_keys::I18nKey;
-    use crate::core::{kaomoji, symbols};
+    use clippi_core::core::i18n_keys::I18nKey;
+    use clippi_core::core::{kaomoji, symbols};
 
     #[test]
     fn vertical_navigation_respects_partial_recent_row() {

@@ -11,9 +11,9 @@ use gpui::*;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 
-use crate::core::i18n_keys::I18nKey;
+use clippi_core::core::i18n_keys::I18nKey;
 
-use crate::core::types::TagInfo;
+use clippi_core::core::types::TagInfo;
 
 use super::components::reorder::{
     drag_source, drop_target, DragAutoScroll, ReorderDrag, ReorderKey,
@@ -134,7 +134,9 @@ impl RenderOnce for TagPickerPanel {
             tags
         } else {
             tags.into_iter()
-                .filter(|(tag, _)| crate::core::search::text_matches_term(&tag.name, &filter_text))
+                .filter(|(tag, _)| {
+                    clippi_core::core::search::text_matches_term(&tag.name, &filter_text)
+                })
                 .collect()
         };
         let rows: Vec<Vec<(TagInfo, TagState)>> =

@@ -15,28 +15,6 @@ use std::time::{Duration, Instant};
 use chrono::Datelike;
 use gpui::*;
 
-use crate::core::data_operation::{DataOperationGuard, DataOperationState};
-use crate::core::frontend::{
-    clamp_to_work_area, PositionMode, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, PANEL_OFFSET_X,
-    SUPPRESS_DURATION_MS,
-};
-use crate::core::i18n_keys::I18nKey;
-use crate::platform::focus::{start_focus_watcher, FocusWatcher};
-use crate::platform::hotkey::{
-    create_hotkey_listener, hotkey_display, HotkeyEvent, HotkeyListener, HotkeyRecordingPress,
-    QuickAction,
-};
-use crate::platform::keyboard_hook::{self, QuickKey};
-use crate::platform::monitor;
-use crate::platform::tray::{TrayAction, TrayManager};
-#[cfg(target_os = "windows")]
-use crate::platform::windows_hotkeys;
-use crate::services::config_sync::{ConfigSyncResult, ConfigSyncService};
-use crate::services::gpui_clipboard::GpuiClipboardService;
-use crate::services::gpui_sync::GpuiSyncService;
-use crate::services::transfer_station::GpuiTransferService;
-use crate::services::update;
-use crate::state::app::AppState;
 use crate::ui::preview::{
     dock_preview_bounds, PreviewConnectorView, PreviewFlyoutTarget, PreviewFlyoutView,
     PreviewPanelView, PreviewWindowEvent, PreviewWindowView,
@@ -46,6 +24,28 @@ use crate::ui::quick_paste::QUICK_WINDOW_CORNER_RADIUS;
 use crate::ui::quick_paste::{
     quick_window_height, QuickPasteEvent, QuickPasteView, QUICK_WINDOW_WIDTH,
 };
+use clippi_core::core::data_operation::{DataOperationGuard, DataOperationState};
+use clippi_core::core::frontend::{
+    clamp_to_work_area, PositionMode, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, PANEL_OFFSET_X,
+    SUPPRESS_DURATION_MS,
+};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::platform::focus::{start_focus_watcher, FocusWatcher};
+use clippi_core::platform::hotkey::{
+    create_hotkey_listener, hotkey_display, HotkeyEvent, HotkeyListener, HotkeyRecordingPress,
+    QuickAction,
+};
+use clippi_core::platform::keyboard_hook::{self, QuickKey};
+use clippi_core::platform::monitor;
+use clippi_core::platform::tray::{TrayAction, TrayManager};
+#[cfg(target_os = "windows")]
+use clippi_core::platform::windows_hotkeys;
+use clippi_core::services::config_sync::{ConfigSyncResult, ConfigSyncService};
+use clippi_core::services::gpui_clipboard::GpuiClipboardService;
+use clippi_core::services::gpui_sync::GpuiSyncService;
+use clippi_core::services::transfer_station::GpuiTransferService;
+use clippi_core::services::update;
+use clippi_core::state::app::AppState;
 
 /// Shared foreground app name for cross-service coordination.
 pub type ForegroundAppName = Arc<Mutex<String>>;
@@ -95,9 +95,9 @@ fn flyout_anchor(
 /// `target`, so a retarget only replaces the goal: position and velocity carry
 /// over and pointer motion never restarts the motion.
 struct FlyoutAnim {
-    attachment: Rc<crate::platform::preview_flyout::Attachment>,
+    attachment: Rc<clippi_core::platform::preview_flyout::Attachment>,
     wm: Entity<WindowManager>,
-    target: crate::platform::preview_flyout::LogicalRect,
+    target: clippi_core::platform::preview_flyout::LogicalRect,
     /// Shared with the WindowManager so a retarget inherits the velocity.
     velocity: Rc<Cell<[f32; 4]>>,
     last: Instant,
@@ -208,13 +208,13 @@ impl Drop for NativeDialogGuard {
 #[derive(Debug, Clone)]
 pub enum DataMaintenanceResult {
     Cleanup {
-        stats: crate::core::cache_cleanup::CleanupStats,
+        stats: clippi_core::core::cache_cleanup::CleanupStats,
         cache_marker: Option<String>,
         retention_marker: Option<String>,
         show_toast: bool,
     },
     ClearClipboard {
-        stats: crate::core::cache_cleanup::ClearClipboardStats,
+        stats: clippi_core::core::cache_cleanup::ClearClipboardStats,
         cache_marker: Option<String>,
     },
     Failed(String),
@@ -412,7 +412,7 @@ fn position_quick_window_windows(
         (0, 0)
     };
 
-    let positioned = crate::platform::quick_window::show_at(
+    let positioned = clippi_core::platform::quick_window::show_at(
         hwnd as isize,
         x - left_offset,
         y - top_offset,
@@ -635,7 +635,7 @@ pub struct WindowManager {
     #[cfg(target_os = "windows")]
     last_win_v_recheck: Option<Instant>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    sidebar_attachment: Option<std::rc::Rc<crate::platform::tag_window::Attachment>>,
+    sidebar_attachment: Option<std::rc::Rc<clippi_core::platform::tag_window::Attachment>>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     sidebar_allowed: bool,
     focus_watcher: Option<FocusWatcher>,
@@ -738,7 +738,7 @@ pub struct WindowManager {
     // --- Hover preview flyout (owned, non-activating popup) ---
     preview_flyout_window: Option<AnyWindowHandle>,
     preview_flyout_view: Option<Entity<PreviewFlyoutView>>,
-    preview_flyout_attachment: Option<Rc<crate::platform::preview_flyout::Attachment>>,
+    preview_flyout_attachment: Option<Rc<clippi_core::platform::preview_flyout::Attachment>>,
     preview_flyout_expanded: bool,
     /// The flyout's native handle; owner of the connector overlay window.
     preview_flyout_native: Option<isize>,
@@ -757,7 +757,7 @@ pub struct WindowManager {
     // --- Card → flyout connector overlay (click-through) ---
     preview_connector_window: Option<AnyWindowHandle>,
     preview_connector_view: Option<Entity<PreviewConnectorView>>,
-    preview_connector_overlay: Option<Rc<crate::platform::preview_overlay::Overlay>>,
+    preview_connector_overlay: Option<Rc<clippi_core::platform::preview_overlay::Overlay>>,
     /// In-flight connector overlay placement (native window move).
     preview_connector_place_task: Option<Task<()>>,
     /// Band the connector overlay currently covers; `None` while hidden.
@@ -867,7 +867,7 @@ pub struct WindowManager {
     // ── Config sync ──
     config_sync_service: ConfigSyncService,
     /// Snapshot downloaded from the backend, awaiting user confirmation.
-    config_sync_pending_snapshot: Option<crate::core::config_sync::ConfigSnapshot>,
+    config_sync_pending_snapshot: Option<clippi_core::core::config_sync::ConfigSnapshot>,
 }
 
 impl EventEmitter<WindowManagerEvent> for WindowManager {}
@@ -1059,7 +1059,7 @@ impl WindowManager {
         self._poll_task = Some(cx.spawn(async move |weak_self, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(
-                    crate::services::poll_loop::POLL_INTERVAL_MS,
+                    clippi_core::services::poll_loop::POLL_INTERVAL_MS,
                 ))
                 .await;
             let Some(this) = weak_self.upgrade() else {
@@ -1281,7 +1281,7 @@ impl WindowManager {
         self.poll_transfer(cx);
 
         // --- 12. Background file availability probes ---
-        if crate::services::file_status::take_status_changed() {
+        if clippi_core::services::file_status::take_status_changed() {
             cx.emit(WindowManagerEvent::FileStatusChanged);
         }
 
@@ -1295,8 +1295,8 @@ impl WindowManager {
         // --- 15. Working-set trim requested by a finished background checkpoint ---
         // Runs here, on the UI thread and after the checkpoint thread is gone,
         // so the process settles at the lowest working set the OS allows.
-        if crate::platform::util::take_working_set_trim_request() {
-            crate::platform::util::trim_process_working_set();
+        if clippi_core::platform::util::take_working_set_trim_request() {
+            clippi_core::platform::util::trim_process_working_set();
             log::info!("wm working set trim applied at=+{}ms", crate::startup_ms());
         }
     }
@@ -1506,7 +1506,7 @@ impl WindowManager {
         let today = chrono::Local::now().date_naive();
         let retention_days = settings.retention_days;
 
-        let options = crate::core::cache_cleanup::CleanupOptions {
+        let options = clippi_core::core::cache_cleanup::CleanupOptions {
             clean_orphan_cache: true,
             clean_expired_tombstones: true,
             retention_days: if retention_days > 0 {
@@ -1518,10 +1518,10 @@ impl WindowManager {
         };
 
         let db_path = settings.resolve_db_path();
-        let sync_scope = crate::core::cache_cleanup::CleanupSyncScope {
+        let sync_scope = clippi_core::core::cache_cleanup::CleanupSyncScope {
             include_images: settings.sync_include_images,
             favorites_only: settings.sync_favorites_only,
-            device_name: crate::services::backends::local_folder::hostname(),
+            device_name: clippi_core::services::backends::local_folder::hostname(),
         };
         let pending_result = self.pending_maintenance_result.clone();
         let cache_marker = cleanup_marker_for_interval(interval, today);
@@ -1532,25 +1532,26 @@ impl WindowManager {
             // Maintenance runs against the schema the main window already
             // opened; `open` would re-run the migration chain and the icon
             // prune (a write transaction) just to delete rows.
-            let result = match crate::core::db::Database::open_for_job(&db_path.to_string_lossy()) {
-                Ok(db) => {
-                    let stats = crate::core::cache_cleanup::run_cleanup_with_options(
-                        &db,
-                        &options,
-                        Some(&sync_scope),
-                    );
-                    DataMaintenanceResult::Cleanup {
-                        stats,
-                        cache_marker: Some(cache_marker),
-                        retention_marker,
-                        show_toast: true,
+            let result =
+                match clippi_core::core::db::Database::open_for_job(&db_path.to_string_lossy()) {
+                    Ok(db) => {
+                        let stats = clippi_core::core::cache_cleanup::run_cleanup_with_options(
+                            &db,
+                            &options,
+                            Some(&sync_scope),
+                        );
+                        DataMaintenanceResult::Cleanup {
+                            stats,
+                            cache_marker: Some(cache_marker),
+                            retention_marker,
+                            show_toast: true,
+                        }
                     }
-                }
-                Err(e) => {
-                    log::error!("request_cleanup: failed to open DB: {e}");
-                    DataMaintenanceResult::Failed(e.to_string())
-                }
-            };
+                    Err(e) => {
+                        log::error!("request_cleanup: failed to open DB: {e}");
+                        DataMaintenanceResult::Failed(e.to_string())
+                    }
+                };
             if let Ok(mut slot) = pending_result.lock() {
                 *slot = Some(result);
             }
@@ -1573,7 +1574,7 @@ impl WindowManager {
 
         let settings = self.state.read(cx).settings.clone();
         let db_path = settings.resolve_db_path();
-        let device_name = crate::services::backends::local_folder::hostname();
+        let device_name = clippi_core::services::backends::local_folder::hostname();
         let pending_result = self.pending_maintenance_result.clone();
         let today = chrono::Local::now().date_naive();
         let cache_marker = cleanup_marker_for_interval(settings.cleanup_interval.as_str(), today);
@@ -1583,55 +1584,57 @@ impl WindowManager {
             // Maintenance runs against the schema the main window already
             // opened; `open` would re-run the migration chain and the icon
             // prune (a write transaction) just to delete rows.
-            let result = match crate::core::db::Database::open_for_job(&db_path.to_string_lossy()) {
-                Ok(db) => {
-                    // Clear clipboard history in a transaction.
-                    let clear_result = match db.clear_clipboard_history(
-                        &device_name,
-                        include_favorites,
-                        include_tagged,
-                        include_noted,
-                    ) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            log::error!("request_clear_data: clear failed: {e}");
-                            if let Ok(mut slot) = pending_result.lock() {
-                                *slot = Some(DataMaintenanceResult::Failed(format!(
-                                    "Clear failed: {e}"
-                                )));
+            let result =
+                match clippi_core::core::db::Database::open_for_job(&db_path.to_string_lossy()) {
+                    Ok(db) => {
+                        // Clear clipboard history in a transaction.
+                        let clear_result = match db.clear_clipboard_history(
+                            &device_name,
+                            include_favorites,
+                            include_tagged,
+                            include_noted,
+                        ) {
+                            Ok(r) => r,
+                            Err(e) => {
+                                log::error!("request_clear_data: clear failed: {e}");
+                                if let Ok(mut slot) = pending_result.lock() {
+                                    *slot = Some(DataMaintenanceResult::Failed(format!(
+                                        "Clear failed: {e}"
+                                    )));
+                                }
+                                return;
                             }
-                            return;
+                        };
+
+                        // Post-clear cache maintenance.
+                        let maintenance =
+                            clippi_core::core::cache_cleanup::run_cache_maintenance(&db);
+
+                        let stats = clippi_core::core::cache_cleanup::ClearClipboardStats {
+                            deleted_items: clear_result.deleted_items,
+                            deleted_favorites: clear_result.deleted_favorites,
+                            deleted_hotkey_item_ids: clear_result.deleted_hotkey_item_ids,
+                            deleted_file_paths: clear_result.deleted_file_paths,
+                            orphan_images: maintenance.orphan_images,
+                            unreferenced_icons: maintenance.unreferenced_icons,
+                            sync_dirty: clear_result.tombstones_written > 0,
+                            cache_remove_failed: maintenance.cache_remove_failed,
+                            scan_complete: maintenance.scan_complete,
+                        };
+                        // Only advance the cache marker when maintenance finished
+                        // without failure; otherwise retry on a later cycle.
+                        let cache_ok =
+                            maintenance.scan_complete && maintenance.cache_remove_failed == 0;
+                        DataMaintenanceResult::ClearClipboard {
+                            stats,
+                            cache_marker: cache_ok.then_some(cache_marker),
                         }
-                    };
-
-                    // Post-clear cache maintenance.
-                    let maintenance = crate::core::cache_cleanup::run_cache_maintenance(&db);
-
-                    let stats = crate::core::cache_cleanup::ClearClipboardStats {
-                        deleted_items: clear_result.deleted_items,
-                        deleted_favorites: clear_result.deleted_favorites,
-                        deleted_hotkey_item_ids: clear_result.deleted_hotkey_item_ids,
-                        deleted_file_paths: clear_result.deleted_file_paths,
-                        orphan_images: maintenance.orphan_images,
-                        unreferenced_icons: maintenance.unreferenced_icons,
-                        sync_dirty: clear_result.tombstones_written > 0,
-                        cache_remove_failed: maintenance.cache_remove_failed,
-                        scan_complete: maintenance.scan_complete,
-                    };
-                    // Only advance the cache marker when maintenance finished
-                    // without failure; otherwise retry on a later cycle.
-                    let cache_ok =
-                        maintenance.scan_complete && maintenance.cache_remove_failed == 0;
-                    DataMaintenanceResult::ClearClipboard {
-                        stats,
-                        cache_marker: cache_ok.then_some(cache_marker),
                     }
-                }
-                Err(e) => {
-                    log::error!("request_clear_data: failed to open DB: {e}");
-                    DataMaintenanceResult::Failed(e.to_string())
-                }
-            };
+                    Err(e) => {
+                        log::error!("request_clear_data: failed to open DB: {e}");
+                        DataMaintenanceResult::Failed(e.to_string())
+                    }
+                };
             if let Ok(mut slot) = pending_result.lock() {
                 *slot = Some(result);
             }
@@ -1675,7 +1678,7 @@ impl WindowManager {
                 cx.emit(WindowManagerEvent::SyncChanged);
             }
             ConfigSyncResult::Error(e) => {
-                use crate::core::config_sync::ConfigSyncError;
+                use clippi_core::core::config_sync::ConfigSyncError;
                 log::warn!("Config sync error: {e}");
                 let msg = match &e {
                     ConfigSyncError::RemoteNotFound => {
@@ -1714,7 +1717,7 @@ impl WindowManager {
     /// Get the downloaded snapshot (if any) awaiting user confirmation.
     pub fn config_sync_pending_snapshot(
         &self,
-    ) -> Option<&crate::core::config_sync::ConfigSnapshot> {
+    ) -> Option<&clippi_core::core::config_sync::ConfigSnapshot> {
         self.config_sync_pending_snapshot.as_ref()
     }
 
@@ -1726,7 +1729,7 @@ impl WindowManager {
     /// Start uploading local config to the given backend.
     pub fn start_config_upload(
         &mut self,
-        backend: Arc<dyn crate::services::backends::ConfigSnapshotBackend>,
+        backend: Arc<dyn clippi_core::services::backends::ConfigSnapshotBackend>,
         cx: &mut Context<Self>,
     ) -> bool {
         let settings = self.state.read(cx).settings.clone();
@@ -1736,7 +1739,7 @@ impl WindowManager {
     /// Start downloading config from the given backend.
     pub fn start_config_download(
         &mut self,
-        backend: Arc<dyn crate::services::backends::ConfigSnapshotBackend>,
+        backend: Arc<dyn clippi_core::services::backends::ConfigSnapshotBackend>,
     ) -> bool {
         self.config_sync_pending_snapshot = None;
         self.config_sync_service.start_download(backend)
@@ -1769,7 +1772,7 @@ impl WindowManager {
         // Backup current config. Backup success is a precondition for
         // continuing — without it there is no way to recover the previous
         // settings if the merge or save fails.
-        let config_path = crate::core::paths::config_path();
+        let config_path = clippi_core::core::paths::config_path();
         let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
         let backup_path =
             config_path.with_file_name(format!("clippi.toml.before-cloud-apply.{now}.bak"));
@@ -1806,7 +1809,7 @@ impl WindowManager {
         // On spawn failure the merged config stays on disk and in memory
         // (recoverable from the backup), and the current process keeps
         // running — the next manual restart picks up the new config.
-        match crate::core::settings::spawn_new_process() {
+        match clippi_core::core::settings::spawn_new_process() {
             Ok(()) => {
                 log::info!("Restarting after cloud config apply");
                 // Graceful shutdown: WAL checkpoint + geometry save run
@@ -1916,7 +1919,7 @@ impl WindowManager {
                                 serde_json::from_str(&e.paste_format).ok()
                             }
                         })
-                        .unwrap_or(crate::core::types::HotkeyPasteFormat::Default);
+                        .unwrap_or(clippi_core::core::types::HotkeyPasteFormat::Default);
                     if let Some(id) = item_id {
                         state.update(cx, move |s, _cx| {
                             Self::paste_item_with_format(s, id, format);
@@ -1987,10 +1990,10 @@ impl WindowManager {
     /// 无操作则静默结束；否则纯文本写回（防自记录）→ 模拟粘贴。
     /// 全程不弹出/隐藏/移动任何 Clippi 窗口、不抢占焦点（spec §3.2）。
     fn paste_plain_from_clipboard(&mut self, cx: &mut Context<Self>) {
-        use crate::core::paste_plain::{
+        use clippi_core::core::paste_plain::{
             map_to_plain_paste, ClipboardContentClass, PastePlainDecision,
         };
-        use crate::platform::clipboard::{
+        use clippi_core::platform::clipboard::{
             classify_clipboard_for_plain_paste, with_clipboard_context,
         };
 
@@ -2017,10 +2020,10 @@ impl WindowManager {
         // §3.3.3 纯文本写回，复用既有防自记录一次性标志（AC-6）。
         let batch_pasting = self.clipboard_service.batch_pasting();
         let skip_next = self.clipboard_service.skip_next();
-        let wrote = crate::state::app::AppState::with_internal_clipboard_write(
+        let wrote = clippi_core::state::app::AppState::with_internal_clipboard_write(
             &batch_pasting,
             &skip_next,
-            || crate::services::clipboard_ops::write_text_to_clipboard(&text),
+            || clippi_core::services::clipboard_ops::write_text_to_clipboard(&text),
         );
         if !wrote {
             log::warn!("paste-plain hotkey: failed to write plain text back to clipboard");
@@ -2028,7 +2031,7 @@ impl WindowManager {
         }
 
         // 短验证，与既有粘贴路径一致；失败不回滚（§6.4 明确接受写回保留）。
-        crate::services::clipboard_ops::verify_clipboard_content(&text, 200);
+        clippi_core::services::clipboard_ops::verify_clipboard_content(&text, 200);
 
         // §3.3.4 复用模拟粘贴（含前台窗口焦点恢复）。粘贴失败时剪贴板保留已
         // 写回的纯文本（§6.4），记日志、不弹窗。
@@ -2038,9 +2041,9 @@ impl WindowManager {
         // GPUI 主线程，期间 SetForegroundWindow 的前台切换无法被消息泵处理，
         // 焦点校验超时后 Ctrl+V 落到非目标上下文，导致"剪贴板已写入但未粘贴"。
         // 与全局热键粘贴（paste_item_plain / paste_as_rgb 等）保持一致的异步路径。
-        crate::platform::paste::restore_paste_target();
+        clippi_core::platform::paste::restore_paste_target();
         let shortcuts = std::sync::Arc::new(self.state.read(cx).settings.paste_shortcuts.clone());
-        crate::platform::paste::paste_after_delay(shortcuts);
+        clippi_core::platform::paste::paste_after_delay(shortcuts);
     }
 
     /// §3.1 黑名单闸门：与 poll_blacklist 的判定一致（前台应用命中快捷键
@@ -2347,7 +2350,7 @@ impl WindowManager {
         // A background favicon fetch published a new cache file. Cards read the
         // icon straight from that file, so the lists only need a repaint:
         // replacing their items would drop selection and scroll position.
-        if crate::services::favicon::take_favicon_ready() {
+        if clippi_core::services::favicon::take_favicon_ready() {
             cx.emit(WindowManagerEvent::FaviconReady);
             self.notify_quick_asset_ready(cx);
         }
@@ -2385,7 +2388,7 @@ impl WindowManager {
         // Refresh the shared input-owner record in the existing poll loop.
         // Tray-restored custom windows do not always emit usable focus events.
         #[cfg(target_os = "windows")]
-        crate::platform::focus::sample_paste_target();
+        clippi_core::platform::focus::sample_paste_target();
         // Update foreground app name for blacklist
         self.update_foreground_app_name(cx);
 
@@ -2481,7 +2484,7 @@ impl WindowManager {
         if !self.visible || !self.state.read(cx).alt_hint_gated {
             return false;
         }
-        if crate::platform::hotkey::alt_is_down() {
+        if clippi_core::platform::hotkey::alt_is_down() {
             return true;
         }
         self.apply_alt_hint(false, cx);
@@ -2513,7 +2516,7 @@ impl WindowManager {
         if !active || !enabled {
             return;
         }
-        let down = crate::platform::hotkey::alt_is_down();
+        let down = clippi_core::platform::hotkey::alt_is_down();
         // A still-held Alt behind an armed gate is the summoning gesture; the
         // release watcher owns that transition.
         if down && self.state.read(cx).alt_hint_gated {
@@ -3344,7 +3347,7 @@ impl WindowManager {
 
     /// Restart the application: flush, spawn new process, then quit.
     fn do_restart(&mut self, cx: &mut Context<Self>) {
-        match crate::core::settings::spawn_new_process() {
+        match clippi_core::core::settings::spawn_new_process() {
             Ok(()) => {
                 self.prepare_shutdown(cx);
                 cx.quit();
@@ -3372,7 +3375,7 @@ impl WindowManager {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            crate::platform::blacklist::is_clippi_foreground()
+            clippi_core::platform::blacklist::is_clippi_foreground()
         }
     }
 
@@ -3403,7 +3406,7 @@ impl WindowManager {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            crate::platform::blacklist::is_clippi_foreground()
+            clippi_core::platform::blacklist::is_clippi_foreground()
         }
     }
 
@@ -3414,7 +3417,7 @@ impl WindowManager {
             use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
             // SAFETY: read-only query.
             let fg = unsafe { GetForegroundWindow() } as isize;
-            let app = crate::platform::focus::get_foreground_app_info()
+            let app = clippi_core::platform::focus::get_foreground_app_info()
                 .map(|info| info.app_name)
                 .unwrap_or_default();
             format!("0x{fg:X}/{app}")
@@ -3428,7 +3431,7 @@ impl WindowManager {
     // --- Foreground tracking ---
 
     fn update_foreground_app_name(&mut self, cx: &mut Context<Self>) {
-        use crate::platform::focus::get_foreground_app_info;
+        use clippi_core::platform::focus::get_foreground_app_info;
 
         if self.is_self_foreground() {
             if let Ok(mut fg) = self.foreground_app_name.lock() {
@@ -3466,7 +3469,7 @@ impl WindowManager {
         }
 
         if app_changed {
-            let _ = crate::core::paths::cache_app_icon(&info.app_name, &info.icon_base64);
+            let _ = clippi_core::core::paths::cache_app_icon(&info.app_name, &info.icon_base64);
         }
         self.state.update(cx, move |state, _cx| {
             state.foreground_app_name = info.app_name;
@@ -3596,12 +3599,12 @@ impl WindowManager {
         }
         #[cfg(target_os = "windows")]
         if !self.visible {
-            crate::platform::focus_restore::capture();
+            clippi_core::platform::focus_restore::capture();
         }
         // Sample immediately before taking focus; the event-driven record may
         // still refer to a tray window or the application behind a restored one.
         #[cfg(target_os = "windows")]
-        crate::platform::focus::sample_paste_target();
+        clippi_core::platform::focus::sample_paste_target();
         if self.quick_visible {
             self.hide_quick_window(cx);
         }
@@ -3633,7 +3636,7 @@ impl WindowManager {
         // so only a fresh press on the focused panel reveals the hints.
         if !was_already_visible
             && self.state.read(cx).settings.alt_shortcuts_enabled
-            && crate::platform::hotkey::alt_is_down()
+            && clippi_core::platform::hotkey::alt_is_down()
         {
             self.arm_alt_hint_gate(cx);
         }
@@ -4324,7 +4327,7 @@ impl WindowManager {
             .resolve_db_path()
             .to_string_lossy()
             .into_owned();
-        crate::core::db::Database::spawn_background_checkpoint(
+        clippi_core::core::db::Database::spawn_background_checkpoint(
             &db_path,
             "release_memory",
             trim_working_set,
@@ -4344,7 +4347,7 @@ impl WindowManager {
     /// Hide the window and record why.
     ///
     /// With the window-transition preference on, this first asks the panel to
-    /// fade out and defers the real hide by [`crate::platform::window_motion::fade_out`];
+    /// fade out and defers the real hide by [`clippi_core::platform::window_motion::fade_out`];
     /// `quick_switch` stays synchronous because the quick window takes over at
     /// once. Every hide runs a synchronous WAL checkpoint and a settings write,
     /// so a slow hide is itself worth seeing in a user's log.
@@ -4367,7 +4370,7 @@ impl WindowManager {
         let can_fade = reason != "quick_switch"
             && self.visible
             && !self.main_show_pending
-            && crate::platform::window_motion::enabled();
+            && clippi_core::platform::window_motion::enabled();
         if !can_fade {
             self.hide_now(reason, cx);
             return;
@@ -4376,7 +4379,7 @@ impl WindowManager {
         log::info!("wm hide fade begin reason={reason}");
         cx.emit(WindowManagerEvent::WindowHiding);
         let reason = reason.to_owned();
-        let wait = crate::platform::window_motion::fade_out();
+        let wait = clippi_core::platform::window_motion::fade_out();
         self._close_task = Some(cx.spawn(async move |weak_self, cx| {
             cx.background_executor().timer(wait).await;
             let Some(this) = weak_self.upgrade() else {
@@ -4397,7 +4400,7 @@ impl WindowManager {
         self.closing_started = None;
         self.hide_preview_flyout(cx);
         #[cfg(target_os = "windows")]
-        crate::platform::focus_restore::clear();
+        clippi_core::platform::focus_restore::clear();
         let started = Instant::now();
         let (keyword_active, items_before) = {
             let state = self.state.read(cx);
@@ -4510,7 +4513,7 @@ impl WindowManager {
 
     fn show_quick_window(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "windows")]
-        crate::platform::focus_restore::cancel();
+        clippi_core::platform::focus_restore::cancel();
         #[cfg(target_os = "windows")]
         if self.quick_hwnd == 0 {
             return;
@@ -4528,13 +4531,13 @@ impl WindowManager {
             // quick popup must not force-activate even a remembered paste target:
             // it may be stale or may own a transient launcher/search panel.
             #[cfg(target_os = "macos")]
-            crate::platform::paste::restore_paste_target();
+            clippi_core::platform::paste::restore_paste_target();
         }
 
         // Sample the application the user was working in: the popup never
         // takes focus, so this is the window the paste has to land in.
         #[cfg(target_os = "windows")]
-        crate::platform::focus::sample_paste_target();
+        clippi_core::platform::focus::sample_paste_target();
 
         self.state.update(cx, |state, cx| {
             // Announce the popup before rebuilding its page: with this flag set,
@@ -4738,7 +4741,7 @@ impl WindowManager {
         }
 
         #[cfg(target_os = "windows")]
-        if self.quick_hwnd != 0 && !crate::platform::quick_window::hide(self.quick_hwnd) {
+        if self.quick_hwnd != 0 && !clippi_core::platform::quick_window::hide(self.quick_hwnd) {
             log::warn!("failed to hide quick window without activation");
         }
 
@@ -4946,33 +4949,33 @@ impl WindowManager {
 
     /// Paste an item using the given format override (static, called from state.update).
     fn paste_item_with_format(
-        state: &mut crate::state::app::AppState,
+        state: &mut clippi_core::state::app::AppState,
         id: i64,
-        format: crate::core::types::HotkeyPasteFormat,
+        format: clippi_core::core::types::HotkeyPasteFormat,
     ) {
         match format {
-            crate::core::types::HotkeyPasteFormat::Default => {
+            clippi_core::core::types::HotkeyPasteFormat::Default => {
                 state.paste_item(id, state.settings.copy_as_plain_text);
             }
-            crate::core::types::HotkeyPasteFormat::PlainText => {
+            clippi_core::core::types::HotkeyPasteFormat::PlainText => {
                 state.paste_item_plain(id);
             }
-            crate::core::types::HotkeyPasteFormat::ImageBitmap => {
+            clippi_core::core::types::HotkeyPasteFormat::ImageBitmap => {
                 state.paste_image_as_bitmap(id);
             }
-            crate::core::types::HotkeyPasteFormat::ImagePath => {
+            clippi_core::core::types::HotkeyPasteFormat::ImagePath => {
                 state.paste_image_path(id);
             }
-            crate::core::types::HotkeyPasteFormat::OcrText => {
+            clippi_core::core::types::HotkeyPasteFormat::OcrText => {
                 state.paste_ocr(id);
             }
-            crate::core::types::HotkeyPasteFormat::FilePath => {
+            clippi_core::core::types::HotkeyPasteFormat::FilePath => {
                 state.paste_file_path(id);
             }
-            crate::core::types::HotkeyPasteFormat::Rgb => {
+            clippi_core::core::types::HotkeyPasteFormat::Rgb => {
                 state.paste_as_rgb(id);
             }
-            crate::core::types::HotkeyPasteFormat::Hex => {
+            clippi_core::core::types::HotkeyPasteFormat::Hex => {
                 state.paste_as_hex(id);
             }
         }
@@ -4988,7 +4991,7 @@ impl WindowManager {
 
     fn calculate_quick_position(&self, quick_h: f32) -> Option<(i32, i32)> {
         // ── Path A/B/C: caret anchor (Win32 or UIA) ──
-        if let Some(anchor) = crate::platform::text_input::get_text_input_anchor() {
+        if let Some(anchor) = clippi_core::platform::text_input::get_text_input_anchor() {
             let scale = monitor::get_scale_factor(anchor.x, anchor.y);
             let win_w = (QUICK_WINDOW_WIDTH * scale) as i32;
             let win_h = (quick_h * scale) as i32;
@@ -5039,7 +5042,7 @@ impl WindowManager {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub fn set_sidebar_attachment(
         &mut self,
-        attachment: std::rc::Rc<crate::platform::tag_window::Attachment>,
+        attachment: std::rc::Rc<clippi_core::platform::tag_window::Attachment>,
     ) {
         attachment.set_enabled(self.visible && self.sidebar_allowed);
         self.sidebar_attachment = Some(attachment);
@@ -5059,12 +5062,12 @@ impl WindowManager {
     #[cfg(target_os = "windows")]
     pub fn set_hwnd(&mut self, hwnd: isize) {
         self.hwnd = hwnd;
-        if let Err(error) = crate::platform::ime::install(hwnd) {
+        if let Err(error) = clippi_core::platform::ime::install(hwnd) {
             log::error!("Failed to initialize main window IME handling: {error}");
         }
-        crate::platform::focus::set_clippi_hwnd(hwnd);
+        clippi_core::platform::focus::set_clippi_hwnd(hwnd);
         // 拖出需要一段不持有 GPUI 借用的窗口过程，见 `platform::drag_out`。
-        crate::platform::drag_out::install(hwnd);
+        clippi_core::platform::drag_out::install(hwnd);
     }
 
     pub fn set_quick_window(
@@ -5250,7 +5253,7 @@ impl WindowManager {
     /// line. A retarget while the spring is running only swaps the goal.
     fn animate_flyout_to(
         &mut self,
-        to: crate::platform::preview_flyout::LogicalRect,
+        to: clippi_core::platform::preview_flyout::LogicalRect,
         animate: bool,
         cx: &mut Context<Self>,
     ) {
@@ -5314,7 +5317,7 @@ impl WindowManager {
     /// the same pattern: native work in the task, view state written back after.
     fn place_preview_flyout_deferred(
         &mut self,
-        to: crate::platform::preview_flyout::LogicalRect,
+        to: clippi_core::platform::preview_flyout::LogicalRect,
         cx: &mut Context<Self>,
     ) {
         let Some(attachment) = self.preview_flyout_attachment.clone() else {
@@ -5445,7 +5448,7 @@ impl WindowManager {
         // borrowed (same re-entrancy trap as the flyout itself): stash the
         // native results and commit them after creation instead.
         let handle_slot: Rc<Cell<Option<AnyWindowHandle>>> = Rc::new(Cell::new(None));
-        let overlay_slot: Rc<Cell<Option<Rc<crate::platform::preview_overlay::Overlay>>>> =
+        let overlay_slot: Rc<Cell<Option<Rc<clippi_core::platform::preview_overlay::Overlay>>>> =
             Rc::new(Cell::new(None));
         let handle_slot_for_window = handle_slot.clone();
         let overlay_slot_for_window = overlay_slot.clone();
@@ -5478,7 +5481,7 @@ impl WindowManager {
         let result = cx.open_window(options, move |window, _cx| {
             let overlay_native = native_window_handle(window);
             let overlay = overlay_native.and_then(|native| {
-                match crate::platform::preview_overlay::Overlay::install(owner, native) {
+                match clippi_core::platform::preview_overlay::Overlay::install(owner, native) {
                     Ok(overlay) => Some(overlay),
                     Err(error) => {
                         log::error!("connector overlay policy unavailable: {error}");
@@ -5528,8 +5531,9 @@ impl WindowManager {
         // "cannot update WindowManager while it is already being updated".
         // Stash the native results and commit them after creation instead.
         let handle_slot: Rc<Cell<Option<AnyWindowHandle>>> = Rc::new(Cell::new(None));
-        let attachment_slot: Rc<Cell<Option<Rc<crate::platform::preview_flyout::Attachment>>>> =
-            Rc::new(Cell::new(None));
+        let attachment_slot: Rc<
+            Cell<Option<Rc<clippi_core::platform::preview_flyout::Attachment>>>,
+        > = Rc::new(Cell::new(None));
         let native_slot: Rc<Cell<Option<isize>>> = Rc::new(Cell::new(None));
         let handle_slot_for_window = handle_slot.clone();
         let attachment_slot_for_window = attachment_slot.clone();
@@ -5569,7 +5573,10 @@ impl WindowManager {
             let flyout_native = native_window_handle(window);
             native_slot_for_window.set(flyout_native);
             let attachment = flyout_native.and_then(|flyout| {
-                match crate::platform::preview_flyout::Attachment::install(main_native, flyout) {
+                match clippi_core::platform::preview_flyout::Attachment::install(
+                    main_native,
+                    flyout,
+                ) {
                     Ok(attachment) => Some(attachment),
                     Err(error) => {
                         log::error!("preview flyout native policy unavailable: {error}");
@@ -5610,7 +5617,7 @@ impl WindowManager {
     fn set_preview_flyout(
         &mut self,
         handle: AnyWindowHandle,
-        attachment: Option<Rc<crate::platform::preview_flyout::Attachment>>,
+        attachment: Option<Rc<clippi_core::platform::preview_flyout::Attachment>>,
         cx: &mut Context<Self>,
     ) {
         self.preview_flyout_window = Some(handle);
@@ -5750,7 +5757,10 @@ impl WindowManager {
         };
 
         let result = cx.open_window(options, move |window, cx| {
-            crate::platform::window_frame::install_for(window);
+            #[cfg(target_os = "windows")]
+            if let Some(hwnd) = crate::window_hwnd(window) {
+                clippi_core::platform::window_frame::install(hwnd);
+            }
             let view = cx.new(|cx| PreviewWindowView::new(state.clone(), item, Some(window), cx));
             handle_slot_for_window.set(Some(gpui::Window::window_handle(window)));
             view_slot_for_window.set(Some(view.clone()));
@@ -5807,23 +5817,25 @@ impl WindowManager {
     /// window. `saved_x/y` are physical pixels on Windows; `saved_w/h` are
     /// already logical, so only the origin and the work area are scaled.
     fn preview_bounds(&self, width: f32, height: f32) -> Bounds<Pixels> {
-        let scale = crate::platform::monitor::get_scale_factor(self.saved_x, self.saved_y).max(0.5);
+        let scale =
+            clippi_core::platform::monitor::get_scale_factor(self.saved_x, self.saved_y).max(0.5);
         let preferred = size(px(width), px(height));
         let min = size(px(480.), px(360.));
-        let work = crate::platform::monitor::get_monitor_work_area(self.saved_x, self.saved_y)
-            .map(|work| {
-                Bounds::new(
-                    point(px(work.x as f32 / scale), px(work.y as f32 / scale)),
-                    size(
-                        px(work.width as f32 / scale),
-                        px(work.height as f32 / scale),
-                    ),
-                )
-            })
-            .unwrap_or_else(|| {
-                // No monitor lookup: give the dock enough room to the right.
-                Bounds::new(point(px(0.), px(0.)), size(px(3840.), px(2160.)))
-            });
+        let work =
+            clippi_core::platform::monitor::get_monitor_work_area(self.saved_x, self.saved_y)
+                .map(|work| {
+                    Bounds::new(
+                        point(px(work.x as f32 / scale), px(work.y as f32 / scale)),
+                        size(
+                            px(work.width as f32 / scale),
+                            px(work.height as f32 / scale),
+                        ),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    // No monitor lookup: give the dock enough room to the right.
+                    Bounds::new(point(px(0.), px(0.)), size(px(3840.), px(2160.)))
+                });
 
         if self.saved_w <= 0. || self.saved_h <= 0. {
             // Before the first placement there is no main-window rect. Put the
@@ -5979,7 +5991,7 @@ impl WindowManager {
         }
         // Fail closed: a popup without the native non-activation policy must
         // never be shown. Installation owns the window's complete input policy.
-        if let Err(error) = crate::platform::quick_window::install(self.quick_hwnd) {
+        if let Err(error) = clippi_core::platform::quick_window::install(self.quick_hwnd) {
             log::error!("quick window non-activation policy unavailable: {error}");
             self.quick_hwnd = 0;
         }
@@ -6007,7 +6019,7 @@ impl WindowManager {
             return;
         }
         let window = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow) };
-        crate::platform::frame_pacing::configure(window);
+        clippi_core::platform::frame_pacing::configure(window);
         Self::hide_ns_window_buttons(window);
         window.setLevel(if self.pinned {
             objc2_app_kit::NSFloatingWindowLevel
@@ -6029,7 +6041,7 @@ impl WindowManager {
             return;
         }
         let window = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow) };
-        crate::platform::frame_pacing::configure(window);
+        clippi_core::platform::frame_pacing::configure(window);
         Self::hide_ns_window_buttons(window);
         window.setLevel(objc2_app_kit::NSFloatingWindowLevel);
         window.setOpaque(false);
@@ -6239,7 +6251,7 @@ impl WindowManager {
                 }
                 if reached {
                     log::debug!("surface compact: main 1×1 resize confirmed (gen {generation})");
-                    crate::platform::util::trim_process_working_set();
+                    clippi_core::platform::util::trim_process_working_set();
                     return;
                 }
                 if Instant::now() >= deadline {
@@ -6493,7 +6505,7 @@ impl WindowManager {
                 }
                 if reached {
                     log::debug!("surface compact: quick 1×1 resize confirmed (gen {generation})");
-                    crate::platform::util::trim_process_working_set();
+                    clippi_core::platform::util::trim_process_working_set();
                     return;
                 }
                 if Instant::now() >= deadline {
@@ -7182,7 +7194,7 @@ impl WindowManager {
                 }
             }
             state.settings.save();
-            state.sync = crate::state::sync::SyncState::from_settings(&state.settings);
+            state.sync = clippi_core::state::sync::SyncState::from_settings(&state.settings);
             Some(state.settings.clone())
         });
         if let Some(settings) = settings {
@@ -7264,9 +7276,9 @@ impl WindowManager {
                 state.pending_transfer_downloads.clear();
                 state.pending_transfer_uploads.clear();
                 if state.transfer_filter_active {
-                    state
-                        .pending_transfer_commands
-                        .push_back(crate::services::transfer_station::TransferCommand::Refresh);
+                    state.pending_transfer_commands.push_back(
+                        clippi_core::services::transfer_station::TransferCommand::Refresh,
+                    );
                 }
                 state.settings.save();
             }
@@ -7321,7 +7333,7 @@ impl WindowManager {
                 config.sync_interval_secs = Some(secs);
                 state.settings.save();
             }
-            state.sync = crate::state::sync::SyncState::from_settings(&state.settings);
+            state.sync = clippi_core::state::sync::SyncState::from_settings(&state.settings);
             state.settings.clone()
         });
         self.sync_service.reload_from_settings(&settings);
@@ -7336,7 +7348,7 @@ impl WindowManager {
     /// Shared helper: push a new backend config and sync state.
     fn _add_backend_config(
         &mut self,
-        config: crate::core::settings::BackendConfig,
+        config: clippi_core::core::settings::BackendConfig,
         cx: &mut Context<Self>,
     ) {
         if !self.state.read(cx).settings.sync_auto_enabled {
@@ -7345,7 +7357,7 @@ impl WindowManager {
         let settings = self.state.update(cx, |state, _cx| {
             state.settings.sync_backends.push(config);
             state.settings.save();
-            state.sync = crate::state::sync::SyncState::from_settings(&state.settings);
+            state.sync = clippi_core::state::sync::SyncState::from_settings(&state.settings);
             state.settings.clone()
         });
         self.sync_service.reload_from_settings(&settings);
@@ -7355,7 +7367,7 @@ impl WindowManager {
     /// Shared helper: update an existing backend and sync state.
     fn _update_backend_and_sync(&mut self, cx: &mut Context<Self>) {
         let settings = self.state.update(cx, |state, _cx| {
-            state.sync = crate::state::sync::SyncState::from_settings(&state.settings);
+            state.sync = clippi_core::state::sync::SyncState::from_settings(&state.settings);
             state.settings.clone()
         });
         self.sync_service.reload_from_settings(&settings);
@@ -7369,8 +7381,8 @@ impl WindowManager {
         cx: &mut Context<Self>,
     ) {
         self._add_backend_config(
-            crate::core::settings::BackendConfig {
-                id: crate::core::settings::generate_id(),
+            clippi_core::core::settings::BackendConfig {
+                id: clippi_core::core::settings::generate_id(),
                 enabled: true,
                 backend_type: "local_folder".into(),
                 name,
@@ -7391,15 +7403,15 @@ impl WindowManager {
     }
 
     pub fn add_webdav_backend(&mut self, form: WebDavBackendForm, cx: &mut Context<Self>) {
-        let url = crate::core::settings::compose_webdav_url(&form.root_url, &form.path);
+        let url = clippi_core::core::settings::compose_webdav_url(&form.root_url, &form.path);
         self._add_backend_config(
-            crate::core::settings::BackendConfig {
-                id: crate::core::settings::generate_id(),
+            clippi_core::core::settings::BackendConfig {
+                id: clippi_core::core::settings::generate_id(),
                 enabled: true,
                 backend_type: "webdav".into(),
                 name: form.name,
                 folder_path: String::new(),
-                device_name: crate::services::backends::local_folder::hostname(),
+                device_name: clippi_core::services::backends::local_folder::hostname(),
                 last_sync_at: String::new(),
                 last_item_count: 0,
                 last_tag_count: 0,
@@ -7443,7 +7455,7 @@ impl WindowManager {
         if !self.state.read(cx).settings.sync_auto_enabled {
             return;
         }
-        let url = crate::core::settings::compose_webdav_url(&form.root_url, &form.path);
+        let url = clippi_core::core::settings::compose_webdav_url(&form.root_url, &form.path);
         self.state.update(cx, |state, _cx| {
             if let Some(config) = state.settings.sync_backends.iter_mut().find(|c| c.id == id) {
                 config.name = form.name;
@@ -7470,7 +7482,7 @@ impl WindowManager {
                 .sync_backends
                 .retain(|config| config.id != id);
             state.settings.save();
-            state.sync = crate::state::sync::SyncState::from_settings(&state.settings);
+            state.sync = clippi_core::state::sync::SyncState::from_settings(&state.settings);
             state.settings.clone()
         });
         self.sync_service.reload_from_settings(&settings);
@@ -7488,7 +7500,7 @@ impl WindowManager {
                 enabled = config.enabled;
                 state.settings.save();
             }
-            state.sync = crate::state::sync::SyncState::from_settings(&state.settings);
+            state.sync = clippi_core::state::sync::SyncState::from_settings(&state.settings);
             (state.settings.clone(), enabled)
         });
         self.sync_service.reload_from_settings(&settings);
@@ -7811,7 +7823,7 @@ impl WindowManager {
         let pending_phase_err = self.pending_update_phase.clone();
         let pending_download_info = self.pending_download_info.clone();
         std::thread::spawn(move || {
-            let result = crate::services::updater::download_latest_and_prepare(
+            let result = clippi_core::services::updater::download_latest_and_prepare(
                 channel,
                 move |phase| {
                     if let Ok(mut p) = pending_phase.lock() {
@@ -7855,7 +7867,7 @@ impl WindowManager {
             let hwnd = self.hwnd;
             let pending = self.pending_restart_result.clone();
             std::thread::spawn(move || {
-                let result = crate::services::updater::launch_prepared_update(&info, hwnd);
+                let result = clippi_core::services::updater::launch_prepared_update(&info, hwnd);
                 if let Ok(mut p) = pending.lock() {
                     *p = Some(result);
                 }
@@ -7866,7 +7878,7 @@ impl WindowManager {
         {
             let pending = self.pending_restart_result.clone();
             std::thread::spawn(move || {
-                let result = crate::services::updater::launch_prepared_update(&info, 0);
+                let result = clippi_core::services::updater::launch_prepared_update(&info, 0);
                 if let Ok(mut p) = pending.lock() {
                     *p = Some(result);
                 }
@@ -7962,7 +7974,7 @@ impl WindowManager {
 
         // Build CleanupOptions based on what's due.
         let stale_enabled = settings.cleanup_stale_items && cache_needed;
-        let options = crate::core::cache_cleanup::CleanupOptions {
+        let options = clippi_core::core::cache_cleanup::CleanupOptions {
             clean_orphan_cache: cache_needed,
             clean_expired_tombstones: cache_needed,
             retention_days: if retention_needed && retention_days > 0 {
@@ -7974,10 +7986,10 @@ impl WindowManager {
         };
 
         let db_path = settings.resolve_db_path();
-        let sync_scope = crate::core::cache_cleanup::CleanupSyncScope {
+        let sync_scope = clippi_core::core::cache_cleanup::CleanupSyncScope {
             include_images: settings.sync_include_images,
             favorites_only: settings.sync_favorites_only,
-            device_name: crate::services::backends::local_folder::hostname(),
+            device_name: clippi_core::services::backends::local_folder::hostname(),
         };
         let pending_result = self.pending_maintenance_result.clone();
         let cache_marker = cache_needed.then(|| cleanup_marker_for_interval(interval, today));
@@ -7988,25 +8000,26 @@ impl WindowManager {
             // Maintenance runs against the schema the main window already
             // opened; `open` would re-run the migration chain and the icon
             // prune (a write transaction) just to delete rows.
-            let result = match crate::core::db::Database::open_for_job(&db_path.to_string_lossy()) {
-                Ok(db) => {
-                    let stats = crate::core::cache_cleanup::run_cleanup_with_options(
-                        &db,
-                        &options,
-                        Some(&sync_scope),
-                    );
-                    DataMaintenanceResult::Cleanup {
-                        stats,
-                        cache_marker,
-                        retention_marker,
-                        show_toast: false,
+            let result =
+                match clippi_core::core::db::Database::open_for_job(&db_path.to_string_lossy()) {
+                    Ok(db) => {
+                        let stats = clippi_core::core::cache_cleanup::run_cleanup_with_options(
+                            &db,
+                            &options,
+                            Some(&sync_scope),
+                        );
+                        DataMaintenanceResult::Cleanup {
+                            stats,
+                            cache_marker,
+                            retention_marker,
+                            show_toast: false,
+                        }
                     }
-                }
-                Err(e) => {
-                    log::error!("periodic cleanup: failed to open DB: {e}");
-                    DataMaintenanceResult::Failed(e.to_string())
-                }
-            };
+                    Err(e) => {
+                        log::error!("periodic cleanup: failed to open DB: {e}");
+                        DataMaintenanceResult::Failed(e.to_string())
+                    }
+                };
             if let Ok(mut slot) = pending_result.lock() {
                 *slot = Some(result);
             }
@@ -8066,7 +8079,7 @@ mod cleanup_schedule_tests {
 #[cfg(test)]
 mod cleanup_toast_tests {
     use super::WindowManager;
-    use crate::core::i18n_keys::I18nKey;
+    use clippi_core::core::i18n_keys::I18nKey;
 
     #[test]
     fn cleanup_toast_prefers_retry_over_empty_or_done() {

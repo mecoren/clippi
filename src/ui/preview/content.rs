@@ -9,11 +9,11 @@
 //! produce strings for `TextView::html`/`TextView::markdown`. Layout, colors
 //! and interaction stay in `panel.rs` / `window.rs`.
 
-use crate::core::html_text;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::rtf_text;
-use crate::core::secret::sensitive_preview_to_text_with_types;
-use crate::core::types::{
+use clippi_core::core::html_text;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::rtf_text;
+use clippi_core::core::secret::sensitive_preview_to_text_with_types;
+use clippi_core::core::types::{
     is_image_extension, ClipboardItem, DisplayKind, FileData, FileInfo, RichData,
 };
 
@@ -361,7 +361,7 @@ pub fn format_size(bytes: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::types::{ContentType, RichData};
+    use clippi_core::core::types::{ContentType, RichData};
 
     fn text_item(text: &str, meta: &str) -> ClipboardItem {
         let mut item = ClipboardItem::new_text(1, text, ContentType::PlainText, None, None);
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn privacy_types_mask_text_like_the_card() {
         let item = text_item("sk-live-1234567890abcdef", "secret");
-        let types = crate::core::settings::default_privacy_types();
+        let types = clippi_core::core::settings::default_privacy_types();
         let masked = PreviewModel::from_item(&item, &types);
         assert_ne!(masked.text, "sk-live-1234567890abcdef");
         assert!(masked.chars > 0);

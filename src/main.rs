@@ -5,16 +5,10 @@ use gpui::*;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-// --- Core modules are UI-framework independent — keep them ---
-mod core;
-// --- Platform modules are UI-framework independent — keep them ---
-mod platform;
-// --- GPUI state layer (new) ---
-mod state;
+// --- UI-framework independent logic lives in the shared `clippi-core` crate ---
+use clippi_core::{core, platform, state};
 // --- GPUI UI components (new) ---
 mod ui;
-// --- GPUI polling and services ---
-mod services;
 
 // Root view lives in ui::root — use that instead of inline ClippiApp
 use core::settings::AppSettings;
@@ -37,6 +31,20 @@ pub(crate) fn startup_ms() -> u128 {
         .get_or_init(std::time::Instant::now)
         .elapsed()
         .as_millis()
+}
+
+/// Native handle of a gpui window (the `HWND` on Windows).
+///
+/// The shared `clippi-core` platform APIs take raw handles so they stay free of
+/// any UI framework; the shell resolves its own window object here.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn window_hwnd(window: &Window) -> Option<isize> {
+    // The fully qualified call matters: `Window::window_handle` is a gpui
+    // accessor returning `AnyWindowHandle`, not the raw-handle trait method.
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
 }
 
 fn is_restart() -> bool {
@@ -316,13 +324,13 @@ fn main() {
     }
 
     // Clean up leftover temp files from previous updates.
-    crate::services::updater::cleanup_temp();
+    clippi_core::services::updater::cleanup_temp();
 
     log::info!("Starting Clippi (GPUI experiment)");
 
     gpui_kit::application().with_assets(ui::assets::Assets).run(|cx: &mut App| {
         cx.on_app_quit(|_| {
-            if !crate::services::usage_touch::flush() {
+            if !clippi_core::services::usage_touch::flush() {
                 log::warn!("Quitting before all usage timestamps could be saved");
             }
             async {}
@@ -347,7 +355,7 @@ fn main() {
         // --- required for CGEventPost to HID (Cmd+V paste simulation). ---
         #[cfg(target_os = "macos")]
         {
-            if !crate::platform::paste::request_accessibility_permission() {
+            if !clippi_core::platform::paste::request_accessibility_permission() {
                 log::warn!(
                     "Accessibility 权限未授予，已请求 macOS 显示授权提示。请在 系统设置 → 隐私与安全性 → 辅助功能 中启用 Clippi。"
                 );

@@ -1,0 +1,67 @@
+[package]
+name = "clippi-core"
+# 应用版本号的唯一真值在仓库根 `Cargo.toml` 的 `[package] version`；本 crate 的
+# `build.rs` 在构建期读取它并经 `CLIPPI_APP_VERSION` 注入（`env!("CARGO_PKG_VERSION")`
+# 在依赖 crate 里取到的是依赖自己的版本，不能用）。这里的 `0.0.0` 不参与任何逻辑。
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Clippi 的 UI 框架无关逻辑：数据、平台能力、后台服务与应用状态"
+repository = "https://github.com/mecoren/clippi"
+build = "build.rs"
+
+[dependencies]
+clipboard-rs = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+image = "0.25"
+chrono = "0.4"
+tray-icon = "0.19"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+global-hotkey = "0.6"
+dirs = "6"
+base64 = "0.22"
+percent-encoding = "2"
+rqrr = "0.7"
+ureq = "2"
+encoding_rs = "0.8"
+scraper = { version = "0.24", default-features = false }
+pinyin = "0.11"
+semver = "1"
+sha2 = "0.10"
+log = "0.4"
+libc = "0.2"
+hostname = "0.4"
+rodio = "0.20"
+uuid = { version = "1", features = ["v4", "v5"] }
+oxipng = { version = "10", default-features = false, features = ["parallel"] }
+mozjpeg-rs = "0.9"
+regex = "1"
+url = "2"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+tempfile = "3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+clipboard-win = "5.4.1"
+windows-sys = { version = "0.59", features = ["Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Security", "Win32_Globalization", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_NetworkManagement_WNet"] }
+windows = { version = "0.58", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "UI_ViewManagement", "Media_Ocr", "Graphics_Imaging", "Storage", "Storage_Streams", "Globalization", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Accessibility", "Win32_Graphics_DirectWrite"] }
+windows-core = "0.58"
+winreg = "0.56"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSBundle", "NSDictionary", "NSArray", "NSThread", "NSLocale"] }
+objc2-app-kit = { version = "0.3", features = ["NSColor", "NSColorSpace", "NSApplication", "NSImage", "NSRunningApplication", "NSScreen", "NSAppearance", "NSWorkspace", "NSWindow", "NSView", "NSEvent", "objc2-quartz-core"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
+core-graphics = { version = "0.25", features = ["elcapitan"] }
+core-foundation = "0.10"
+coreaudio-rs = { version = "0.11", default-features = false, features = ["core_audio"] }
+foreign-types = "0.5"
+
+[build-dependencies]
+toml = "0.8"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+# macOS OCR helper (`src/platform/ocr_helper.m`) is compiled by `build.rs`.
+cc = "1"

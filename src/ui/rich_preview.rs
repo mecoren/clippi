@@ -28,7 +28,7 @@ pub struct StyledHtmlSpan {
 /// leak into previews. Shared with the plain-text extractor so both agree on
 /// what counts as metadata.
 fn is_non_visible_tag(tag: &str) -> bool {
-    crate::core::html_text::is_non_visible_tag(tag)
+    clippi_core::core::html_text::is_non_visible_tag(tag)
 }
 
 /// Map from a CSS selector (`.class` or bare tag name) to the bounded
@@ -477,7 +477,7 @@ fn tag_is_close_a(chars: &[char], i: usize) -> bool {
 /// preview always agree on what the visible fragment is (CF_HTML offsets,
 /// `<!--StartFragment-->` comments, or `<body>` content).
 pub fn normalize_clipboard_html_for_render(html: &str) -> String {
-    crate::core::html_text::normalize_clipboard_html(html)
+    clippi_core::core::html_text::normalize_clipboard_html(html)
 }
 
 /// Render parsed styled-HTML lines as a column of colored rows.
@@ -656,7 +656,7 @@ pub fn focus_styled_html_lines(
 
     let Some((hit_idx, _)) = lines.iter().enumerate().find_map(|(idx, line)| {
         let text: String = line.iter().map(|span| span.text.as_str()).collect();
-        crate::core::search::first_match_range(&text, terms).map(|range| (idx, range))
+        clippi_core::core::search::first_match_range(&text, terms).map(|range| (idx, range))
     }) else {
         return lines.into_iter().take(6).collect();
     };
@@ -699,7 +699,7 @@ pub fn has_highlighted_span(lines: &[Vec<StyledHtmlSpan>], highlight_bg: Rgba) -
 fn highlight_ranges(text: &str, terms: &[String]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut offset = 0usize;
-    for segment in crate::core::search::highlight_segments(text, terms) {
+    for segment in clippi_core::core::search::highlight_segments(text, terms) {
         let end = offset + segment.text.len();
         if segment.highlighted {
             ranges.push((offset, end));

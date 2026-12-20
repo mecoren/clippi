@@ -22,16 +22,16 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use crate::ui::transition::keyed_transition;
 
 use super::design::motion;
-use crate::core::color::detect_color;
-use crate::core::frontend::PANEL_OFFSET_X;
-use crate::core::html_text;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::rtf_text;
-use crate::core::transfer_types::{
+use clippi_core::core::color::detect_color;
+use clippi_core::core::frontend::PANEL_OFFSET_X;
+use clippi_core::core::html_text;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::rtf_text;
+use clippi_core::core::transfer_types::{
     TRANSFER_STATUS_CLOUD_UID, TRANSFER_STATUS_DOWNLOADING_UID, TRANSFER_STATUS_LOCAL_UID,
     TRANSFER_STATUS_PINNED_UID, TRANSFER_STATUS_RETENTION_UID,
 };
-use crate::core::types::{
+use clippi_core::core::types::{
     format_card_time, parse_hex_color, url_domain, url_path, url_site_name, ClipboardItem,
     ContentType, DisplayKind, FileData, FileInfo, HotkeyPasteFormat, RichData,
 };
@@ -168,7 +168,7 @@ mod info_row_tests {
         estimate_card_height, file_name_segments, image_is_waiting_for_sync, remaining_days_ceil,
         rich_preview, visible_tag_count, RichPreview,
     };
-    use crate::core::types::{ClipboardItem, ContentType, RichData};
+    use clippi_core::core::types::{ClipboardItem, ContentType, RichData};
     use gpui::rgb;
 
     fn rich_item(text: &str, rich: RichData) -> ClipboardItem {
@@ -180,7 +180,7 @@ mod info_row_tests {
     fn preview_visible_text(item: &ClipboardItem) -> String {
         match rich_preview(item) {
             RichPreview::StyledHtml { visible_text, .. } => visible_text,
-            RichPreview::Html(html) => crate::core::html_text::visible_text(&html),
+            RichPreview::Html(html) => clippi_core::core::html_text::visible_text(&html),
             RichPreview::Markdown(text) | RichPreview::Plain(text) => text,
         }
     }
@@ -189,8 +189,8 @@ mod info_row_tests {
     /// bounded list preview kept metadata only and the card rendered nothing.
     #[test]
     fn office_metadata_heavy_preview_renders_the_fragment() {
-        let full = crate::core::html_text::office_fragment_html_fixture();
-        let preview = crate::core::html_text::preview_html(&full, 4096);
+        let full = clippi_core::core::html_text::office_fragment_html_fixture();
+        let preview = clippi_core::core::html_text::preview_html(&full, 4096);
         let item = rich_item(
             "效果良好",
             RichData {
@@ -207,7 +207,7 @@ mod info_row_tests {
     /// falls back to the captured plain text instead of rendering Office XML.
     #[test]
     fn metadata_only_preview_falls_back_to_full_text() {
-        let full = crate::core::html_text::office_fragment_html_fixture();
+        let full = clippi_core::core::html_text::office_fragment_html_fixture();
         let prefix: String = full.chars().take(4096).collect();
         let item = rich_item(
             "效果良好",
@@ -484,7 +484,7 @@ mod info_row_tests {
 
     #[test]
     fn missing_managed_image_with_local_source_is_stale() {
-        let image_path = crate::core::paths::images_dir().join("missing-local-image.png");
+        let image_path = clippi_core::core::paths::images_dir().join("missing-local-image.png");
         let mut item =
             ClipboardItem::new_image(1, &image_path.to_string_lossy(), 1, 100, 100, None);
         item.source_app_name = "Local App".to_string();
@@ -494,7 +494,7 @@ mod info_row_tests {
 
     #[test]
     fn missing_managed_image_without_local_source_can_still_be_synced() {
-        let image_path = crate::core::paths::images_dir().join("missing-synced-image.png");
+        let image_path = clippi_core::core::paths::images_dir().join("missing-synced-image.png");
         let item = ClipboardItem::new_image(1, &image_path.to_string_lossy(), 1, 100, 100, None);
 
         assert!(image_is_waiting_for_sync(&item));
@@ -540,7 +540,7 @@ mod info_row_tests {
 #[cfg(test)]
 mod rtf_preview_tests {
     use super::{rich_preview, RichPreview};
-    use crate::core::types::{ClipboardItem, ContentType, RichData};
+    use clippi_core::core::types::{ClipboardItem, ContentType, RichData};
 
     fn rich_item(text: &str, rich: RichData) -> ClipboardItem {
         ClipboardItem::new_text(1, text, ContentType::RichText, None, Some(&rich))
@@ -577,7 +577,7 @@ mod rtf_preview_tests {
                     text,
                     RichData {
                         html,
-                        rtf: Some(crate::core::rtf_text::plain_text_to_rtf(text)),
+                        rtf: Some(clippi_core::core::rtf_text::plain_text_to_rtf(text)),
                         ..Default::default()
                     },
                 );
@@ -634,7 +634,7 @@ fn type_icon(item: &ClipboardItem) -> &'static str {
 
 /// Get a content type display label.
 fn type_label(item: &ClipboardItem) -> String {
-    use crate::core::types::DisplayKind;
+    use clippi_core::core::types::DisplayKind;
 
     // QR code is a special sub-type detected from rich_data, not the main kind
     if has_qr_code(item) {
@@ -730,7 +730,7 @@ fn file_name_segments(
     let mut stem: Vec<NameSegment> = Vec::new();
     let mut ext: Vec<NameSegment> = Vec::new();
     let mut cursor = 0usize;
-    for (start, end) in crate::core::search::match_ranges(name, terms) {
+    for (start, end) in clippi_core::core::search::match_ranges(name, terms) {
         // Plain gap before this match, split at the boundary.
         let gap_stem_end = start.min(stem_len);
         if gap_stem_end > cursor {
@@ -805,7 +805,7 @@ fn swatch_color(text: &str, fallback: Rgba) -> Rgba {
 }
 
 fn source_icon_path(item: &ClipboardItem) -> Option<std::path::PathBuf> {
-    crate::core::paths::cache_app_icon(&item.source_app_name, &item.source_app_icon)
+    clippi_core::core::paths::cache_app_icon(&item.source_app_name, &item.source_app_icon)
 }
 
 /// Thumbnail path for an image item, falling back to async thumbnail
@@ -814,11 +814,14 @@ fn source_icon_path(item: &ClipboardItem) -> Option<std::path::PathBuf> {
 /// Shared by the main list and Quick Paste so both views use the same
 /// 310px thumbnail strategy instead of loading full-size originals.
 pub(crate) fn image_preview_path(item: &ClipboardItem) -> Option<std::path::PathBuf> {
-    if let Some(thumb) = crate::platform::clipboard::image_thumbnail_path(item.content_hash) {
+    if let Some(thumb) = clippi_core::platform::clipboard::image_thumbnail_path(item.content_hash) {
         return Some(thumb);
     }
     if !item.image_path.is_empty() {
-        crate::platform::clipboard::ensure_thumbnail_for_image(&item.image_path, item.content_hash);
+        clippi_core::platform::clipboard::ensure_thumbnail_for_image(
+            &item.image_path,
+            item.content_hash,
+        );
     }
     None
 }
@@ -834,7 +837,7 @@ fn image_display_name(item: &ClipboardItem) -> String {
                 .and_then(|name| name.to_str())
                 .filter(|name| !name.is_empty())
         })
-        .unwrap_or(crate::core::i18n_keys::I18nKey::FilterImageLabel.text())
+        .unwrap_or(clippi_core::core::i18n_keys::I18nKey::FilterImageLabel.text())
         .to_string()
 }
 
@@ -898,7 +901,7 @@ fn render_path_like_preview(
 
 fn image_path_is_cache_path(image_path: &str) -> bool {
     !image_path.is_empty()
-        && std::path::Path::new(image_path).starts_with(crate::core::paths::images_dir())
+        && std::path::Path::new(image_path).starts_with(clippi_core::core::paths::images_dir())
 }
 
 /// Missing images imported from sync have no local source-app metadata and may
@@ -1023,7 +1026,7 @@ pub(crate) fn cached_file_icon_path(file_path: &str, is_dir: bool) -> Option<std
     // can stall the UI. The background job falls back to a generic icon if
     // the actual file icon cannot be read.
     let (cache_key, use_actual_icon) =
-        if crate::platform::source::extension_has_embedded_icon(&ext_lower) {
+        if clippi_core::platform::source::extension_has_embedded_icon(&ext_lower) {
             let path_hash = hash_file_path(file_path);
             (format!("{ext_lower}_{path_hash}"), true)
         } else if is_dir {
@@ -1033,7 +1036,7 @@ pub(crate) fn cached_file_icon_path(file_path: &str, is_dir: bool) -> Option<std
         };
 
     // File icon directory is pre-created at startup — no fs ops in render.
-    let icon_path = crate::core::paths::images_dir()
+    let icon_path = clippi_core::core::paths::images_dir()
         .join("file_icons")
         .join(format!("{cache_key}.png"));
 
@@ -1052,10 +1055,10 @@ pub(crate) fn cached_file_icon_path(file_path: &str, is_dir: bool) -> Option<std
             // per-file caching; fall back to the extension-based icon if
             // the file was deleted between the exists() check and now.
             let icon_base64 = if use_actual_icon {
-                crate::platform::source::get_actual_file_icon_base64(&fp)
-                    .or_else(|| crate::platform::source::get_file_icon_base64(&fp, is_dir))
+                clippi_core::platform::source::get_actual_file_icon_base64(&fp)
+                    .or_else(|| clippi_core::platform::source::get_file_icon_base64(&fp, is_dir))
             } else {
-                crate::platform::source::get_file_icon_base64(&fp, is_dir)
+                clippi_core::platform::source::get_file_icon_base64(&fp, is_dir)
             };
 
             if let Some(icon_base64) = icon_base64 {
@@ -1081,7 +1084,7 @@ enum RichPreview {
 }
 
 fn rich_preview(item: &ClipboardItem) -> RichPreview {
-    use crate::core::types::DisplayKind;
+    use clippi_core::core::types::DisplayKind;
 
     match item.display_kind() {
         DisplayKind::Html => {
@@ -1154,13 +1157,13 @@ fn plain_preview_text(item: &ClipboardItem, privacy_types: &[String]) -> String 
                 visible_text
             }
         }
-        DisplayKind::Link => crate::core::secret::sensitive_preview_to_text_with_types(
+        DisplayKind::Link => clippi_core::core::secret::sensitive_preview_to_text_with_types(
             &item.full_text,
             "link",
             privacy_types,
         ),
         DisplayKind::Email | DisplayKind::Phone | DisplayKind::Secret => {
-            crate::core::secret::sensitive_preview_to_text_with_types(
+            clippi_core::core::secret::sensitive_preview_to_text_with_types(
                 &item.full_text,
                 &item.meta_type,
                 privacy_types,
@@ -1173,8 +1176,8 @@ fn plain_preview_text(item: &ClipboardItem, privacy_types: &[String]) -> String 
 #[cfg(test)]
 mod plain_preview_tests {
     use super::plain_preview_text;
-    use crate::core::settings::default_privacy_types;
-    use crate::core::types::{ClipboardItem, ContentType, RichData};
+    use clippi_core::core::settings::default_privacy_types;
+    use clippi_core::core::types::{ClipboardItem, ContentType, RichData};
 
     fn make_item(text: &str, content_type: ContentType, meta_type: &str) -> ClipboardItem {
         let mut item = ClipboardItem::new_text(1, text, content_type, None, None);
@@ -1225,9 +1228,9 @@ fn card_content_matches_search(item: &ClipboardItem, terms: &[String]) -> bool {
     }
 
     let full_text_matches = if matches!(item.display_kind(), DisplayKind::Html) {
-        crate::core::search::contains_match(&html_text::visible_text(&item.full_text), terms)
+        clippi_core::core::search::contains_match(&html_text::visible_text(&item.full_text), terms)
     } else {
-        crate::core::search::contains_match(&item.full_text, terms)
+        clippi_core::core::search::contains_match(&item.full_text, terms)
     };
     if full_text_matches {
         return true;
@@ -1236,7 +1239,7 @@ fn card_content_matches_search(item: &ClipboardItem, terms: &[String]) -> bool {
     let rich = RichData::from_json(&item.rich_data);
     if let Some(html) = rich.html.as_deref() {
         let html = rich_preview::normalize_clipboard_html_for_render(html);
-        if crate::core::search::contains_match(&html_text::visible_text(&html), terms) {
+        if clippi_core::core::search::contains_match(&html_text::visible_text(&html), terms) {
             return true;
         }
     }
@@ -1249,7 +1252,7 @@ fn card_content_matches_search(item: &ClipboardItem, terms: &[String]) -> bool {
     ]
     .into_iter()
     .flatten()
-    .any(|text| crate::core::search::contains_match(text, terms));
+    .any(|text| clippi_core::core::search::contains_match(text, terms));
     rich_text_matches
 }
 
@@ -1415,7 +1418,7 @@ impl ClipboardCard {
             show_source_app: false,
             detect_links: false,
             show_original_on_hover: false,
-            privacy_types: crate::core::settings::default_privacy_types(),
+            privacy_types: clippi_core::core::settings::default_privacy_types(),
             show_page_title: false,
             plain_content_preview: false,
             source_is_uploading: false,
@@ -1675,8 +1678,8 @@ impl RenderOnce for ClipboardCard {
         // cached so rendering never blocks; an unfinished probe is Unknown and
         // therefore never receives the stale label.
         let is_native_path =
-            meta_type == "path" && crate::core::types::path_is_native(&item.full_text);
-        let validity_candidate = crate::core::cache_cleanup::StaleItemCandidate {
+            meta_type == "path" && clippi_core::core::types::path_is_native(&item.full_text);
+        let validity_candidate = clippi_core::core::cache_cleanup::StaleItemCandidate {
             id: item.id,
             content_hash: item.content_hash,
             updated_at: item.updated_at,
@@ -1690,23 +1693,25 @@ impl RenderOnce for ClipboardCard {
             sync_pending: image_is_waiting_for_sync(&item),
             observation: None,
         };
-        let item_status =
-            crate::core::cache_cleanup::classify_item_status_with(&validity_candidate, |path| {
-                crate::services::file_status::cached_path_status(path).unwrap_or(
-                    crate::core::types::PathStatus::Unknown {
-                        reason: crate::core::types::PathStatusReason::ProbeTimeout,
+        let item_status = clippi_core::core::cache_cleanup::classify_item_status_with(
+            &validity_candidate,
+            |path| {
+                clippi_core::services::file_status::cached_path_status(path).unwrap_or(
+                    clippi_core::core::types::PathStatus::Unknown {
+                        reason: clippi_core::core::types::PathStatusReason::ProbeTimeout,
                     },
                 )
-            });
+            },
+        );
         let item_is_stale = matches!(
             item_status,
-            crate::core::cache_cleanup::ItemStatus::DefinitelyMissing
+            clippi_core::core::cache_cleanup::ItemStatus::DefinitelyMissing
         );
         let path_missing = meta_type == "path" && item_is_stale;
         let image_missing = content_type == ContentType::Image
             && matches!(
-                crate::services::file_status::cached_path_status(&item.image_path),
-                Some(crate::core::types::PathStatus::DefinitelyMissing)
+                clippi_core::services::file_status::cached_path_status(&item.image_path),
+                Some(clippi_core::core::types::PathStatus::DefinitelyMissing)
             );
         let tags = item.tags.clone();
         let transfer_file_data = if content_type == ContentType::File || meta_type == "transfer" {
@@ -1867,7 +1872,8 @@ impl RenderOnce for ClipboardCard {
             if domain.is_empty() {
                 None
             } else {
-                crate::services::favicon::favicon_cache_path(&domain).map(std::path::PathBuf::from)
+                clippi_core::services::favicon::favicon_cache_path(&domain)
+                    .map(std::path::PathBuf::from)
             }
         } else {
             None
@@ -1906,8 +1912,8 @@ impl RenderOnce for ClipboardCard {
             .into_any_element()
         };
 
-        let note_matches =
-            !search_terms.is_empty() && crate::core::search::contains_match(&note, &search_terms);
+        let note_matches = !search_terms.is_empty()
+            && clippi_core::core::search::contains_match(&note, &search_terms);
         let content_matches = card_content_matches_search(&item, &search_terms);
         let show_note_preview = !(note.is_empty()
             || show_original_on_hover && is_hovered
@@ -2122,11 +2128,12 @@ impl RenderOnce for ClipboardCard {
             } else if matches!(content_kind, DisplayKind::Link | DisplayKind::Path) {
                 if matches!(content_kind, DisplayKind::Link) {
                     let domain = url_domain(full_text);
-                    let masked_url = crate::core::secret::sensitive_preview_to_text_with_types(
-                        full_text,
-                        "link",
-                        &privacy_types,
-                    );
+                    let masked_url =
+                        clippi_core::core::secret::sensitive_preview_to_text_with_types(
+                            full_text,
+                            "link",
+                            &privacy_types,
+                        );
                     let path = url_path(&masked_url);
 
                     // When page-title fetching is enabled and a title is cached,
@@ -2221,7 +2228,7 @@ impl RenderOnce for ClipboardCard {
                 content_kind,
                 DisplayKind::Email | DisplayKind::Phone | DisplayKind::Secret,
             ) {
-                let parts = crate::core::secret::sensitive_preview_parts_with_types(
+                let parts = clippi_core::core::secret::sensitive_preview_parts_with_types(
                     full_text,
                     &meta_type,
                     &privacy_types,
@@ -2782,7 +2789,9 @@ impl RenderOnce for ClipboardCard {
         }
         // Hotkey pill (if item has a custom hotkey)
         let hotkey_pill = if !item.custom_hotkey.is_empty() {
-            Some(crate::platform::hotkey::hotkey_display(&item.custom_hotkey))
+            Some(clippi_core::platform::hotkey::hotkey_display(
+                &item.custom_hotkey,
+            ))
         } else {
             None
         };

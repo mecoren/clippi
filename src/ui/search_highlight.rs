@@ -6,7 +6,7 @@
 use crate::ui::font::{fs, lh};
 use gpui::*;
 
-use crate::core::search::highlight_segments;
+use clippi_core::core::search::highlight_segments;
 
 const DEFAULT_PREVIEW_CHARS: usize = 300;
 const AUXILIARY_LEADING_CONTEXT_CHARS: usize = 3;
@@ -67,7 +67,7 @@ pub fn focused_window_byte_range(text: &str, terms: &[String], max_chars: usize)
     }
 
     let total_chars = text.chars().count();
-    if let Some((match_start, _)) = crate::core::search::first_match_range(text, terms) {
+    if let Some((match_start, _)) = clippi_core::core::search::first_match_range(text, terms) {
         let match_char = text[..match_start].chars().count();
         return focused_char_window(text, total_chars, match_char, max_chars, max_chars / 3);
     }
@@ -90,7 +90,7 @@ fn focused_window_byte_range_with_leading_context(
     }
 
     let total_chars = text.chars().count();
-    if let Some((match_start, _)) = crate::core::search::first_match_range(text, terms) {
+    if let Some((match_start, _)) = clippi_core::core::search::first_match_range(text, terms) {
         let match_char = text[..match_start].chars().count();
         return focused_char_window(
             text,

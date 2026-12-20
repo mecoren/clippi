@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn centered_dock_yields_a_straight_horizontal_line() {
         let card = rect(100., 200., 200., 40.);
-        let top = crate::platform::preview_flyout::centered_dock_top(200., 40., 200.);
+        let top = clippi_core::platform::preview_flyout::centered_dock_top(200., 40., 200.);
         let geometry = resolve_connector(card, rect(600., top, 300., 200.));
         // Both edge midpoints share a height, and the controls stay on it:
         // the cubic degenerates to a straight segment.

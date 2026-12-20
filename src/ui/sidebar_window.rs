@@ -4,7 +4,7 @@ use gpui::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{sidebar::Sidebar, window_manager::WindowManager};
-use crate::platform::tag_window::{window_size, Attachment, ROW_HEIGHT};
+use clippi_core::platform::tag_window::{window_size, Attachment, ROW_HEIGHT};
 
 fn native_handle(window: &Window) -> Option<isize> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {

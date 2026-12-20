@@ -3,12 +3,12 @@
 
 use gpui::*;
 
-use crate::core;
-use crate::core::frontend::PositionMode;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::settings::{set_auto_start, AutoStartChange};
 use crate::ui::components::slider::SliderDetent;
 use crate::ui::settings::SettingsEvent;
+use clippi_core::core;
+use clippi_core::core::frontend::PositionMode;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::settings::{set_auto_start, AutoStartChange};
 
 use super::SettingsPanel;
 

@@ -2,7 +2,7 @@
 
 use gpui::*;
 
-use crate::core::frontend::PANEL_RADIUS;
+use clippi_core::core::frontend::PANEL_RADIUS;
 
 // A third-opacity black scrim emphasizes the dialog without obscuring the page.
 const DIM_COLOR: u32 = 0x00000055;

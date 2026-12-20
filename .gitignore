@@ -30,6 +30,10 @@ CLAUDE.md
 PLAN.md
 docs/POST.md
 .env
+# GOAL loop 工作账本（本地过程记录，不入库）
+.goal-loop-ledger.md
+# rune 壳的本机离线镜像补丁（指向 refproj/rune 本地 checkout，见 apps/desktop-rune/README.md）
+apps/desktop-rune/.cargo/local.toml
 
 # 本地自测产物（截图、竞品报告草稿、临时日志）
 .out/

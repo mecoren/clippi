@@ -13,20 +13,20 @@
 
 use gpui::App;
 
-use crate::core::settings::AppSettings;
+use clippi_core::core::settings::AppSettings;
 
 /// 界面动效是否开启（跟随系统时取系统「动画效果」）。
 pub fn effective_ui_motion(settings: &AppSettings) -> bool {
     settings
         .ui_motion
-        .unwrap_or_else(crate::platform::motion::system_animations_enabled)
+        .unwrap_or_else(clippi_core::platform::motion::system_animations_enabled)
 }
 
 /// 主窗口是否做淡入淡出（跟随系统时取系统「动画效果」）。
 pub fn effective_window_motion(settings: &AppSettings) -> bool {
     settings
         .window_motion
-        .unwrap_or_else(crate::platform::motion::system_animations_enabled)
+        .unwrap_or_else(clippi_core::platform::motion::system_animations_enabled)
 }
 
 /// 把当前设置应用到运行期。启动时调用一次，设置变更时再调用。
@@ -36,7 +36,7 @@ pub fn apply(settings: &AppSettings, cx: &mut App) {
     cx.set_reduce_motion(!ui);
     // 绘制期发生的动效（图标换名入场）读这个标志，与 reduce_motion 同步。
     crate::ui::icon_motion::set_enabled(ui);
-    crate::platform::window_motion::set_enabled(window);
+    clippi_core::platform::window_motion::set_enabled(window);
     log::info!(
         "motion: ui={ui} window={window} ui_motion={:?} window_motion={:?}",
         settings.ui_motion,
@@ -47,7 +47,7 @@ pub fn apply(settings: &AppSettings, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{effective_ui_motion, effective_window_motion};
-    use crate::core::settings::AppSettings;
+    use clippi_core::core::settings::AppSettings;
 
     #[test]
     fn explicit_choices_ignore_the_system_reading() {
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn following_the_system_reads_one_value_for_both_channels() {
         let settings = AppSettings::default();
-        let system = crate::platform::motion::system_animations_enabled();
+        let system = clippi_core::platform::motion::system_animations_enabled();
         assert_eq!(effective_ui_motion(&settings), system);
         assert_eq!(effective_window_motion(&settings), system);
     }

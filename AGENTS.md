@@ -83,13 +83,13 @@ git push origin wait
 上游有、本项目无、且直接合并会冲突的功能，**必须按本项目规则重写，不得整段复制**。
 
 1. 先读懂意图：`git log --oneline upstream/main ^wait` 找到相关提交，用 `git show <sha>` 弄清它的行为契约（输入、输出、边界、副作用），而不是照抄实现。
-2. 落到本项目分层，不新增层级：
-   - `src/core/`：与 UI 无关的纯逻辑、数据结构、路径与配置。
-   - `src/services/`：系统能力与后台服务（剪贴板轮询、更新、同步等）。
-   - `src/platform/`：平台差异实现，按 `*_windows.rs` / `*_macos.rs` 拆文件。
-   - `src/ui/`：gpui 组件与窗口。
-3. 平台差异一律下沉到 `src/platform/`，不要在业务代码里散落 `#[cfg(target_os = "…")]`（测试里用于限定平台的 `#[cfg(target_os = "…")]` 除外）。
-4. 沿用本项目的命名、错误处理、日志与模块注册方式（新模块要在 `src/core/mod.rs` 等处显式 `pub mod`）。
+2. 落到本项目分层，不新增层级（UI 无关的共享逻辑在 `crates/clippi-core`，两个壳共用；gpui 壳的界面在根部 `src/ui/`，rune 壳在 `apps/desktop-rune/src/`）：
+   - `crates/clippi-core/src/core/`：与 UI 无关的纯逻辑、数据结构、路径与配置。
+   - `crates/clippi-core/src/services/`：系统能力与后台服务（剪贴板轮询、更新、同步等）。
+   - `crates/clippi-core/src/platform/`：平台差异实现，按 `*_windows.rs` / `*_macos.rs` 拆文件；只收发原生句柄，不依赖任何 UI 框架。
+   - `src/ui/`：gpui 组件与窗口（rune 壳的页面在 `apps/desktop-rune/src/views/`）。
+3. 平台差异一律下沉到 `crates/clippi-core/src/platform/`，不要在业务代码里散落 `#[cfg(target_os = "…")]`（测试里用于限定平台的 `#[cfg(target_os = "…")]` 除外）。
+4. 沿用本项目的命名、错误处理、日志与模块注册方式（新模块要在 `crates/clippi-core/src/core/mod.rs` 等处显式 `pub mod`）。
 5. 不引入上游的辅助宏、工具函数、新依赖；确有必要新增依赖时，在提交正文说明理由。
 6. 配置字段、持久化 key、i18n 文案、默认值都沿用本项目方案，禁止直接搬上游字面量。
 7. 上游功能与本项目已有实现重复时：合并成一份，保留本项目的对外接口，内部吸收上游更优的实现。
@@ -99,7 +99,7 @@ git push origin wait
 
 ### 6.1 构建渠道隔离（硬约束）
 
-- 渠道只由 `core::channel::is_release()` 判定，值来自 `build.rs` 嵌入的 `CLIPPI_CHANNEL`（`GITHUB_ACTIONS=true` 或 `CLIPPI_RELEASE=1` 才是 release）。
+- 渠道只由 `core::channel::is_release()` 判定，值来自 `crates/clippi-core/build.rs` 嵌入的 `CLIPPI_CHANNEL`（`GITHUB_ACTIONS=true` 或 `CLIPPI_RELEASE=1` 才是 release）。该常量由共享 crate 自己的构建脚本注入（`cargo:rustc-env=` 只对声明它的 package 生效），两个壳因此拿到同一渠道判定。
 - **禁止**改用 `cfg!(debug_assertions)` 或 `#[cfg(debug_assertions)]` 判断渠道：本地 `--release` 构建仍是 dev 构建。
 - release 渠道：数据目录 `cn.wait.clippi`、单实例端口 `19876`；dev 渠道：`cn.wait.clippi.dev`、端口 `19877`。不得为调试方便改端口或目录名。
 - `src/core/paths.rs` 的 `LEGACY_APP_DIR_NAMES` 用于旧目录数据迁移，改目录名时只能追加，不能替换。
@@ -127,6 +127,8 @@ git push origin wait
 ### 6.4 依赖与构建配置
 
 - 项目没有 Cargo features，不要为分支逻辑新增 feature flag；平台差异写在 `[target.'cfg(target_os = "…")'.dependencies]`。
+- 根 `Cargo.toml` 是 workspace（`members = [".", "crates/clippi-core"]`，`default-members` 含两者，所以根目录的 `cargo test` / `cargo clippy` 覆盖共享 crate）。`apps/desktop-rune` 是独立 workspace（自带 `Cargo.lock` 与 `rust-toolchain.toml`），不在根 workspace 里。
+- `crates/clippi-core` 不得依赖任何 UI 框架（gpui、rune 等）；需要窗口句柄等原生对象时，由壳取出后以 `isize` 传入（见 `platform::{accent,drag_out,window_frame}`）。
 - 新增依赖需在提交正文说明理由；不得改动 `[profile.release]`（`opt-level = "s"`、`lto`、`strip`）与 `[profile.dist]`。
 - 日常验证用 `cargo check`；`--release` 带 LTO，仅发布与最终验收时使用。
 
@@ -137,7 +139,7 @@ git push origin wait
 
 ### 6.6 平台
 
-- Windows 是主验证平台。改动落在 `*_macos.rs`、`src/platform/ocr_helper.m` 等 macOS 专属代码时，必须在提交正文注明未经 macOS 实测。
+- Windows 是主验证平台。改动落在 `*_macos.rs`、`crates/clippi-core/src/platform/ocr_helper.m` 等 macOS 专属代码时，必须在提交正文注明未经 macOS 实测。
 
 ### 6.7 文档与敏感数据
 
@@ -218,7 +220,7 @@ GUI 无法自动测试，合并后必须人工过一遍，并在此清单上逐�
 ### 10.1 单一事实来源
 
 - **更新日志只有 `RELEASES.md` 一份**：`release.yml` 用 `scripts/extract_release_notes.sh` 取该版本段当 GitHub Release 正文，`src/core/changelog.rs` 用 `include_str!` 内嵌同一份给应用内「版本」页。只改这一处，不在 Rust、README 里另抄一份。
-- **版本号真值**在 `Cargo.toml` 的 `[package] version`。应用内显示一律取 `env!("CARGO_PKG_VERSION")`（`src/ui/settings/version.rs`、`src/platform/tray.rs`、`src/services/update.rs`、`src/services/url_title.rs`），**禁止新增版本字面量**；注释里的举例也写 `vX.Y.Z` 占位，不要写具体版本（已有的会随发版过期，不为它单独改）。
+- **版本号真值**在 `Cargo.toml` 的 `[package] version`。gpui 壳内显示取 `env!("CARGO_PKG_VERSION")`；共享 crate 里的显示/上报（`core::channel`、托盘、更新检查、配置快照、User-Agent）取 `env!("CLIPPI_APP_VERSION")`——它由 `crates/clippi-core/build.rs` 在构建期解析根 `Cargo.toml` 的 `[package] version` 注入（`clippi-core` 自己的 `version = "0.0.0"` 不参与任何逻辑，不是副本）。**禁止新增版本字面量**；注释里的举例也写 `vX.Y.Z` 占位，不要写具体版本（已有的会随发版过期，不为它单独改）。
 - **版本号不是只有一处，是「一处真值 + 若干必须同步的副本」**，不要误以为只改 `Cargo.toml` 就够了：
 
   | 位置 | 关系 | 漏改后果 |
@@ -226,12 +228,13 @@ GUI 无法自动测试，合并后必须人工过一遍，并在此清单上逐�
   | `Cargo.toml` `[package] version` | 真值 | — |
   | `Cargo.toml` `[package.metadata.bundle] version` | 手工副本（`cargo-bundle` 格式要求，无法引用 crate 版本） | `release.yml` audit 失败 |
   | `Cargo.lock` 的 `clippi` 条目 | 派生 | 不用手改，`cargo check` 自动重写 |
+  | `crates/clippi-core` 的 `CLIPPI_APP_VERSION` | 构建期派生（`build.rs` 读根 `Cargo.toml`） | 不用手改，不是副本 |
   | `RELEASES.md` 的 `# Version X.Y.Z` | 手工副本 | audit 失败（`extract_release_notes.sh` 取不到段） |
-  | `src/core/changelog.rs` 的 `RELEASE_DATES` | 手工表 | **任何校验都不查**，漏了应用内只是没日期 |
+  | `crates/clippi-core/src/core/changelog.rs` 的 `RELEASE_DATES` | 手工表 | **任何校验都不查**，漏了应用内只是没日期 |
   | git tag `vX.Y.Z` | 手工 | audit 校验 tag 与 crate 版本相等，不等则构建前失败 |
   | `installer.nsi` / DMG `Info.plist` | 参数注入（`-DVERSION` / `cargo metadata`） | 无副本，不用手改 |
 
-- **发布日期的真值**在 `src/core/changelog.rs` 的 `RELEASE_DATES`（`RELEASES.md` 不写日期），发版时在表头插入 `("X.Y.Z", "YYYY-MM-DD")`；漏了应用内该版本就没有日期。
+- **发布日期的真值**在 `crates/clippi-core/src/core/changelog.rs` 的 `RELEASE_DATES`（`RELEASES.md` 不写日期），发版时在表头插入 `("X.Y.Z", "YYYY-MM-DD")`；漏了应用内该版本就没有日期。
 - **校验覆盖是有缺口的**：远端 audit 只保证 `Cargo.toml` 两处一致、tag 等于 crate 版本、`RELEASES.md` 有该版本段；`RELEASE_DATES` 的单测只校验日期格式、版本倒序与正文非空，**不会发现「最新版本没进表」**。所以第 10.2 节第 5 步的日期表插入必须人工确认，不能指望 CI 拦。
 
 ### 10.2 执行顺序

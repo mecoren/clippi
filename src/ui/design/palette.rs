@@ -6,7 +6,7 @@
 use gpui::{px, App, Hsla, Rgba, WindowAppearance};
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 
-use crate::core::settings::AppSettings;
+use clippi_core::core::settings::AppSettings;
 
 use super::{motion, tokens};
 
@@ -276,7 +276,12 @@ pub fn refresh_system_accent() -> bool {
         return false;
     }
     *last = Some(std::time::Instant::now());
-    let color = crate::platform::accent::read_system_accent();
+    let color = clippi_core::platform::accent::read_system_accent().map(|(r, g, b)| Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: 1.0,
+    });
     let mut cached = SYSTEM_ACCENT.lock().expect("system accent cache poisoned");
     let changed = *cached != color;
     *cached = color;

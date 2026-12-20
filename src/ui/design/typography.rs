@@ -70,7 +70,7 @@ pub fn installed_family(kind: &str, _cx: &App) -> SharedString {
         #[cfg(target_os = "windows")]
         let installed = stack
             .into_iter()
-            .find(|name| crate::platform::system_font::family_is_registered(name))
+            .find(|name| clippi_core::platform::system_font::family_is_registered(name))
             .map(SharedString::from);
         #[cfg(not(target_os = "windows"))]
         let installed = stack.map(SharedString::from).next();

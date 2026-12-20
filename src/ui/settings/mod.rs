@@ -31,8 +31,6 @@ use data::LocalBackupDialog;
 use data::ResetDataDirState;
 use hotkey::HotkeyConfirmAction;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
 use crate::ui::add_backend::AddBackendPanel;
 use crate::ui::components::confirm_dialog::{ConfirmDialog, ConfirmStep, HoldCountdown};
 use crate::ui::components::slider::{
@@ -46,6 +44,8 @@ use crate::ui::design::size::{Ctrl, IconSize, Radius, Space};
 use crate::ui::design::typography::{self, type_role};
 use crate::ui::widgets;
 use crate::ui::window_manager::WindowManager;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 /// Shared back-button activation used by both mouse and keyboard handlers.
 type BackAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -417,7 +417,7 @@ impl SettingsPanel {
                                 let backends = this.read(app).state.read(app).settings.sync_backends.clone();
                                 if let Some(ref id) = bid {
                                     if let Some(cfg) = backends.iter().find(|b| &b.id == id) {
-                                        if let Some(backend) = crate::services::backends::create_config_snapshot_backend(cfg) {
+                                        if let Some(backend) = clippi_core::services::backends::create_config_snapshot_backend(cfg) {
                                             wm.update(app, |wm, cx| {
                                                 wm.start_config_upload(backend, cx);
                                             });

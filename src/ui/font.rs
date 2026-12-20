@@ -89,10 +89,10 @@ static SYSTEM_FAMILY: OnceLock<SharedString> = OnceLock::new();
 /// exists where it does not.
 #[cfg(target_os = "windows")]
 fn resolve_system_family() -> SharedString {
-    let shell_font = crate::platform::system_font::shell_ui_font_name();
+    let shell_font = clippi_core::platform::system_font::shell_ui_font_name();
     if shell_font
         .as_deref()
-        .is_some_and(crate::platform::system_font::family_is_registered)
+        .is_some_and(clippi_core::platform::system_font::family_is_registered)
     {
         return SYSTEM_UI_FONT.into();
     }
@@ -122,7 +122,7 @@ pub fn system_family() -> SharedString {
 /// including one restored from a config written when the font was installed.
 #[cfg(target_os = "windows")]
 fn family_is_usable(name: &str) -> bool {
-    crate::platform::system_font::family_is_registered(name)
+    clippi_core::platform::system_font::family_is_registered(name)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -257,7 +257,7 @@ pub fn available_families(cx: &App) -> Vec<String> {
         .collect();
     #[cfg(target_os = "windows")]
     {
-        names = crate::platform::system_font::retain_registered(names);
+        names = clippi_core::platform::system_font::retain_registered(names);
     }
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();

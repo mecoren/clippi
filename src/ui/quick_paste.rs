@@ -12,20 +12,20 @@ use super::design::typography::{self, type_role};
 use super::rich_preview;
 use super::search_highlight;
 use super::widgets::{self, solid};
-use crate::core::color::detect_color;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::secret::sensitive_preview_to_text_with_types;
-use crate::core::types::{
-    format_relative_time, path_is_native, url_domain, url_path, url_site_name, ClipboardItem,
-    ContentType, DisplayKind, FileData, RichData,
-};
-use crate::services::favicon::favicon_cache_path;
-use crate::state::app::AppState;
 use crate::ui::clipboard_card::image_preview_path;
 use crate::ui::filter_bar::{
     filter_type_display, source_app_chip_width, source_app_filter_bar, visible_filter_types,
 };
 use crate::ui::transition::keyed_transition;
+use clippi_core::core::color::detect_color;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::secret::sensitive_preview_to_text_with_types;
+use clippi_core::core::types::{
+    format_relative_time, path_is_native, url_domain, url_path, url_site_name, ClipboardItem,
+    ContentType, DisplayKind, FileData, RichData,
+};
+use clippi_core::services::favicon::favicon_cache_path;
+use clippi_core::state::app::AppState;
 
 const VISIBLE_ROWS: usize = 5;
 const ROW_HEIGHT: f32 = 44.0;
@@ -548,7 +548,7 @@ impl QuickPasteView {
     fn focus_query(&mut self, cx: &mut Context<Self>) {
         // 光标出现即代表搜索框接管按键：点击、Tab、自动聚焦和「键入第一个
         // 字符」四条路径都经过这里，按键归属不会因入口不同而分叉。
-        crate::platform::keyboard_hook::set_search_armed(true);
+        clippi_core::platform::keyboard_hook::set_search_armed(true);
         if !self.query_focused {
             self.query_focused = true;
             self.start_cursor_blink(cx);
@@ -563,7 +563,7 @@ impl QuickPasteView {
 
     /// 离开搜索态并停止绘制光标；不改变任何原生窗口焦点。
     pub fn blur_query(&mut self, cx: &mut Context<Self>) {
-        crate::platform::keyboard_hook::set_search_armed(false);
+        clippi_core::platform::keyboard_hook::set_search_armed(false);
         if !self.query_focused {
             return;
         }
@@ -611,7 +611,7 @@ impl QuickPasteView {
             return;
         }
         self.query = query;
-        crate::platform::keyboard_hook::set_query_empty(self.query.is_empty());
+        clippi_core::platform::keyboard_hook::set_query_empty(self.query.is_empty());
         self.reset_scroll(cx);
         if self.query.trim().is_empty() {
             self.cancel_pending_query();
@@ -671,8 +671,8 @@ impl QuickPasteView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let db = crate::core::db::Database::open_for_job(&db_path)?;
-                    crate::state::app::load_quick_items(&db, &query)
+                    let db = clippi_core::core::db::Database::open_for_job(&db_path)?;
+                    clippi_core::state::app::load_quick_items(&db, &query)
                 })
                 .await;
             weak.update(cx, |view, cx| {
@@ -748,7 +748,7 @@ impl QuickPasteView {
         self.cancel_pending_query();
         self.query_dirty = false;
         self.query.clear();
-        crate::platform::keyboard_hook::set_query_empty(true);
+        clippi_core::platform::keyboard_hook::set_query_empty(true);
         self.state
             .update(cx, |state, _cx| state.set_quick_keyword(""));
         self.blur_query(cx);
@@ -975,7 +975,8 @@ impl QuickPasteView {
                 // Path color: invalid → danger, foreign → warn
                 let path_color = if item.meta_type == "path" {
                     let foreign = !path_is_native(&item.full_text);
-                    let invalid = !foreign && !crate::core::types::path_exists(&item.full_text);
+                    let invalid =
+                        !foreign && !clippi_core::core::types::path_exists(&item.full_text);
                     if invalid {
                         Some(p.danger.into())
                     } else if foreign {
@@ -1761,7 +1762,7 @@ impl Render for QuickPasteView {
                         let view_entity = cx.entity();
                         // 搜索词与高亮配色：分词用主列表那套 `split_keyword_terms`，
                         // 配色取同两个令牌（主列表卡片也取这两个）。
-                        let terms = crate::core::search::split_keyword_terms(&self.query);
+                        let terms = clippi_core::core::search::split_keyword_terms(&self.query);
                         self.row_data(cx, &self.display_indices)
                             .into_iter()
                             .map(
@@ -1789,13 +1790,15 @@ impl Render for QuickPasteView {
 
                                     let row_terms = terms.clone();
                                     let note_matches = !row_terms.is_empty()
-                                        && crate::core::search::contains_match(&note, &row_terms);
+                                        && clippi_core::core::search::contains_match(
+                                            &note, &row_terms,
+                                        );
                                     let content_matches = !row_terms.is_empty()
-                                        && (crate::core::search::contains_match(
+                                        && (clippi_core::core::search::contains_match(
                                             &preview, &row_terms,
                                         ) || preview_subtitle.as_deref().is_some_and(
                                             |subtitle| {
-                                                crate::core::search::contains_match(
+                                                clippi_core::core::search::contains_match(
                                                     subtitle, &row_terms,
                                                 )
                                             },
@@ -2283,7 +2286,7 @@ fn type_icon(item: &ClipboardItem) -> &'static str {
         return "PhoneIcon";
     }
     if item.content_type == ContentType::Image
-        && crate::core::types::RichData::from_json(&item.rich_data)
+        && clippi_core::core::types::RichData::from_json(&item.rich_data)
             .qr_text
             .is_some()
     {
@@ -2366,7 +2369,7 @@ fn preview_parts(
                 return (first_name, subtitle);
             }
             // Multiple files: first name as label, "等N个文件" as faded subtitle
-            let count_label = crate::core::i18n_keys::I18nKey::QuickFileCount
+            let count_label = clippi_core::core::i18n_keys::I18nKey::QuickFileCount
                 .fmt(&[&data.files.len().to_string()]);
             return (first_name, Some(count_label));
         }
@@ -2480,7 +2483,7 @@ fn shows_note_preview(
 }
 
 fn parse_hex_for_tag(hex: &str, fallback: Rgba) -> Rgba {
-    use crate::core::types::parse_hex_color;
+    use clippi_core::core::types::parse_hex_color;
     parse_hex_color(hex)
         .map(|(r, g, b)| rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32))
         .unwrap_or(fallback)
@@ -2511,8 +2514,8 @@ mod tests {
         normalize_quick_selection, quick_item_available_by_id, shows_note_preview,
         snapshot_selected_id, styled_preview, VISIBLE_ROWS,
     };
-    use crate::core::types::FileInfo;
-    use crate::core::types::{ClipboardItem, ContentType, FileData, RichData};
+    use clippi_core::core::types::FileInfo;
+    use clippi_core::core::types::{ClipboardItem, ContentType, FileData, RichData};
     use std::path::Path;
 
     fn make_item(

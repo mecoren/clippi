@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 use super::clipboard_list::ClipboardListView;
 use super::components::shortcut_hint::{shortcut_popover, shortcut_progress};
@@ -50,7 +50,7 @@ fn titlebar_button(id: &'static str, p: &Palette, focus: &FocusHandle) -> Statef
 /// which must not change with the channel.
 fn titlebar_app_name() -> String {
     let name = I18nKey::TitlebarAppName.text();
-    if crate::core::channel::is_release() {
+    if clippi_core::core::channel::is_release() {
         name.to_string()
     } else {
         format!("{name} (dev)")
@@ -232,10 +232,10 @@ impl Render for Titlebar {
         let logo = titlebar_logo_image();
         // DWM clips the rounded window on Windows, so the bar must stay square
         // or its own arc would show inside the system corner.
-        let top_radius = if crate::core::frontend::SYSTEM_DRAWN_FRAME {
+        let top_radius = if clippi_core::core::frontend::SYSTEM_DRAWN_FRAME {
             0.
         } else {
-            crate::core::frontend::PANEL_RADIUS
+            clippi_core::core::frontend::PANEL_RADIUS
         };
         let focus_emoji = self.button_focus["titlebar-emoji"].clone();
         let focus_hotkeys = self.button_focus["titlebar-hotkeys-filter"].clone();

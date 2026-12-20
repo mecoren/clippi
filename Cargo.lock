@@ -1014,6 +1014,31 @@ name = "clippi"
 version = "0.6.4"
 dependencies = [
  "base64",
+ "chrono",
+ "clippi-core",
+ "gpui-kit",
+ "gpui-pre",
+ "image",
+ "log",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "percent-encoding",
+ "raw-window-handle",
+ "rfd",
+ "serde_json",
+ "simplelog",
+ "toml 0.8.23",
+ "windows-sys 0.59.0",
+ "winresource",
+]
+
+[[package]]
+name = "clippi-core"
+version = "0.0.0"
+dependencies = [
+ "base64",
  "cc",
  "chrono",
  "clipboard-rs",
@@ -1025,8 +1050,6 @@ dependencies = [
  "encoding_rs",
  "foreign-types",
  "global-hotkey",
- "gpui-kit",
- "gpui-pre",
  "hostname",
  "image",
  "libc",
@@ -1039,9 +1062,7 @@ dependencies = [
  "oxipng",
  "percent-encoding",
  "pinyin",
- "raw-window-handle",
  "regex",
- "rfd",
  "rodio",
  "rqrr",
  "rusqlite",
@@ -1050,7 +1071,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "simplelog",
  "tempfile",
  "toml 0.8.23",
  "tray-icon",
@@ -1061,7 +1081,6 @@ dependencies = [
  "windows-core 0.58.0",
  "windows-sys 0.59.0",
  "winreg 0.56.0",
- "winresource",
  "zip",
 ]
 

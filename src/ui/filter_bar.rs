@@ -10,9 +10,9 @@ use gpui::*;
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use std::rc::Rc;
 
-use crate::core::frontend::PANEL_OFFSET_X;
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
+use clippi_core::core::frontend::PANEL_OFFSET_X;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 use super::clipboard_list::ClipboardListView;
 use super::components::shortcut_hint::external_shortcut;
@@ -88,7 +88,7 @@ const TYPE_FILTER_ICON_GAP: f32 = 3.0;
 
 /// Rendering and Alt dispatch must use this exact same ordered set.
 pub(crate) fn visible_filter_types(
-    config: &[crate::core::settings::TypeFilterEntry],
+    config: &[clippi_core::core::settings::TypeFilterEntry],
 ) -> Vec<&'static FilterDef> {
     config
         .iter()
@@ -99,7 +99,7 @@ pub(crate) fn visible_filter_types(
 
 /// Resolve a numbered shortcut against the same ordered filters the bars render.
 pub(crate) fn type_filter_for_shortcut(
-    config: &[crate::core::settings::TypeFilterEntry],
+    config: &[clippi_core::core::settings::TypeFilterEntry],
     enabled: bool,
     slot: usize,
 ) -> Option<&'static str> {
@@ -204,7 +204,7 @@ pub(crate) fn source_app_chip_width(bar_width: f32, visible_types: usize, gap: f
 #[allow(clippy::too_many_arguments)] // layout + focus handles + activation all belong to one strip
 pub(crate) fn source_app_filter_bar(
     snapshot: &AppState,
-    filters: &crate::core::filters::ClipboardFilters,
+    filters: &clippi_core::core::filters::ClipboardFilters,
     p: &Palette,
     scroll: &ScrollHandle,
     owner: EntityId,
@@ -739,7 +739,7 @@ impl Render for FilterBar {
 #[cfg(test)]
 mod tests {
     use super::visible_filter_types;
-    use crate::core::settings::TypeFilterEntry;
+    use clippi_core::core::settings::TypeFilterEntry;
 
     #[test]
     fn type_and_source_rows_share_the_same_column_grid() {

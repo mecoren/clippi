@@ -1,9 +1,9 @@
 //! Shared fixed-width horizontal filter strip for picker categories and source apps.
-use crate::core::i18n_keys::I18nKey;
 use crate::ui::design::palette::Palette;
 use crate::ui::filter_bar::{filter_action_slot, filter_chip, filter_toolbar};
 use crate::ui::font::fs;
 use crate::ui::widgets;
+use clippi_core::core::i18n_keys::I18nKey;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 

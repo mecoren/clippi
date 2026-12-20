@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::core::types::TagInfo;
-use crate::state::app::AppState;
+use clippi_core::core::types::TagInfo;
+use clippi_core::state::app::AppState;
 
 use super::clipboard_list::ClipboardListView;
 use super::components::reorder::{ease_in_out, row_drag_position};
@@ -38,7 +38,7 @@ const SIDEBAR_BOTTOM_PADDING: f32 = 8.0;
 /// Transparent margin around the strip inside its native window, sized for the
 /// per-tag shadows. The inline (Linux) layout keeps no margin.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-const TAG_MARGIN: f32 = crate::platform::tag_window::SHADOW;
+const TAG_MARGIN: f32 = clippi_core::platform::tag_window::SHADOW;
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const TAG_MARGIN: f32 = 0.;
 
@@ -107,7 +107,7 @@ pub struct Sidebar {
     tooltip_hover: TooltipHover,
     tooltip_task: Option<Task<()>>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    attachment: Option<Rc<crate::platform::tag_window::Attachment>>,
+    attachment: Option<Rc<clippi_core::platform::tag_window::Attachment>>,
     state: Entity<AppState>,
     list_view: Entity<ClipboardListView>,
     rendered_tag_ids: Vec<i64>,
@@ -139,7 +139,7 @@ impl Sidebar {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub fn attach_window(
         &mut self,
-        attachment: Rc<crate::platform::tag_window::Attachment>,
+        attachment: Rc<clippi_core::platform::tag_window::Attachment>,
         cx: &mut Context<Self>,
     ) {
         self.attachment = Some(attachment);
@@ -733,7 +733,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     use super::tooltip_orphaned_on_window_exit;
     use super::{drag_position, ordered_sidebar_tags, TooltipHover};
-    use crate::core::types::TagInfo;
+    use clippi_core::core::types::TagInfo;
     use std::{collections::HashMap, time::Instant};
 
     #[test]

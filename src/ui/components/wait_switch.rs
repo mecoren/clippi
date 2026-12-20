@@ -20,12 +20,12 @@ use std::rc::Rc;
 use gpui::*;
 use gpui_kit::base::Button;
 
-use crate::core::i18n_keys::I18nKey;
 use crate::ui::design::motion;
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::Space;
 use crate::ui::design::typography::{self, type_role};
 use crate::ui::widgets::{brighter, solid};
+use clippi_core::core::i18n_keys::I18nKey;
 
 /// 轨道外框宽度。
 const TRACK_W: f32 = 40.;

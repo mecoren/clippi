@@ -11,7 +11,6 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::content::{self, PreviewKind, PreviewModel};
-use crate::core::i18n_keys::I18nKey;
 use crate::ui::design::motion;
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::{IconSize, Radius, Space};
@@ -19,6 +18,7 @@ use crate::ui::design::typography::{self, type_role};
 use crate::ui::rich_preview;
 use crate::ui::transition::keyed_transition;
 use crate::ui::widgets::{self, Tone};
+use clippi_core::core::i18n_keys::I18nKey;
 
 /// The flyout lives in its own native window, so its size no longer depends on
 /// the narrow main list.
@@ -160,7 +160,7 @@ impl PreviewPanelView {
     /// returned so the caller can position/resize the native window.
     pub fn show_native(
         &mut self,
-        item: &crate::core::types::ClipboardItem,
+        item: &clippi_core::core::types::ClipboardItem,
         privacy_types: &[String],
         plain_content_preview: bool,
         cx: &mut Context<Self>,
@@ -238,9 +238,10 @@ impl PreviewPanelView {
                         .child(I18nKey::PreviewImageMissing.text())
                         .into_any_element();
                 }
-                let path = crate::platform::clipboard::image_thumbnail_path(model.content_hash);
+                let path =
+                    clippi_core::platform::clipboard::image_thumbnail_path(model.content_hash);
                 if path.is_none() {
-                    crate::platform::clipboard::ensure_thumbnail_for_image(
+                    clippi_core::platform::clipboard::ensure_thumbnail_for_image(
                         &model.image_path,
                         model.content_hash,
                     );
@@ -556,7 +557,7 @@ mod tests {
         auto_expand_for, line_overflows_body, panel_size, PreviewKind, PreviewModel,
         MAX_TEXT_CHARS, MAX_TEXT_LINES, PANEL_WINDOW_MAX_HEIGHT, PANEL_WINDOW_WIDTH,
     };
-    use crate::core::types::{ClipboardItem, ContentType};
+    use clippi_core::core::types::{ClipboardItem, ContentType};
     use gpui::px;
 
     fn model(kind: PreviewKind) -> PreviewModel {

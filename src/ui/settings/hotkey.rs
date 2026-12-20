@@ -14,14 +14,14 @@ use gpui::*;
 use crate::ui::widgets;
 
 use super::SettingsPanel;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::settings::LatestHotkeyEntry;
-use crate::platform::hotkey::hotkey_display;
-use crate::state::app::AppState;
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::{Ctrl, Radius};
 use crate::ui::font::fs;
 use crate::ui::window_manager::{WinVTakeoverStatus, WindowManager};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::settings::LatestHotkeyEntry;
+use clippi_core::platform::hotkey::hotkey_display;
+use clippi_core::state::app::AppState;
 
 /// Confirm action for hotkey settings operations.
 /// Emitted by SettingsPanel, handled by RootView to show ConfirmDialog.

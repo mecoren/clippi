@@ -19,12 +19,12 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::v_virtual_list;
 use gpui_kit::component::VirtualListScrollHandle;
 
-use crate::core::click_action::ClickAction;
-use crate::core::i18n_keys::I18nKey;
-use crate::core::types::{
+use clippi_core::core::click_action::ClickAction;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::types::{
     ClipboardItem, ContentType, FileData, HotkeyPasteFormat, PendingImageView,
 };
-use crate::state::app::AppState;
+use clippi_core::state::app::AppState;
 
 use super::clipboard_card::{estimate_card_height, ClipboardCard};
 use super::components::reorder::DragAutoScroll;
@@ -235,8 +235,8 @@ impl PasteClickMode {
     /// 手势模式由「左键单击是否有动作」决定：单击有动作就是单击模式（每次
     /// 点击最多触发一次动作，双击事件不再重复触发）；单击无动作则退回双击
     /// 模式，由第二次点击决定。
-    fn from_actions(actions: &crate::core::click_action::ClickActions) -> Self {
-        if actions.single == crate::core::click_action::ClickAction::None {
+    fn from_actions(actions: &clippi_core::core::click_action::ClickActions) -> Self {
+        if actions.single == clippi_core::core::click_action::ClickAction::None {
             PasteClickMode::DoubleClick
         } else {
             PasteClickMode::SingleClick
@@ -651,7 +651,7 @@ impl ClipboardListView {
             image_cache: RetainAllImageCache::new(cx),
             confirm_dialog: None,
             last_selected_id: None,
-            last_lang_version: crate::core::i18n::lang_version(),
+            last_lang_version: clippi_core::core::i18n::lang_version(),
             window_manager,
             recording_hotkey_id: -1,
             recording_hotkey_format: String::new(),
@@ -1429,7 +1429,7 @@ impl ClipboardListView {
         let Some(item) = self.items.get(index) else {
             return;
         };
-        if item_is_pending(item) || !crate::platform::drag_out::item_can_drag_out(item) {
+        if item_is_pending(item) || !clippi_core::platform::drag_out::item_can_drag_out(item) {
             return;
         }
         let item_id = item.id;
@@ -1441,7 +1441,14 @@ impl ClipboardListView {
         }
         // 只投递请求：真正的 OLE 拖放由主窗口过程执行（见 `platform::drag_out`）。
         // 在这里直接调 `DoDragDrop` 会在 GPUI 的可变借用里嵌套派发消息并崩溃。
-        if !crate::platform::drag_out::request_drag_out(window) {
+        #[cfg(target_os = "windows")]
+        let dispatched = match crate::window_hwnd(window) {
+            Some(hwnd) => clippi_core::platform::drag_out::request_drag_out(hwnd),
+            None => false,
+        };
+        #[cfg(not(target_os = "windows"))]
+        let dispatched = false;
+        if !dispatched {
             log::debug!("drag_out: gesture could not start");
         }
     }
@@ -1540,7 +1547,7 @@ impl ClipboardListView {
             return;
         };
         if item.id < 0 && item.meta_type == "transfer" {
-            let file_data = crate::core::types::FileData::from_json(&item.file_data);
+            let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
             let hash = file_data.remote_hash;
             let local_path = file_data.files.first().map(|file| file.path.clone());
             self.state.update(cx, |state, _cx| {
@@ -1632,7 +1639,7 @@ impl ClipboardListView {
             return;
         };
         if item.id < 0 && item.meta_type == "transfer" {
-            let file_data = crate::core::types::FileData::from_json(&item.file_data);
+            let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
             let hash = file_data.remote_hash;
             let local_path = file_data.files.first().map(|file| file.path.clone());
             self.state.update(cx, |state, _cx| {
@@ -2181,7 +2188,7 @@ impl ClipboardListView {
                 if panel.size.width <= px(0.) || panel.size.height <= px(0.) {
                     return true;
                 }
-                let Some((x, y)) = crate::platform::monitor::get_cursor_pos() else {
+                let Some((x, y)) = clippi_core::platform::monitor::get_cursor_pos() else {
                     return true;
                 };
                 let scale = this.main_scale_factor.max(0.5);
@@ -2412,8 +2419,8 @@ impl ClipboardListView {
                         // Back over the list (e.g. just collapsed) the regular
                         // hover machinery keeps or retargets the sheet in place;
                         // hiding here would flash it out and re-show it later.
-                        let over_main =
-                            crate::platform::monitor::get_cursor_pos().is_some_and(|(x, y)| {
+                        let over_main = clippi_core::platform::monitor::get_cursor_pos()
+                            .is_some_and(|(x, y)| {
                                 let scale = this.main_scale_factor.max(0.5);
                                 this.main_screen_bounds
                                     .contains(&point(px(x as f32 / scale), px(y as f32 / scale)))
@@ -2442,7 +2449,7 @@ impl ClipboardListView {
             .iter()
             .filter_map(|selected_id| {
                 let item = self.items.iter().find(|item| item.id == *selected_id)?;
-                let file_data = crate::core::types::FileData::from_json(&item.file_data);
+                let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
                 (item.id < 0 && item.meta_type == "transfer" && !file_data.remote_hash.is_empty())
                     .then_some(file_data.remote_hash)
             })
@@ -2721,7 +2728,7 @@ impl ClipboardListView {
     pub fn tag_picker_rows(
         &self,
         cx: &mut Context<Self>,
-    ) -> Vec<(crate::core::types::TagInfo, TagState)> {
+    ) -> Vec<(clippi_core::core::types::TagInfo, TagState)> {
         let app_state = self.state.read(cx);
         app_state
             .tags
@@ -2972,7 +2979,8 @@ impl ClipboardListView {
 
     /// 「清理后粘贴」：把菜单项里的变换 id 交给状态层执行。
     fn clean_paste(&mut self, item_id: i64, transform_id: &str, cx: &mut Context<Self>) {
-        let Some(transform) = crate::core::text_transform::TextTransform::from_id(transform_id)
+        let Some(transform) =
+            clippi_core::core::text_transform::TextTransform::from_id(transform_id)
         else {
             log::warn!("clean_paste: unknown transform {transform_id:?}");
             return;
@@ -3160,7 +3168,7 @@ impl ClipboardListView {
             }
             "download_transfer" => {
                 if let Some(ref item) = self.context_menu_item {
-                    let fd = crate::core::types::FileData::from_json(&item.file_data);
+                    let fd = clippi_core::core::types::FileData::from_json(&item.file_data);
                     let hash = fd.remote_hash.clone();
                     self.state
                         .update(cx, |s, _cx| s.download_transfer_entry(&hash));
@@ -3169,7 +3177,7 @@ impl ClipboardListView {
             }
             "delete_transfer" => {
                 if let Some(ref item) = self.context_menu_item {
-                    let fd = crate::core::types::FileData::from_json(&item.file_data);
+                    let fd = clippi_core::core::types::FileData::from_json(&item.file_data);
                     self.request_delete(
                         ConfirmDialogState::Transfer {
                             hash: fd.remote_hash,
@@ -3180,9 +3188,9 @@ impl ClipboardListView {
             }
             "toggle_transfer_pin" => {
                 if let Some(ref item) = self.context_menu_item {
-                    let fd = crate::core::types::FileData::from_json(&item.file_data);
+                    let fd = clippi_core::core::types::FileData::from_json(&item.file_data);
                     let is_pinned = item.tags.iter().any(|tag| {
-                        tag.uid == crate::core::transfer_types::TRANSFER_STATUS_PINNED_UID
+                        tag.uid == clippi_core::core::transfer_types::TRANSFER_STATUS_PINNED_UID
                     });
                     self.state.update(cx, |s, _cx| {
                         s.set_transfer_entry_pinned(&fd.remote_hash, !is_pinned);
@@ -3192,7 +3200,7 @@ impl ClipboardListView {
             }
             "open_transfer_location" => {
                 if let Some(ref item) = self.context_menu_item {
-                    let file_data = crate::core::types::FileData::from_json(&item.file_data);
+                    let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
                     if let Some(file) = file_data.files.first() {
                         let path = file.path.clone();
                         self.state
@@ -3295,7 +3303,7 @@ impl ClipboardListView {
 
             "download_transfer" => {
                 if let Some(item) = self.hovered_index.and_then(|index| self.items.get(index)) {
-                    let file_data = crate::core::types::FileData::from_json(&item.file_data);
+                    let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
                     let hash = file_data.remote_hash;
                     self.state
                         .update(cx, |state, _cx| state.download_transfer_entry(&hash));
@@ -3304,7 +3312,7 @@ impl ClipboardListView {
             }
             "delete_transfer" => {
                 if let Some(item) = self.hovered_index.and_then(|index| self.items.get(index)) {
-                    let file_data = crate::core::types::FileData::from_json(&item.file_data);
+                    let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
                     self.request_delete(
                         ConfirmDialogState::Transfer {
                             hash: file_data.remote_hash,
@@ -3315,7 +3323,7 @@ impl ClipboardListView {
             }
             "open_transfer_location" => {
                 if let Some(item) = self.hovered_index.and_then(|index| self.items.get(index)) {
-                    let file_data = crate::core::types::FileData::from_json(&item.file_data);
+                    let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
                     if let Some(file) = file_data.files.first() {
                         let path = file.path.clone();
                         self.state
@@ -3325,9 +3333,9 @@ impl ClipboardListView {
             }
             "toggle_transfer_pin" => {
                 if let Some(item) = self.hovered_index.and_then(|index| self.items.get(index)) {
-                    let file_data = crate::core::types::FileData::from_json(&item.file_data);
+                    let file_data = clippi_core::core::types::FileData::from_json(&item.file_data);
                     let is_pinned = item.tags.iter().any(|tag| {
-                        tag.uid == crate::core::transfer_types::TRANSFER_STATUS_PINNED_UID
+                        tag.uid == clippi_core::core::transfer_types::TRANSFER_STATUS_PINNED_UID
                     });
                     self.state.update(cx, |state, _cx| {
                         state.set_transfer_entry_pinned(&file_data.remote_hash, !is_pinned);
@@ -3561,7 +3569,7 @@ fn synthesize_pending_item(p: &PendingImageView, index: usize) -> ClipboardItem 
         p.raw_hash,
         p.width,
         p.height,
-        Some(&crate::core::types::SourceAppInfo {
+        Some(&clippi_core::core::types::SourceAppInfo {
             app_name: p.source_name.clone(),
             icon_base64: p.source_icon.clone(),
         }),
@@ -3685,7 +3693,7 @@ impl Render for ClipboardListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.refresh_pointer_hover(window, cx);
         // 语言切换时刷新 InputState placeholder
-        let current = crate::core::i18n::lang_version();
+        let current = clippi_core::core::i18n::lang_version();
         if self.last_lang_version != current {
             self.last_lang_version = current;
             self.note_input.update(cx, |state, cx| {
@@ -4467,7 +4475,7 @@ mod tests {
         resolve_row_heights, row_offsets, CardClickAction, CardModifier, PasteClickMode,
         RowGeometry,
     };
-    use crate::core::types::{ClipboardItem, ContentType};
+    use clippi_core::core::types::{ClipboardItem, ContentType};
     use gpui::{point, px, size, Bounds, Modifiers, Pixels};
 
     /// `super::pointer_hover_index` with the prefix sums derived from the rows.

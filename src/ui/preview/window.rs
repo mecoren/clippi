@@ -15,14 +15,14 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 
 use super::content::{self, PreviewKind, PreviewModel};
-use crate::core::i18n_keys::I18nKey;
-use crate::core::types::{ClipboardItem, FileInfo};
-use crate::state::app::AppState;
 use crate::ui::design::palette::Palette;
 use crate::ui::design::size::{Ctrl, IconSize, Radius, Space};
 use crate::ui::design::typography::{self, type_role};
 use crate::ui::rich_preview;
 use crate::ui::widgets::{self, Tone};
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::types::{ClipboardItem, FileInfo};
+use clippi_core::state::app::AppState;
 
 const HEADER_HEIGHT: f32 = 48.;
 const ZOOM_MIN: f32 = 0.25;
@@ -800,7 +800,7 @@ impl Render for PreviewWindowView {
             .flex_col()
             .overflow_hidden()
             .text_color(p.ink)
-            .rounded(px(crate::core::frontend::PANEL_RADIUS))
+            .rounded(px(clippi_core::core::frontend::PANEL_RADIUS))
             .when(self.draw_frame, |root| {
                 root.bg(p.background)
                     .border(px(1.))
@@ -985,7 +985,7 @@ mod tests {
         clamp_pan, clamp_zoom, fit_size, prepare_body_source, zoom_around, PreviewKind,
         PreviewModel, ZOOM_MAX, ZOOM_MIN,
     };
-    use crate::core::types::{ClipboardItem, ContentType};
+    use clippi_core::core::types::{ClipboardItem, ContentType};
     use gpui::{point, size};
 
     fn model(kind: PreviewKind) -> PreviewModel {

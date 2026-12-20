@@ -14,7 +14,7 @@ use crate::ui::design::size::{Ctrl, Radius};
 use crate::ui::widgets;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 
-use crate::core::i18n_keys::I18nKey;
+use clippi_core::core::i18n_keys::I18nKey;
 
 const DIALOG_WIDTH: f32 = 304.;
 const MIN_DIALOG_HEIGHT: f32 = 196.;
@@ -438,7 +438,7 @@ fn render_entry(
     scale: f32,
 ) -> impl IntoElement {
     let app_name = entry.app_name.clone();
-    let icon_path = crate::core::paths::app_icon_path(&entry.app_name);
+    let icon_path = clippi_core::core::paths::app_icon_path(&entry.app_name);
     let name_display = entry.app_name.clone();
     let is_recording = entry.is_recording_target
         || actions
@@ -508,7 +508,7 @@ fn render_entry(
                         let label = entry
                             .shortcut
                             .as_deref()
-                            .map(crate::platform::hotkey::hotkey_display)
+                            .map(clippi_core::platform::hotkey::hotkey_display)
                             .unwrap_or_default();
                         let click = actions.on_shortcut_click.clone();
                         let label_name = next_name;

@@ -4,10 +4,10 @@ use crate::ui::font::fs;
 use gpui::*;
 
 use super::SettingsPanel;
-use crate::core::i18n_keys::I18nKey;
-use crate::services::copy_sound::{preview_sound, SOUND_LIST};
 use crate::ui::components::slider::{SliderDetent, SteppedSlider};
 use crate::ui::components::wait_switch::WaitToggleSwitch;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::services::copy_sound::{preview_sound, SOUND_LIST};
 
 /// Height of the collapsed copy-sound card (header only).
 const SOUND_CARD_COLLAPSED: f32 = 52.0;
@@ -891,12 +891,12 @@ impl SettingsPanel {
         let state = self.state.clone();
         // 「顺序即展示顺序」由 `ClickAction::ALL` 保证，新增动作只需改那一处。
         let options: Vec<(&'static str, &'static str)> =
-            crate::core::click_action::ClickAction::ALL
+            clippi_core::core::click_action::ClickAction::ALL
                 .iter()
                 .map(|action| {
                     (
                         action.id(),
-                        crate::core::i18n_keys::click_action_label(*action),
+                        clippi_core::core::i18n_keys::click_action_label(*action),
                     )
                 })
                 .collect();

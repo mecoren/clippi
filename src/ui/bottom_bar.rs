@@ -9,11 +9,11 @@
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::core::i18n_keys::I18nKey;
-use crate::state::app::AppState;
 use crate::ui::settings::hotkey;
 use crate::ui::settings::SettingsEvent;
 use crate::ui::settings::SettingsPanel;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::state::app::AppState;
 
 use super::design::palette::Palette;
 use super::design::size::{Ctrl, IconSize, Radius, Space};
@@ -47,7 +47,7 @@ impl RenderOnce for BottomBar {
         };
         let has_fg = !fg_name.is_empty();
         let foreground_icon = has_fg
-            .then(|| crate::core::paths::app_icon_path(&fg_name))
+            .then(|| clippi_core::core::paths::app_icon_path(&fg_name))
             .filter(|path| path.exists());
 
         div()
@@ -124,7 +124,7 @@ impl RenderOnce for BottomBar {
                             let fg = fg_name.clone();
                             let app_state = app_state.clone();
                             let settings = settings.clone();
-                            let is_blacklisted = crate::core::settings::is_app_in_list(
+                            let is_blacklisted = clippi_core::core::settings::is_app_in_list(
                                 &app_state.read(cx).settings.clipboard_app_blacklist,
                                 &fg,
                             );
@@ -196,7 +196,7 @@ impl RenderOnce for BottomBar {
                                 })
                                 .on_mouse_down(MouseButton::Left, move |_ev, _window, cx| {
                                     cx.stop_propagation();
-                                    if crate::core::settings::is_app_in_list(&app_state.read(cx).settings.hotkey_blacklist, &fg) {
+                                    if clippi_core::core::settings::is_app_in_list(&app_state.read(cx).settings.hotkey_blacklist, &fg) {
                                         app_state.update(cx, |state, cx| { state.show_toast(I18nKey::BottomBarAlreadyInList.text()); cx.notify(); });
                                     } else {
                                         settings.update(cx, |_panel, cx| cx.emit(SettingsEvent::ShowHotkeyConfirm(hotkey::HotkeyConfirmAction::AddBlacklist { app_name: fg.clone() })));

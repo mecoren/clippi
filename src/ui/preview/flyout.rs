@@ -9,11 +9,11 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::core::types::ClipboardItem;
-use crate::state::app::AppState;
 use crate::ui::design::palette::Palette;
 use crate::ui::preview::{PreviewPanelView, PreviewWindowView};
 use crate::ui::widgets;
+use clippi_core::core::types::ClipboardItem;
+use clippi_core::state::app::AppState;
 
 /// Full-preview card size; the prewarm layout and the expand target share it
 /// so promotion never changes the TextView's measure width.
@@ -29,7 +29,7 @@ pub struct PreviewFlyoutView {
     /// Logical screen origin of the fixed native canvas and the card's logical
     /// screen rect. The card animates inside the canvas; the window never moves.
     origin: (f32, f32),
-    card: Option<crate::platform::preview_flyout::LogicalRect>,
+    card: Option<clippi_core::platform::preview_flyout::LogicalRect>,
     /// Final card size while a grow/shrink animation runs. The expanded view
     /// is laid out at this size once and revealed by the card's rounded clip:
     /// a per-frame width change would make TextView remeasure every block of
@@ -103,7 +103,7 @@ impl PreviewFlyoutView {
     pub fn set_card_screen_rect(
         &mut self,
         origin: (f32, f32),
-        rect: crate::platform::preview_flyout::LogicalRect,
+        rect: clippi_core::platform::preview_flyout::LogicalRect,
         cx: &mut Context<Self>,
     ) {
         self.origin = origin;
@@ -187,7 +187,7 @@ impl Render for PreviewFlyoutView {
             // come from the card's own background/border, not from a child.
             .when(anim_size.is_some(), |card| {
                 card.bg(p.background)
-                    .rounded(px(crate::core::frontend::PANEL_RADIUS))
+                    .rounded(px(clippi_core::core::frontend::PANEL_RADIUS))
                     .overflow_hidden()
                     .border(px(1.))
                     .border_color(p.stroke)

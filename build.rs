@@ -6,6 +6,7 @@ fn main() {
     // `build=<sha>-dirty` and `built=<time>` in the startup log always describe
     // the binary that is actually running.
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=crates/clippi-core/src");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
     for git_file in [".git/HEAD", ".git/index"] {
@@ -13,8 +14,10 @@ fn main() {
             println!("cargo:rerun-if-changed={git_file}");
         }
     }
+    // The channel (`CLIPPI_CHANNEL`) is embedded by `crates/clippi-core/build.rs`:
+    // `core::channel` lives there and `cargo:rustc-env=` only reaches the package
+    // whose build script emitted it.
     embed_build_identity();
-    embed_channel();
 
     #[cfg(target_os = "windows")]
     {
@@ -30,17 +33,6 @@ fn main() {
         res.set("ProductName", "Clippi");
         res.set("OriginalFilename", "clippi.exe");
         res.compile().expect("Failed to compile Windows resources");
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        println!("cargo:rustc-link-lib=framework=Vision");
-        println!("cargo:rustc-link-lib=framework=ApplicationServices");
-        // Compile the native ObjC OCR helper
-        cc::Build::new()
-            .file("src/platform/ocr_helper.m")
-            .flag("-fobjc-arc")
-            .compile("ocr_helper");
     }
 }
 
@@ -79,28 +71,4 @@ fn embed_build_identity() {
 
     println!("cargo:rustc-env=CLIPPI_BUILD_ID={identity}");
     println!("cargo:rustc-env=CLIPPI_BUILD_EPOCH={epoch}");
-}
-
-/// Embed the build channel (`release` / `dev`) as `CLIPPI_CHANNEL`.
-///
-/// Only the release pipeline produces a `release` binary: `dist build` runs on
-/// GitHub Actions, which sets `GITHUB_ACTIONS=true`, and `CLIPPI_RELEASE=1` is
-/// the manual escape hatch for a release built by hand. Everything else — `cargo
-/// run`, `cargo build`, `cargo build --release` — is `dev`, which is what keeps
-/// a locally built binary out of the installed app's data directory and port.
-/// Defaulting to `dev` means a forgotten flag can never publish a binary that
-/// writes into the wrong directory; the CI signal covers the pipeline itself.
-fn embed_channel() {
-    let ci = std::env::var("GITHUB_ACTIONS")
-        .map(|value| value == "true")
-        .unwrap_or(false);
-    let explicit = std::env::var("CLIPPI_RELEASE")
-        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-    println!("cargo:rerun-if-env-changed=GITHUB_ACTIONS");
-    println!("cargo:rerun-if-env-changed=CLIPPI_RELEASE");
-    println!(
-        "cargo:rustc-env=CLIPPI_CHANNEL={}",
-        if ci || explicit { "release" } else { "dev" }
-    );
 }

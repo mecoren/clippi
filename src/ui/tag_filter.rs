@@ -14,9 +14,9 @@ use gpui::*;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 
-use crate::core::i18n_keys::I18nKey;
-use crate::core::types::{tag_preset_colors, TagInfo};
-use crate::state::app::AppState;
+use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::types::{tag_preset_colors, TagInfo};
+use clippi_core::state::app::AppState;
 
 use super::clipboard_list::ClipboardListView;
 use super::components::reorder::{
@@ -81,7 +81,7 @@ impl TagFilterPanel {
             edit_name_input,
             scroll: DragAutoScroll::new(),
             last_edit_tag_id: -1,
-            last_lang_version: crate::core::i18n::lang_version(),
+            last_lang_version: clippi_core::core::i18n::lang_version(),
         }
     }
 
@@ -178,7 +178,7 @@ impl TagFilterPanel {
 impl Render for TagFilterPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 语言切换时刷新 InputState placeholder
-        let current = crate::core::i18n::lang_version();
+        let current = clippi_core::core::i18n::lang_version();
         if self.last_lang_version != current {
             self.last_lang_version = current;
             self.create_input.update(cx, |state, cx| {
@@ -198,7 +198,7 @@ impl Render for TagFilterPanel {
             .iter()
             .filter(|t| {
                 filter_text.is_empty()
-                    || crate::core::search::text_matches_term(&t.name, &filter_text)
+                    || clippi_core::core::search::text_matches_term(&t.name, &filter_text)
             })
             .map(|t| {
                 (
