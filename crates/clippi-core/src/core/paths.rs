@@ -30,6 +30,30 @@ fn app_dir_name() -> &'static str {
     }
 }
 
+/// Test-only redirect of every per-user data path (config, database, images, logs).
+///
+/// A UI shell's tests run against this crate compiled *without* `cfg(test)`, so the
+/// in-crate test guards in `images_dir()` / `AppSettings::save_result()` do not cover
+/// them. Such a test binary calls [`set_data_dir_override`] with a temp directory
+/// before the first path lookup, and then nothing it exercises — including
+/// `AppSettings::save()` — can reach the real `cn.wait.clippi(.dev)` folder. The app
+/// itself never calls it.
+static DATA_DIR_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Redirect (or clear) the per-user data directory for tests; see [`DATA_DIR_OVERRIDE`].
+pub fn set_data_dir_override(dir: Option<PathBuf>) {
+    *DATA_DIR_OVERRIDE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = dir;
+}
+
+fn data_dir_override() -> Option<PathBuf> {
+    DATA_DIR_OVERRIDE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
 /// Convert Windows canonical drive/UNC paths to ordinary user-facing paths.
 /// Leave device and volume namespaces intact rather than changing their meaning.
 pub fn without_verbatim_prefix(path: &Path) -> PathBuf {
@@ -173,6 +197,9 @@ pub fn is_portable_mode() -> bool {
 }
 
 fn app_data_dir() -> PathBuf {
+    if let Some(dir) = data_dir_override() {
+        return dir;
+    }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(app_dir_name())
@@ -181,7 +208,9 @@ fn app_data_dir() -> PathBuf {
 /// Config file path — always in the base directory (exe_dir if portable,
 /// otherwise platform data dir). Never affected by user db_path changes.
 pub fn config_path() -> PathBuf {
-    if is_portable_mode() {
+    if let Some(dir) = data_dir_override() {
+        dir.join(CONFIG_FILE)
+    } else if is_portable_mode() {
         exe_dir().join(CONFIG_FILE)
     } else {
         app_data_dir().join(CONFIG_FILE)
@@ -195,6 +224,8 @@ pub fn config_path() -> PathBuf {
 pub fn resolve_db_path(db_setting: &str) -> PathBuf {
     if !db_setting.is_empty() {
         PathBuf::from(db_setting)
+    } else if let Some(dir) = data_dir_override() {
+        dir.join(DB_FILE)
     } else if is_portable_mode() {
         exe_dir().join(DB_FILE)
     } else {
@@ -922,5 +953,27 @@ mod tests {
             json["files"][0]["note"].as_str().unwrap(),
             old.join("images").join("a.png").to_string_lossy()
         );
+    }
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    /// The test data-dir override redirects every per-user path; clearing it restores resolution.
+    #[test]
+    fn data_dir_override_redirects_every_user_path() {
+        let dir =
+            std::env::temp_dir().join(format!("clippi-paths-override-{}", std::process::id()));
+        set_data_dir_override(Some(dir.clone()));
+        assert_eq!(config_path(), dir.join(CONFIG_FILE));
+        assert_eq!(resolve_db_path(""), dir.join(DB_FILE));
+        assert_eq!(log_path(), dir.join("clippi.log"));
+        assert_eq!(system_data_dir(), dir);
+        // An explicit database setting still wins over the override.
+        let explicit = dir.join("custom.db");
+        assert_eq!(resolve_db_path(explicit.to_str().unwrap()), explicit);
+        set_data_dir_override(None);
+        assert_ne!(config_path(), dir.join(CONFIG_FILE));
     }
 }
