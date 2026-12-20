@@ -5,7 +5,7 @@
 use clippi_core::core::i18n_keys::I18nKey;
 use rune::{El, Tx, el, row, text_input};
 
-use crate::state::{State, View};
+use crate::state::State;
 use crate::theme::{Palette, Typography, radius};
 use crate::ui::{self, SEARCH_HEIGHT, icons};
 
@@ -21,6 +21,7 @@ pub fn view(s: &State, p: &Palette, t: &Typography) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h(SEARCH_HEIGHT)
+        .color(p.ink)
         .on_edit(|s: &mut State| &mut s.ui.search);
 
     let new_entry = el()
@@ -40,7 +41,7 @@ pub fn view(s: &State, p: &Palette, t: &Typography) -> El {
         })
         .press_fill(p.press)
         .on_press(|s: &mut State, _tx: &mut Tx| {
-            s.view = View::Edit;
+            s.open_new_entry();
         })
         .child(ui::glyph(&icons::PLUS, 16.0, p.on_primary_glass()));
 

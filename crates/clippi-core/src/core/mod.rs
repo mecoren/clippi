@@ -9,6 +9,7 @@ pub mod color;
 pub mod config_sync;
 pub mod data_operation;
 pub mod db;
+pub mod edit_tools;
 pub mod emoji;
 pub mod filters;
 pub mod find_replace;

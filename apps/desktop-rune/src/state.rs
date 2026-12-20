@@ -94,12 +94,61 @@ pub struct UiState {
     pub hold_left: u32,
     /// 标签面板 / 标签选择器的输入缓冲。
     pub tag_query: TextEdit,
+    /// 传输站视图里选中的条目（按哈希）。
+    pub transfer_selected: Vec<String>,
+    /// 编辑面板会话（打开编辑 / 新建条目时存在）。
+    pub edit: Option<EditSession>,
+    /// Emoji 面板状态。
+    pub emoji: EmojiState,
+    /// 预览面板（阶段 5：主窗口内浮层预览的目标条目 id）。
+    pub preview_id: Option<i64>,
+}
+
+/// 编辑面板会话：输入框、类型、查找替换条。
+pub struct EditSession {
+    pub id: i64,
+    pub is_new: bool,
+    pub session: u64,
+    pub text: TextEdit,
+    pub editor_type: String,
+    pub find: TextEdit,
+    pub replace: TextEdit,
+    pub find_open: bool,
+    pub type_open: bool,
+}
+
+/// Emoji 面板：三个标签页、分类、搜索、选中项。
+pub struct EmojiState {
+    /// 0 = Emoji，1 = 颜文字，2 = 符号。
+    pub tab: u8,
+    /// 分类索引（0 = 最近使用，1.. = 该页分类）。
+    pub category: usize,
+    pub query: TextEdit,
+    pub selected: usize,
+    /// 上一次渲染时的窗口宽度（计算列数用；`Cell` 让只读渲染也能刷新）。
+    pub last_width: std::cell::Cell<f32>,
+    /// 上一次应用搜索词时的文本（`poll` 用它判断输入变化并重置选中）。
+    pub applied: String,
+}
+
+impl Default for EmojiState {
+    fn default() -> Self {
+        EmojiState {
+            tab: 0,
+            category: 1,
+            query: TextEdit::new(""),
+            selected: 0,
+            last_width: std::cell::Cell::new(324.0),
+            applied: String::new(),
+        }
+    }
 }
 
 /// 确认弹窗里的动作（阶段 3：删除；阶段 6 起扩展清空数据 / 恢复备份等）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfirmAction {
     Delete { ids: Vec<i64> },
+    DeleteTransfer { hashes: Vec<String> },
 }
 
 /// 确认弹窗（冷静期 `hold_seconds > 0` 时倒计时走完前确认钮禁用）。
@@ -150,6 +199,10 @@ impl UiState {
             panel: None,
             hold_left: 0,
             tag_query: TextEdit::new(""),
+            transfer_selected: Vec::new(),
+            edit: None,
+            emoji: EmojiState::default(),
+            preview_id: None,
         }
     }
 }
@@ -296,6 +349,89 @@ impl State {
         self.ui.panel = Some(Panel::Confirm(confirm));
     }
 
+    /// 打开某条的编辑面板（`start_edit_item` 成功才切到编辑视图）。
+    pub fn open_edit_for(&mut self, id: i64) {
+        if self.app.start_edit_item(id) {
+            self.begin_edit_session();
+        }
+    }
+
+    /// 打新建条目编辑面板。
+    pub fn open_new_entry(&mut self) {
+        self.app.start_new_item();
+        self.begin_edit_session();
+    }
+
+    fn begin_edit_session(&mut self) {
+        let item = self.app.editing_item.clone();
+        let is_new = self.app.editing_is_new;
+        let editor_type = match (&item, is_new) {
+            (_, true) | (None, _) => "plain_text".to_owned(),
+            (Some(item), false) => item.editor_type().to_owned(),
+        };
+        let text = item.map(|item| item.full_text).unwrap_or_default();
+        self.ui.edit = Some(EditSession {
+            id: self.app.editing_item_id,
+            is_new,
+            session: self.app.edit_session,
+            text: TextEdit::new(text),
+            editor_type,
+            find: TextEdit::new(""),
+            replace: TextEdit::new(""),
+            find_open: false,
+            type_open: false,
+        });
+        self.view = View::Edit;
+    }
+
+    /// 保存编辑面板：成功则关闭并回到列表；失败（空内容 / 写失败）保持打开。
+    pub fn save_editor(&mut self) -> bool {
+        let Some(edit) = self.ui.edit.as_ref() else {
+            return false;
+        };
+        let text = edit.text.text.clone();
+        let editor_type = edit.editor_type.clone();
+        let ok = if edit.is_new {
+            if let Some(new_id) = self.app.save_new_item(&text, &editor_type) {
+                self.select_single(new_id);
+                true
+            } else {
+                false
+            }
+        } else {
+            self.app.save_edited_item(edit.id, &text, &editor_type)
+        };
+        if ok {
+            self.ui.edit = None;
+            self.view = View::Clipboard;
+        }
+        ok
+    }
+
+    /// 关闭编辑面板：`save_on_back` 为真（`edit_auto_save` 开着）时先保存；
+    /// 新建条目空白时直接丢弃，不算失败。
+    pub fn close_editor(&mut self, save_on_back: bool) {
+        let Some(edit) = self.ui.edit.as_ref() else {
+            return;
+        };
+        let blank = edit.text.text.trim().is_empty();
+        let save = save_on_back && !(edit.is_new && blank);
+        if save && !blank && !self.save_editor() {
+            return; // 保存失败：留在编辑器里（toast 已由 AppState 给出）
+        }
+        self.ui.edit = None;
+        self.app.cancel_edit_item();
+        self.view = View::Clipboard;
+    }
+
+    /// 切换编辑面板的类型下拉。
+    pub fn set_editor_type(&mut self, editor_type: &str) {
+        if let Some(edit) = self.ui.edit.as_mut() {
+            edit.editor_type = editor_type.to_owned();
+            edit.type_open = false;
+        }
+    }
+
     /// 打开某条的内联备注编辑。
     pub fn start_note_edit(&mut self, id: i64, note: &str) {
         self.ui.panel = Some(Panel::NoteEdit {
@@ -356,6 +492,24 @@ impl State {
                 }
             }
             _ => self.app.toggle_tag_filter(tag_id),
+        }
+    }
+
+    /// 传输站行点击：普通点击单选，加选切换。
+    pub fn toggle_transfer_select(&mut self, hash: &str, additive: bool) {
+        if !additive {
+            self.ui.transfer_selected = vec![hash.to_owned()];
+            return;
+        }
+        if let Some(pos) = self
+            .ui
+            .transfer_selected
+            .iter()
+            .position(|item| item == hash)
+        {
+            self.ui.transfer_selected.remove(pos);
+        } else {
+            self.ui.transfer_selected.push(hash.to_owned());
         }
     }
 
@@ -594,6 +748,15 @@ pub fn poll(state: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut dirty = state.expire_toast(t, tx);
     dirty |= state.apply_search_if_due(t, tx);
     dirty |= state.tick_hold(t, tx);
+    if !state.app.transfer_filter_active && !state.ui.transfer_selected.is_empty() {
+        state.ui.transfer_selected.clear();
+        dirty = true;
+    }
+    if state.view == View::Emoji && state.ui.emoji.query.text != state.ui.emoji.applied {
+        state.ui.emoji.applied = state.ui.emoji.query.text.clone();
+        state.ui.emoji.selected = 0;
+        dirty = true;
+    }
     state.prefetch_thumbs();
     dirty
 }
@@ -726,6 +889,17 @@ fn escape(s: &mut State) {
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if panel_key(s, key) {
         return true;
+    }
+    if s.view == View::Emoji {
+        return crate::views::emoji::on_key(s, key, tx);
+    }
+    if s.view == View::Edit {
+        if matches!(&key.key, Key::Escape) {
+            let auto = s.app.settings.edit_auto_save;
+            s.close_editor(auto);
+            return true;
+        }
+        return false;
     }
     if s.view != View::Clipboard {
         if matches!(&key.key, Key::Escape) {

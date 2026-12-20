@@ -216,6 +216,7 @@ fn tag_input_row(s: &State, p: &Palette, t: &Typography, key: &'static str) -> E
         .key(key)
         .role("textbox")
         .label(I18nKey::TagCreatePlaceholder.text().to_owned())
+        .color(p.ink)
         .grow(1.0)
         .h(26.0)
         .on_edit(|s: &mut State| &mut s.ui.tag_query)

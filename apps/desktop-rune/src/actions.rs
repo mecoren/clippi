@@ -142,6 +142,11 @@ pub enum Action {
     OpenText,
     PasteFilePath,
     UploadToTransfer,
+    DownloadTransfer,
+    OpenTransferLocation,
+    ToggleTransferPin,
+    DeleteTransfer,
+    BatchDeleteTransfer,
     TogglePin,
     ToggleFav,
     Delete,
@@ -213,6 +218,122 @@ fn can_upload_to_transfer(s: &State, item: &ClipboardItem) -> bool {
         && item.meta_type != "transfer"
         && s.app.settings.transfer_station_enabled
         && s.app.transfer_available()
+}
+
+/// 传输条目的虚拟条目 id（与 `AppState::visible_items` 的 `transfer_item_id` 同算法：
+/// 取哈希前 15 个十六进制字符转 u64 再取负）。菜单 / 工具栏用这个 id 指代条目。
+pub fn transfer_id_for_hash(hash: &str) -> i64 {
+    let value = u64::from_str_radix(hash.get(..15).unwrap_or_default(), 16).unwrap_or(1);
+    -(value.max(1) as i64)
+}
+
+/// 传输条目 id → 清单哈希（找不到返回 `None`）。
+pub fn hash_for_transfer_id(s: &State, id: i64) -> Option<String> {
+    s.app
+        .transfer_entries
+        .iter()
+        .find(|resolved| transfer_id_for_hash(&resolved.entry.hash) == id)
+        .map(|resolved| resolved.entry.hash.clone())
+}
+
+/// 传输条目右键菜单（对齐 gpui 壳 `ContextMenu::for_transfer_entry` / `for_transfer_batch`）。
+pub fn transfer_menu(
+    s: &State,
+    id: i64,
+    is_local: bool,
+    downloading: bool,
+    pinned: bool,
+) -> Vec<MenuEntry> {
+    if s.ui.transfer_selected.len() > 1 && s.ui.transfer_selected.contains(&hash_or_empty(s, id)) {
+        let count = s.ui.transfer_selected.len();
+        return vec![entry(
+            &I18nKey::RemoveSelectedFromTransfer.fmt(&[&count.to_string()]),
+            Some("Delete"),
+            true,
+            Action::BatchDeleteTransfer,
+        )];
+    }
+    let mut entries = Vec::new();
+    if !is_local && !downloading {
+        entries.push(entry(
+            I18nKey::DownloadTransfer.text(),
+            None,
+            false,
+            Action::DownloadTransfer,
+        ));
+    }
+    if is_local {
+        entries.push(entry(
+            I18nKey::CtxOpenFolder.text(),
+            Some("Space"),
+            false,
+            Action::OpenTransferLocation,
+        ));
+    }
+    entries.push(entry(
+        if pinned {
+            I18nKey::TransferUnpin.text()
+        } else {
+            I18nKey::TransferPin.text()
+        },
+        None,
+        false,
+        Action::ToggleTransferPin,
+    ));
+    entries.push(MenuEntry::Separator);
+    entries.push(entry(
+        I18nKey::RemoveFromTransfer.text(),
+        Some("Delete"),
+        true,
+        Action::DeleteTransfer,
+    ));
+    entries
+}
+
+fn hash_or_empty(s: &State, id: i64) -> String {
+    hash_for_transfer_id(s, id).unwrap_or_default()
+}
+
+/// 传输条目悬停工具条（本地：打开位置 / 固定 / 删除；云端：下载 / 固定 / 删除）。
+pub fn transfer_toolbar(
+    is_local: bool,
+    downloading: bool,
+    pinned: bool,
+) -> Vec<(Action, &'static rune::Icon, String, bool)> {
+    use crate::ui::icons;
+    let mut out = Vec::new();
+    if is_local {
+        out.push((
+            Action::OpenTransferLocation,
+            &icons::FOLDER,
+            I18nKey::CtxOpenFolder.text().to_owned(),
+            false,
+        ));
+    } else if !downloading {
+        out.push((
+            Action::DownloadTransfer,
+            &icons::DOWNLOAD,
+            I18nKey::DownloadTransfer.text().to_owned(),
+            false,
+        ));
+    }
+    out.push((
+        Action::ToggleTransferPin,
+        &icons::PIN,
+        if pinned {
+            I18nKey::TransferUnpin.text().to_owned()
+        } else {
+            I18nKey::TransferPin.text().to_owned()
+        },
+        false,
+    ));
+    out.push((
+        Action::DeleteTransfer,
+        &icons::TRASH,
+        I18nKey::RemoveFromTransfer.text().to_owned(),
+        true,
+    ));
+    out
 }
 
 /// 单条右键菜单（对齐 gpui 壳 `for_item` 的顺序与显示条件）。
@@ -683,10 +804,41 @@ fn perform_delete(s: &mut State, ids: &[i64]) {
     s.app.selected_ids = s.ui.selected_ids.clone();
 }
 
+/// 请求删除传输条目（总是走确认弹窗，对齐 gpui 壳的 Transfer / TransferBatch 确认框）。
+pub fn request_delete_transfer(s: &mut State, hashes: Vec<String>) {
+    if hashes.is_empty() {
+        return;
+    }
+    let (title, message) = if hashes.len() == 1 {
+        (
+            I18nKey::ConfirmDeleteSingleTitle.text().to_owned(),
+            I18nKey::ConfirmDeleteSingleMsg.text().to_owned(),
+        )
+    } else {
+        (
+            I18nKey::ConfirmBatchTitle.text().to_owned(),
+            I18nKey::ConfirmBatchMsg.fmt(&[&hashes.len().to_string()]),
+        )
+    };
+    s.open_confirm(Confirm {
+        title,
+        message,
+        confirm_label: I18nKey::ConfirmDeleteLabel.text().to_owned(),
+        danger: true,
+        hold_seconds: 0,
+        started_at: None,
+        action: ConfirmAction::DeleteTransfer { hashes },
+    });
+}
+
 /// 执行确认弹窗里的动作。
 pub fn run_confirm(s: &mut State, action: &ConfirmAction) {
     match action {
         ConfirmAction::Delete { ids } => perform_delete(s, ids),
+        ConfirmAction::DeleteTransfer { hashes } => {
+            s.app.delete_transfer_entries(hashes);
+            s.ui.transfer_selected.retain(|hash| !hashes.contains(hash));
+        }
     }
 }
 
@@ -724,10 +876,8 @@ pub fn dispatch(s: &mut State, action: Action, id: Option<i64>, tx: &mut rune::T
             }
         }
         Action::Edit => {
-            if let Some(id) = id
-                && s.app.start_edit_item(id)
-            {
-                s.view = crate::state::View::Edit;
+            if let Some(id) = id {
+                s.open_edit_for(id);
             }
         }
         Action::EditNote => {
@@ -802,6 +952,48 @@ pub fn dispatch(s: &mut State, action: Action, id: Option<i64>, tx: &mut rune::T
             if let Some(id) = id {
                 s.app.upload_to_transfer_station(id);
             }
+        }
+        Action::DownloadTransfer => {
+            if let Some(hash) = id.and_then(|id| hash_for_transfer_id(s, id)) {
+                s.app.download_transfer_entry(&hash);
+            }
+        }
+        Action::OpenTransferLocation => {
+            if let Some(local) = id
+                .and_then(|id| hash_for_transfer_id(s, id))
+                .and_then(|hash| {
+                    s.app
+                        .transfer_entries
+                        .iter()
+                        .find(|resolved| resolved.entry.hash == hash)
+                })
+                .and_then(|resolved| resolved.local_path.clone())
+            {
+                s.app.open_transfer_location(&local);
+            }
+        }
+        Action::ToggleTransferPin => {
+            let target = id
+                .and_then(|id| hash_for_transfer_id(s, id))
+                .and_then(|hash| {
+                    s.app
+                        .transfer_entries
+                        .iter()
+                        .find(|resolved| resolved.entry.hash == hash)
+                        .map(|resolved| (hash, resolved.entry.pinned))
+                });
+            if let Some((hash, pinned)) = target {
+                s.app.set_transfer_entry_pinned(&hash, !pinned);
+            }
+        }
+        Action::DeleteTransfer => {
+            if let Some(hash) = id.and_then(|id| hash_for_transfer_id(s, id)) {
+                request_delete_transfer(s, vec![hash]);
+            }
+        }
+        Action::BatchDeleteTransfer => {
+            let hashes = s.ui.transfer_selected.clone();
+            request_delete_transfer(s, hashes);
         }
         Action::TogglePin => {
             if let Some(id) = id {

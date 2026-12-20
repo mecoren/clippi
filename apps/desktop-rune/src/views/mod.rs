@@ -5,14 +5,18 @@
 
 pub mod bottom_bar;
 pub mod card;
+pub mod edit;
+pub mod emoji;
 pub mod filter_bar;
 pub mod fixture;
 pub mod gallery;
 pub mod list;
 pub mod panels;
 pub mod search_box;
+pub mod sidebar;
 pub mod titlebar;
 pub mod toast;
+pub mod transfer;
 
 use clippi_core::core::i18n_keys::I18nKey;
 use rune::{Cx, El, col, text};
@@ -75,6 +79,39 @@ pub const SCENES: &[Scene] = &[
         s.refresh_theme();
         s.view = View::Gallery;
     }),
+    ("edit", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.open_new_entry();
+        if let Some(edit) = s.ui.edit.as_mut() {
+            edit.editor_type = "markdown".to_owned();
+            edit.text.replace_text(
+                "# 发布说明
+
+- 修复 **搜索** 去抖
+- 新增 `Transfer` 视图
+
+> 示例文本，仅用于界面预览",
+            );
+            edit.find_open = true;
+        }
+    }),
+    ("emoji", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.view = View::Emoji;
+        s.ui.emoji.tab = 0;
+        s.ui.emoji.category = 1;
+        s.app.settings.recent_emojis = vec!["😀".to_owned(), "🎉".to_owned(), "👍".to_owned()];
+    }),
+    ("transfer", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.app.settings.transfer_station_enabled = true;
+        s.refresh_theme();
+        s.app.transfer_filter_active = true;
+        s.app.has_transfer_files = true;
+        s.app.transfer_entries = transfer::demo_entries();
+    }),
     ("empty", |s| {
         s.app.settings.theme = "light".to_owned();
         s.refresh_theme();
@@ -105,8 +142,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(bottom_bar::view(s, p, t)),
         View::Gallery => root.child(gallery::view(s)),
         View::Settings => root.child(stub_view(p, t, I18nKey::SettingsTitle.text())),
-        View::Edit => root.child(stub_view(p, t, I18nKey::EditPanelTitle.text())),
-        View::Emoji => root.child(stub_view(p, t, I18nKey::EmojiPanel.text())),
+        View::Edit => root.child(edit::view(s, p, t, window_width)),
+        View::Emoji => root.child(emoji::view(s, p, t, window_width)),
     };
     if let Some(layer) = panels::view(s, p, t, window_width) {
         root = root.child(layer);
@@ -118,7 +155,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn clipboard_view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> El {
-    col()
+    let mut view = col()
         .key("clipboard-view")
         .role("list")
         .label("clipboard")
@@ -131,9 +168,16 @@ fn clipboard_view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> 
         .on_key(|s: &mut State, key: &rune::KeyEvent, tx: &mut rune::Tx| {
             crate::state::on_key(s, key, tx)
         })
-        .child(search_box::view(s, p, t))
-        .child(filter_bar::view(s, p, t, window_width))
-        .child(list::view(s, p, t))
+        .child(search_box::view(s, p, t));
+    if s.app.transfer_filter_active {
+        // 传输站视图：搜索框 + 清单列表（不显示类型筛选条与标签侧栏，与 gpui 壳一致）。
+        return view.child(transfer::view(s, p, t));
+    }
+    view = view.child(filter_bar::view(s, p, t, window_width));
+    if let Some(strip) = sidebar::view(s, p, t) {
+        view = view.child(strip);
+    }
+    view.child(list::view(s, p, t))
 }
 
 fn stub_view(p: &Palette, t: &Typography, title: &str) -> El {

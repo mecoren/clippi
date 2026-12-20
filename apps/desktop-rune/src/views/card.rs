@@ -295,6 +295,7 @@ fn note_editor(s: &State, p: &Palette, t: &Typography) -> El {
         .role("textbox")
         .label(I18nKey::ListNotePlaceholder.text().to_owned())
         .placeholder(I18nKey::ListNotePlaceholder.text(), p.titanium_2)
+        .color(p.ink)
         .grow(1.0)
         .min_w(0.0)
         .h(24.0)

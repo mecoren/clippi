@@ -15,7 +15,7 @@
 | A03 | 窗口淡入 180ms / 淡出 140ms（受「窗口动效」设置控制） | `platform/window_motion.rs`、`ui/root.rs:78-105` | runtime/window | M | ⬜ 阶段 7 |
 | A04 | 定位三模式：居中 / 跟随光标 / 记忆；工作区钳制；几何 500ms 去抖保存、隐藏即落盘 | `core/frontend.rs:49-58`、`window_manager.rs:2691-2866` | runtime/placement | T,M | ⬜ 阶段 7 |
 | A05 | 任务栏图标显隐设置；阻止系统窗口行为设置 | `window_manager.rs:6794-6855`、`7509-7566` | runtime/window | M | ⬜ 阶段 7 |
-| A06 | 标签侧栏：已固定 + 当前筛选标签、点击切换、拖拽排序、右键固定、悬停提示、+N 溢出 | `ui/sidebar.rs` | views/sidebar（内嵌条） | T,S,M | ⬜ 阶段 4 |
+| A06 | 标签侧栏：已固定 + 当前筛选标签、点击切换、拖拽排序、右键固定、悬停提示、+N 溢出 | `ui/sidebar.rs` | views/sidebar（内嵌条） | T,S,M | 🟡 阶段 4：内嵌标签条（固定 + 筛选、点击切换、右键固定、悬停提示、超 6 个折叠为 +N）；拖拽排序未做 |
 | A07 | 快速粘贴窗口：430 宽、5×44 行、类型条 30、标签/来源行 26、提示条 34；非激活置顶；光标/插入点定位 | `ui/quick_paste.rs`、`platform/quick_window.rs` | views/quick + overlay | T,S,M | ⬜ 阶段 7 |
 | A08 | 快速窗口按键：↑↓ 选项、←→/PgUp/PgDn 翻页、Enter 粘贴、Shift 纯文本、Ctrl+Enter 高级、Esc 先清搜索再关、Backspace、Tab 搜索开关、1–5 槽位、Alt+1–9 类型 | `platform/keyboard_hook.rs`、`ui/quick_paste.rs` | runtime/quick_keys | T,M | ⬜ 阶段 7 |
 | A09 | 快速窗口高级粘贴提示（位图/路径/OCR/文件路径/RGB/HEX/收藏/删除，删除二次确认，松开继续） | `ui/quick_paste.rs:2097-2170` | views/quick | T,S | ⬜ 阶段 7 |
@@ -42,7 +42,7 @@
 | B09 | 左侧色条（置顶 > 传输固定 > 收藏）、多选序号角标 | `ui/clipboard_card.rs:3218-3263` | views/card | T,S | 🟡 阶段 2：左侧色条（置顶>收藏）已落；多选序号角标待阶段 3 |
 | B10 | 底栏：前台应用图标 + 名称 — 窗口标题；加入/移出剪辑黑名单、加热键黑名单（含提示与确认） | `ui/bottom_bar.rs` | views/bottom_bar | T,S | 🟡 阶段 2：前台应用显示已落；黑名单快捷钮随确认对话框在阶段 3/7 接入 |
 | B11 | Toast：信息/警告、动作按钮、3s/5s/15s 时长、点击关闭 | `ui/components/toast.rs`、`ui/root.rs:3346-3440` | ui/toast | T,S | 🟡 阶段 2：信息/警告 + 3s 到期已落；动作按钮待阶段 3/7 |
-| B12 | 视图切换：剪贴板 ↔ 设置 ↔ Emoji ↔ 编辑，入场动效 | `ui/root.rs:3616-3626` | state/router | T,S | ⬜ 阶段 4 |
+| B12 | 视图切换：剪贴板 ↔ 设置 ↔ Emoji ↔ 编辑，入场动效 | `ui/root.rs:3616-3626` | state/router | T,S | 🟡 阶段 4：剪贴板 ↔ Emoji ↔ 编辑已接线（设置待阶段 6）；入场动效待阶段 8 |
 | B13 | 主题：亮/暗/跟随系统；强调色默认/跟随系统；字体族与字号缩放；界面/窗口动效两档（可跟随系统） | `ui/design/palette.rs`、`ui/motion_pref.rs` | theme/ | T,S | 🟡 阶段 2：亮/暗/跟随系统、强调色默认/跟随系统、字号缩放已落；动效两档与减少动效待阶段 8 |
 | B14 | 国际化：跟随系统 / 中文 / English，全部文案经 `I18nKey`，切换即时刷新 | `core/i18n_keys.rs` | 复用 `I18nKey` | T | ⬜ 阶段 8 |
 
@@ -55,7 +55,7 @@
 | C03 | 悬停工具栏：单条 10 钮（提取链接/复制/清洗/纯文本粘贴/二维码/编辑/固定/收藏/更多/删除） | `ui/hover_toolbar.rs:226-450` | views/toolbar | T,S | 🟡 阶段 3：复制/纯文本粘贴/二维码/编辑/固定/收藏/更多菜单/删除已落；「清洗」专用钮与提取链接钮的图标入口待补 |
 | C04 | 悬停工具栏：传输条目 4 钮、批量 6 钮、传输批量 1 钮 | 同上 | views/toolbar | T,S | ✅ 阶段 3：批量工具栏（粘贴 N / 合并 / 标签 / 固定 / 收藏 / 删除） |
 | C05 | 右键菜单：单条 26 项及显示条件 | `ui/context_menu.rs:165-459` | views/menu | T,S | ✅ 阶段 3：单条菜单全部项与显示条件（单测 + 场景快照） |
-| C06 | 右键菜单：批量 / 传输批量 / 传输条目 / 卡片「更多」/ 清洗粘贴 5 项 | `ui/context_menu.rs:462-699` | views/menu | T,S | 🟡 阶段 3：批量 / 卡片更多 / 清洗菜单已落；传输条目菜单待阶段 4 |
+| C06 | 右键菜单：批量 / 传输批量 / 传输条目 / 卡片「更多」/ 清洗粘贴 5 项 | `ui/context_menu.rs:462-699` | views/menu | T,S | ✅ 阶段 4：批量 / 卡片更多 / 清洗菜单 / 传输条目菜单与批量删除 |
 | C07 | 列表快捷键：Ctrl+P/F/C/D/A/E/T、Ctrl+Enter、Ctrl+Shift+Enter、Enter、Shift+Enter、Space、F2、Delete/Backspace、↑↓、Esc | `ui/clipboard_list.rs:3821-3993` | state/keys | T | 🟡 阶段 3：Ctrl+C/D/E/T/A/P、Enter/Shift+Enter/Ctrl+Enter/Ctrl+Shift+Enter、Delete/Backspace、↑↓、Space、F2、Esc 已落；Ctrl+F 聚焦搜索、搜索框内 ↑↓/Enter/Esc 待补 |
 | C08 | 搜索框按键：↑↓ 选择、Esc、Enter/Shift+Enter/Ctrl+Enter 粘贴、Ctrl+D/E/T、F2、Delete | `ui/search_box.rs:285-406` | state/keys | T | 🟡 阶段 3：搜索框按键（↑↓/Enter/Esc）待补 |
 | C09 | Tab / Shift+Tab 焦点在搜索框与列表间切换 | `ui/search_box.rs:97-119` | state/keys | T | ⬜ 阶段 3：Tab/Shift+Tab 焦点在搜索框与列表间切换待补（rune 原生 Tab 焦点序已可用） |
@@ -78,12 +78,12 @@
 
 | ID | 功能点 | gpui 基准 | rune 实现 | 验证 | 状态 |
 |---|---|---|---|---|---|
-| D01 | 编辑面板：编辑器、10 种类型下拉、新建条目、保存/取消/返回（自动保存设置） | `ui/edit_panel.rs` | views/edit | T,S | ⬜ 阶段 4 |
-| D02 | 编辑面板：HTML↔文本往返、Markdown/HTML 分屏预览（可拖分隔 0.15–0.85） | `ui/edit_panel.rs:749-817`、`1235-1276` | views/edit | T,S | ⬜ 阶段 4 |
-| D03 | 编辑工具条：提取链接、URL 解码、Base64 解码、格式化 JSON、清洗文本 | `ui/edit_panel.rs:590-655`、`1145-1195` | views/edit_tools | T | ⬜ 阶段 4 |
-| D04 | 查找替换条：Find/Replace、Enter 下一个 / 全部替换（提示替换数）、Esc 关闭 | `core/find_replace.rs`、`ui/edit_panel.rs:286-361` | views/find_bar | T | ⬜ 阶段 4 |
-| D05 | Emoji 面板：Emoji/颜文字/符号三标签、分类条、最近使用、搜索、网格、点击即粘贴、按键 | `ui/emoji_panel.rs` | views/emoji | T,S | ⬜ 阶段 4 |
-| D06 | 传输站视图：条目、上传/下载/打开位置/固定/移除、忙碌指示、2s 自动刷新、提示 | `state/app.rs:4092-4260` | views/transfer | T,S | ⬜ 阶段 4 |
+| D01 | 编辑面板：编辑器、10 种类型下拉、新建条目、保存/取消/返回（自动保存设置） | `ui/edit_panel.rs` | views/edit | T,S | ✅ 阶段 4：编辑器、10 种类型下拉、新建条目、保存 / 取消 / 返回（自动保存设置） |
+| D02 | 编辑面板：HTML↔文本往返、Markdown/HTML 分屏预览（可拖分隔 0.15–0.85） | `ui/edit_panel.rs:749-817`、`1235-1276` | views/edit | T,S | 🟡 阶段 4：Markdown / HTML 分屏预览（HTML 取可见文本、固定 3:2 不能拖分隔）；HTML↔文本往返缓存未做 |
+| D03 | 编辑工具条：提取链接、URL 解码、Base64 解码、格式化 JSON、清洗文本 | `ui/edit_panel.rs:590-655`、`1145-1195` | views/edit_tools | T | ✅ 阶段 4：提取链接 / URL 解码 / Base64 解码 / 格式化 JSON / 清洗文本（共享逻辑 `core/edit_tools.rs`，单测覆盖） |
+| D04 | 查找替换条：Find/Replace、Enter 下一个 / 全部替换（提示替换数）、Esc 关闭 | `core/find_replace.rs`、`ui/edit_panel.rs:286-361` | views/find_bar | T | 🟡 阶段 4：查找 / 替换输入、全部替换（提示替换数）、Esc 关闭；Enter 跳到下一个匹配未做 |
+| D05 | Emoji 面板：Emoji/颜文字/符号三标签、分类条、最近使用、搜索、网格、点击即粘贴、按键 | `ui/emoji_panel.rs` | views/emoji | T,S | ✅ 阶段 4：三标签、分类条、最近使用、搜索、虚拟网格、点击即粘贴、方向键 / Enter / Esc |
+| D06 | 传输站视图：条目、上传/下载/打开位置/固定/移除、忙碌指示、2s 自动刷新、提示 | `state/app.rs:4092-4260` | views/transfer | T,S | 🟡 阶段 4：条目 / 状态胶囊 / 下载 / 打开位置 / 固定 / 删除 / 右键菜单 / 批量删除确认 / 忙碌指示；2s 自动刷新与命令执行归阶段 7 |
 
 ## E. 设置
 

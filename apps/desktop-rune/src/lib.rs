@@ -264,6 +264,252 @@ mod shell_tests {
     }
 
     #[test]
+    fn edit_panel_creates_and_saves_a_new_entry() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.app.settings.copy_sound_enabled = false;
+        rt.frame(0.0);
+        rt.click("search-new-item");
+        assert_eq!(rt.state.view, crate::state::View::Edit);
+        assert!(rt.state.ui.edit.as_ref().is_some_and(|edit| edit.is_new));
+        rt.frame(0.016);
+        assert!(rt.find("edit-text").is_some(), "editor renders");
+        rt.click("edit-type");
+        rt.click("edit-type-markdown");
+        assert_eq!(rt.state.ui.edit.as_ref().unwrap().editor_type, "markdown");
+        assert!(
+            !rt.state.ui.edit.as_ref().unwrap().type_open,
+            "dropdown closes after picking a type"
+        );
+        rt.state
+            .ui
+            .edit
+            .as_mut()
+            .unwrap()
+            .text
+            .replace_text("# 新条目\n\n内容示例");
+        rt.frame(0.016);
+        assert!(
+            rt.find("edit-preview").is_some(),
+            "markdown split preview renders"
+        );
+        rt.click("edit-save");
+        assert_eq!(rt.state.view, crate::state::View::Clipboard);
+        assert!(rt.state.ui.edit.is_none());
+        assert!(
+            rt.state
+                .app
+                .items
+                .iter()
+                .any(|item| item.full_text.contains("新条目")),
+            "saved entry shows up in the list"
+        );
+    }
+
+    #[test]
+    fn edit_toolbar_transforms_and_find_replace_work() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        rt.click("search-new-item");
+        rt.frame(0.016);
+        rt.state
+            .ui
+            .edit
+            .as_mut()
+            .unwrap()
+            .text
+            .replace_text("  {\"a\":1}  ");
+        rt.frame(0.016);
+        rt.click("edit-json");
+        assert_eq!(
+            rt.state.ui.edit.as_ref().unwrap().text.text,
+            "{\n  \"a\": 1\n}"
+        );
+        rt.click("edit-find");
+        assert!(rt.state.ui.edit.as_ref().unwrap().find_open);
+        rt.state
+            .ui
+            .edit
+            .as_mut()
+            .unwrap()
+            .find
+            .replace_text("\"a\"");
+        rt.state
+            .ui
+            .edit
+            .as_mut()
+            .unwrap()
+            .replace
+            .replace_text("\"b\"");
+        rt.frame(0.016);
+        rt.click("edit-replace-all");
+        assert!(
+            rt.state
+                .ui
+                .edit
+                .as_ref()
+                .unwrap()
+                .text
+                .text
+                .contains("\"b\"")
+        );
+        rt.state
+            .ui
+            .edit
+            .as_mut()
+            .unwrap()
+            .text
+            .replace_text("  a   b  \n\n c ");
+        rt.frame(0.016);
+        rt.click("edit-trim");
+        assert_eq!(rt.state.ui.edit.as_ref().unwrap().text.text, "a b\nc");
+        rt.state
+            .ui
+            .edit
+            .as_mut()
+            .unwrap()
+            .text
+            .replace_text("see https://example.com/x and https://example.org/y");
+        rt.frame(0.016);
+        rt.click("edit-extract");
+        assert_eq!(
+            rt.state.ui.edit.as_ref().unwrap().text.text,
+            "https://example.com/x\nhttps://example.org/y"
+        );
+        rt.state.app.settings.edit_auto_save = false;
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert_eq!(rt.state.view, crate::state::View::Clipboard);
+        assert!(rt.state.ui.edit.is_none());
+    }
+
+    #[test]
+    fn emoji_panel_tabs_keyboard_and_search() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.app.settings.emoji_panel_enabled = true;
+        rt.frame(0.0);
+        rt.click("titlebar-emoji");
+        assert_eq!(rt.state.view, crate::state::View::Emoji);
+        rt.frame(0.016);
+        assert!(rt.find("emoji-view").is_some());
+        rt.click("emoji-tab-1");
+        assert_eq!(rt.state.ui.emoji.tab, 1);
+        assert_eq!(rt.state.ui.emoji.category, 1);
+        rt.click("emoji-tab-2");
+        assert_eq!(rt.state.ui.emoji.tab, 2);
+        rt.click("emoji-cat-1");
+        assert_eq!(rt.state.ui.emoji.category, 1);
+        rt.click("emoji-tab-0");
+        rt.click("emoji-cat-1");
+        rt.frame(0.016);
+        assert_eq!(rt.state.ui.emoji.selected, 0);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Down));
+        assert!(
+            rt.state.ui.emoji.selected > 0,
+            "arrow keys move the emoji selection"
+        );
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert_eq!(rt.state.view, crate::state::View::Clipboard);
+
+        let mut st = test_state();
+        st.ui.emoji.query.replace_text("smile");
+        let (entries, _) = crate::views::emoji::entries_for(&st, 6);
+        assert!(!entries.is_empty(), "english keyword search matches emoji");
+        assert!(entries.iter().all(|entry| entry.matches("smile")));
+    }
+
+    #[test]
+    fn transfer_view_renders_rows_and_confirms_delete() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.app.transfer_filter_active = true;
+        rt.state.app.transfer_entries = crate::views::transfer::demo_entries();
+        rt.frame(0.0);
+        assert!(rt.find("transfer-view").is_some());
+        let hash = rt.state.app.transfer_entries[0].entry.hash.clone();
+        let id = crate::actions::transfer_id_for_hash(&hash);
+        let open_key = format!("transfer-open-{id}");
+        rt.click(open_key.as_str());
+        assert_eq!(rt.state.ui.transfer_selected, vec![hash.clone()]);
+        let pin_key = format!("transfer-action-{id}-1");
+        rt.click(pin_key.as_str());
+        assert!(rt.state.app.pending_transfer_pin_updates.contains(&hash));
+        let labels: Vec<String> = crate::actions::transfer_menu(&rt.state, id, false, false, false)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                crate::actions::MenuEntry::Item(item) => Some(item.label),
+                crate::actions::MenuEntry::Separator => None,
+            })
+            .collect();
+        assert!(
+            labels.contains(
+                &clippi_core::core::i18n_keys::I18nKey::DownloadTransfer
+                    .text()
+                    .to_owned()
+            )
+        );
+        assert!(
+            labels.contains(
+                &clippi_core::core::i18n_keys::I18nKey::RemoveFromTransfer
+                    .text()
+                    .to_owned()
+            )
+        );
+        rt.update(|s, tx| {
+            crate::actions::dispatch(s, crate::actions::Action::DeleteTransfer, Some(id), tx);
+        });
+        assert!(matches!(
+            rt.state.ui.panel,
+            Some(crate::state::Panel::Confirm(_))
+        ));
+        rt.frame(0.05);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Enter));
+        assert!(rt.state.ui.panel.is_none());
+        assert!(rt.state.ui.transfer_selected.is_empty());
+        assert!(
+            rt.state
+                .app
+                .pending_transfer_commands
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    clippi_core::services::transfer_station::TransferCommand::Delete { .. }
+                ))
+        );
+    }
+
+    #[test]
+    fn tag_sidebar_shows_pinned_and_toggles_the_filter() {
+        use clippi_core::core::types::TagInfo;
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.app.tags = vec![
+            TagInfo {
+                id: 11,
+                uid: "u11".into(),
+                name: "工作".into(),
+                color: "#3B82F6".into(),
+                updated_at: String::new(),
+            },
+            TagInfo {
+                id: 12,
+                uid: "u12".into(),
+                name: "私人".into(),
+                color: "#22C55E".into(),
+                updated_at: String::new(),
+            },
+        ];
+        rt.state.app.settings.pinned_tag_ids = vec![11];
+        rt.frame(0.0);
+        assert!(rt.find("tag-sidebar").is_some());
+        assert!(rt.find("sidebar-tag-11").is_some());
+        assert!(rt.find("sidebar-tag-12").is_none());
+        rt.click("sidebar-tag-11");
+        assert!(rt.state.app.filters.tag_ids.contains(&11));
+    }
+
+    #[test]
     fn app_spec_uses_the_channel_display_name_and_window_limits() {
         let spec = desktop_spec();
         assert_eq!(spec.title, clippi_core::core::channel::display_name());
