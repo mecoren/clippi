@@ -10,8 +10,9 @@ use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::settings::AppSettings;
 use clippi_core::core::types::{ClipboardItem, ContentType, RichData};
 use clippi_core::state::app::AppState;
-use rune::{AppHandle, ImageCache, KeyEvent, TextEdit, Tx, Waker};
+use rune::{AppHandle, ImageCache, Key, KeyEvent, Mods, TextEdit, Tx, Waker};
 
+use crate::actions::{self, Action, CardClickAction, CardModifier, MenuEntry};
 use crate::theme::{self, Palette, Typography};
 
 /// 搜索去抖（与 gpui 壳 `SEARCH_DEBOUNCE_MS` 一致）。
@@ -81,14 +82,60 @@ pub struct UiState {
     pub search_applied: String,
     /// 去抖截止时刻（`poll` 的秒）。
     pub search_due: Option<f64>,
-    /// 当前选中的条目 id（单选；多选在阶段 3 扩展）。
-    pub selected_id: Option<i64>,
+    /// 当前选中的条目 id（有序：多选时序号即角标顺序）。
+    pub selected_ids: Vec<i64>,
+    /// Shift 区间选择的锚点。
+    pub anchor_id: Option<i64>,
     /// 当前悬停的条目 id。
     pub hovered_id: Option<i64>,
-    /// 标签筛选面板是否展开（面板本身在阶段 3 接入）。
-    pub tag_panel_open: bool,
-    /// 类型筛选配置面板是否展开（面板本身在阶段 3 接入）。
-    pub type_config_open: bool,
+    /// 当前打开的面板（右键菜单 / 确认弹窗 / 标签选择器 / 标签筛选 / 类型配置 / 备注编辑）。
+    pub panel: Option<Panel>,
+    /// 确认弹窗冷静期剩余秒数（`poll` 更新；0 = 可确认）。
+    pub hold_left: u32,
+    /// 标签面板 / 标签选择器的输入缓冲。
+    pub tag_query: TextEdit,
+}
+
+/// 确认弹窗里的动作（阶段 3：删除；阶段 6 起扩展清空数据 / 恢复备份等）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConfirmAction {
+    Delete { ids: Vec<i64> },
+}
+
+/// 确认弹窗（冷静期 `hold_seconds > 0` 时倒计时走完前确认钮禁用）。
+#[derive(Clone, Debug)]
+pub struct Confirm {
+    pub title: String,
+    pub message: String,
+    pub confirm_label: String,
+    pub danger: bool,
+    /// 冷静期秒数（0 = 无冷静期）。
+    pub hold_seconds: u32,
+    /// `poll` 第一次看到它时按当前时钟填上起始时刻。
+    pub started_at: Option<f64>,
+    pub action: ConfirmAction,
+}
+
+/// 当前打开的面板。
+#[derive(Clone, Debug)]
+pub enum Panel {
+    /// 右键菜单 / 清洗菜单：`target` 是单条动作的目标条目（批量菜单为 `None`）。
+    Menu {
+        items: Vec<MenuEntry>,
+        x: f32,
+        y: f32,
+        target: Option<i64>,
+    },
+    /// 卡片内联备注编辑。
+    NoteEdit { id: i64, text: Box<TextEdit> },
+    /// 标签选择器（单条 / 批量）。
+    TagPicker { batch: bool },
+    /// 标签筛选面板。
+    TagPanel,
+    /// 类型筛选配置面板。
+    TypeConfig,
+    /// 确认弹窗。
+    Confirm(Confirm),
 }
 
 impl UiState {
@@ -97,10 +144,12 @@ impl UiState {
             search: TextEdit::new(""),
             search_applied: String::new(),
             search_due: None,
-            selected_id: None,
+            selected_ids: Vec::new(),
+            anchor_id: None,
             hovered_id: None,
-            tag_panel_open: false,
-            type_config_open: false,
+            panel: None,
+            hold_left: 0,
+            tag_query: TextEdit::new(""),
         }
     }
 }
@@ -152,9 +201,184 @@ impl State {
         self.theme = ThemeState::resolve(&self.app.settings);
     }
 
-    /// 选中某条（`None` 清空选择）。
-    pub fn select_item(&mut self, id: Option<i64>) {
-        self.ui.selected_id = id;
+    /// 单选某条（清掉多选；锚点移到它）。
+    pub fn select_single(&mut self, id: i64) {
+        self.ui.selected_ids = vec![id];
+        self.ui.anchor_id = Some(id);
+        self.sync_selection();
+    }
+
+    /// 加选 / 取消加选（最后一条不可取消）。
+    pub fn toggle_select(&mut self, id: i64) {
+        if let Some(pos) = self.ui.selected_ids.iter().position(|x| *x == id) {
+            if self.ui.selected_ids.len() > 1 {
+                self.ui.selected_ids.remove(pos);
+            }
+        } else {
+            self.ui.selected_ids.push(id);
+            self.ui.anchor_id = Some(id);
+        }
+        self.sync_selection();
+    }
+
+    /// Shift 区间选择（从锚点到 `id`；向上拖时底部为 #1，与 gpui 壳一致）。
+    pub fn select_range_to(&mut self, id: i64) {
+        let ids: Vec<i64> = self.app.items.iter().map(|item| item.id).collect();
+        let Some(anchor_pos) = self
+            .ui
+            .anchor_id
+            .and_then(|anchor| ids.iter().position(|x| *x == anchor))
+        else {
+            self.select_single(id);
+            return;
+        };
+        let Some(pos) = ids.iter().position(|x| *x == id) else {
+            return;
+        };
+        let (lo, hi) = if anchor_pos <= pos {
+            (anchor_pos, pos)
+        } else {
+            (pos, anchor_pos)
+        };
+        let mut range = ids[lo..=hi].to_vec();
+        if pos < anchor_pos {
+            range.reverse();
+        }
+        self.ui.selected_ids = range;
+        self.sync_selection();
+    }
+
+    /// 全选可见条目（待写入图片占位除外）。
+    pub fn select_all(&mut self) {
+        self.ui.selected_ids = self
+            .app
+            .items
+            .iter()
+            .filter(|item| !is_pending_image(item))
+            .map(|item| item.id)
+            .collect();
+        self.ui.anchor_id = self.ui.selected_ids.first().copied();
+        self.sync_selection();
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.ui.selected_ids.clear();
+        self.ui.anchor_id = None;
+        self.sync_selection();
+    }
+
+    pub fn is_selected(&self, id: i64) -> bool {
+        self.ui.selected_ids.contains(&id)
+    }
+
+    /// 多选序号（1 起）。
+    pub fn selection_position(&self, id: i64) -> Option<usize> {
+        self.ui
+            .selected_ids
+            .iter()
+            .position(|x| *x == id)
+            .map(|pos| pos + 1)
+    }
+
+    /// 把界面选择同步到 `AppState.selected_ids`（批量动作读它）。
+    pub fn sync_selection(&mut self) {
+        self.app.selected_ids = self.ui.selected_ids.clone();
+    }
+
+    /// 当前主选条目（多选时为第一项）。
+    pub fn primary_selected(&self) -> Option<i64> {
+        self.ui.selected_ids.first().copied()
+    }
+
+    /// 打开确认弹窗（冷静期从 `poll` 第一次看到它时起算）。
+    pub fn open_confirm(&mut self, confirm: Confirm) {
+        self.ui.hold_left = 0;
+        self.ui.panel = Some(Panel::Confirm(confirm));
+    }
+
+    /// 打开某条的内联备注编辑。
+    pub fn start_note_edit(&mut self, id: i64, note: &str) {
+        self.ui.panel = Some(Panel::NoteEdit {
+            id,
+            text: Box::new(TextEdit::new(note)),
+        });
+    }
+
+    /// 提交备注编辑（Enter / 对勾）。
+    pub fn commit_note_edit(&mut self) {
+        if let Some(Panel::NoteEdit { id, text }) = self.ui.panel.take() {
+            self.app.update_note(id, &text.text);
+        }
+    }
+
+    /// 标签面板 / 标签选择器输入框回车：已有同名标签则切换它，否则新建。
+    pub fn submit_tag_query(&mut self) {
+        let name = self.ui.tag_query.text.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.ui.tag_query.replace_text("");
+        if let Some(tag) = self
+            .app
+            .tags
+            .iter()
+            .find(|tag| tag.name.eq_ignore_ascii_case(&name))
+        {
+            let tag_id = tag.id;
+            self.toggle_tag_on_target(tag_id);
+        } else {
+            self.app.create_tag(&name);
+        }
+    }
+
+    /// 在当前面板的语境里切换某个标签（选择器：单条/批量；标签面板：筛选）。
+    pub fn toggle_tag_on_target(&mut self, tag_id: i64) {
+        match &self.ui.panel {
+            Some(Panel::TagPicker { batch: false }) => {
+                if let Some(id) = self.ui.selected_ids.first().copied() {
+                    self.app.toggle_item_tag(id, tag_id);
+                }
+            }
+            Some(Panel::TagPicker { batch: true }) => {
+                let ids = self.ui.selected_ids.clone();
+                self.app.selected_ids = ids.clone();
+                let all_have = ids.iter().all(|id| {
+                    self.app
+                        .items
+                        .iter()
+                        .find(|item| item.id == *id)
+                        .is_some_and(|item| item.tags.iter().any(|tag| tag.id == tag_id))
+                });
+                if all_have {
+                    self.app.batch_remove_tag(&ids, tag_id);
+                } else {
+                    self.app.batch_add_tag(&ids, tag_id);
+                }
+            }
+            _ => self.app.toggle_tag_filter(tag_id),
+        }
+    }
+
+    /// 切换某个类型筛选在配置里的可见性（阶段 3：点击切换；拖拽排序待后续）。
+    pub fn toggle_type_filter_visible(&mut self, key: &str) {
+        let settings = &mut self.app.settings;
+        let config = &mut settings.type_filter_config;
+        if let Some(entry) = config.iter_mut().find(|entry| entry.key == key) {
+            entry.visible = !entry.visible;
+        } else {
+            config.push(clippi_core::core::settings::TypeFilterEntry {
+                key: key.to_owned(),
+                visible: false,
+            });
+        }
+        if !settings
+            .type_filter_config
+            .iter()
+            .any(|e| e.key == key && e.visible)
+        {
+            self.app.deactivate_type_filter(key);
+        }
+        self.app.settings.save();
     }
 
     /// 记录悬停的条目。
@@ -171,10 +395,10 @@ impl State {
         });
     }
 
-    /// 当前选中条目在 `app.items` 里的下标。
+    /// 当前主选条目在 `app.items` 里的下标。
     pub fn selected_index(&self) -> Option<usize> {
-        let id = self.ui.selected_id?;
-        self.app.items.iter().position(|item| item.id == id)
+        let id = self.ui.selected_ids.first()?;
+        self.app.items.iter().position(|item| item.id == *id)
     }
 
     /// 读取卡片缩略图（按条目 id）。
@@ -266,7 +490,7 @@ impl State {
                 let keyword = self.ui.search.text.clone();
                 self.ui.search_applied = keyword.clone();
                 self.ui.search_due = None;
-                self.ui.selected_id = None;
+                self.clear_selection();
                 self.app.set_keyword(&keyword);
                 true
             }
@@ -342,18 +566,465 @@ pub fn setup(state: &mut State, waker: Waker) {
     state.images = Some(std::sync::Arc::new(ImageCache::new(waker)));
 }
 
+impl State {
+    /// 确认弹窗的冷静期倒计时（每 120ms 唤醒一次，直到走完）。
+    fn tick_hold(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let Some(Panel::Confirm(confirm)) = self.ui.panel.as_mut() else {
+            return false;
+        };
+        if confirm.hold_seconds == 0 {
+            self.ui.hold_left = 0;
+            return false;
+        }
+        let started = *confirm.started_at.get_or_insert(t);
+        let left = (confirm.hold_seconds as f64 - (t - started))
+            .ceil()
+            .clamp(0.0, confirm.hold_seconds as f64) as u32;
+        let changed = left != self.ui.hold_left;
+        self.ui.hold_left = left;
+        if left > 0 {
+            tx.wake_after(Duration::from_millis(120));
+        }
+        changed
+    }
+}
+
 /// `AppSpec::poll`：每帧开始调用；返回 `true` 表示状态变化需要重绘。
 pub fn poll(state: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut dirty = state.expire_toast(t, tx);
     dirty |= state.apply_search_if_due(t, tx);
+    dirty |= state.tick_hold(t, tx);
     state.prefetch_thumbs();
     dirty
 }
 
-/// `AppSpec::on_key`：焦点控件没消费的按键（快捷键在阶段 3 接入）。
-pub fn on_key(_state: &mut State, _key: &KeyEvent, _tx: &mut Tx) -> bool {
-    false
+/// 主修饰键（Ctrl，macOS 为 Cmd）且没按 Alt（避开 AltGr）。
+fn primary_mods(key: &KeyEvent) -> bool {
+    (key.mods.cmd || key.mods.ctrl) && !key.mods.alt
 }
+
+/// 按下的字母（`Key::Command(c)` 或带修饰键的 `Text`），统一成小写。
+fn letter(key: &KeyEvent) -> Option<char> {
+    match &key.key {
+        Key::Text(text) => text.chars().next().map(|c| c.to_ascii_lowercase()),
+        Key::Command(c) => Some(c.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// 面板打开时的按键（Esc 关闭 / Enter 确认）。返回 `true` 表示已消费。
+fn panel_key(s: &mut State, key: &KeyEvent) -> bool {
+    let Some(panel) = s.ui.panel.as_ref() else {
+        return false;
+    };
+    match panel {
+        Panel::NoteEdit { .. } => false,
+        Panel::Confirm(confirm) => match &key.key {
+            Key::Escape => {
+                s.ui.panel = None;
+                true
+            }
+            Key::Enter => {
+                if confirm.hold_seconds > 0 && s.ui.hold_left > 0 {
+                    return true;
+                }
+                let action = confirm.action.clone();
+                s.ui.panel = None;
+                actions::run_confirm(s, &action);
+                true
+            }
+            _ => false,
+        },
+        Panel::Menu { .. } | Panel::TagPicker { .. } | Panel::TagPanel | Panel::TypeConfig => {
+            if matches!(&key.key, Key::Escape) {
+                s.ui.panel = None;
+                return true;
+            }
+            false
+        }
+    }
+}
+
+fn move_selection(s: &mut State, delta: i64) {
+    let count = s.app.items.len();
+    if count == 0 {
+        return;
+    }
+    let current =
+        s.ui.selected_ids
+            .first()
+            .and_then(|id| s.app.items.iter().position(|item| item.id == *id));
+    let next = match current {
+        None if delta < 0 => count - 1,
+        None => 0,
+        Some(index) => (index as i64 + delta).clamp(0, count as i64 - 1) as usize,
+    };
+    let id = s.app.items[next].id;
+    s.select_single(id);
+}
+
+fn paste_selection(s: &mut State, plain: bool, tx: &mut Tx) {
+    let ids = s.ui.selected_ids.clone();
+    if ids.is_empty() {
+        return;
+    }
+    if ids.len() > 1 {
+        s.app
+            .batch_paste(&ids, plain || s.app.settings.copy_as_plain_text);
+    } else {
+        let action = if plain {
+            Action::PastePlain
+        } else {
+            Action::Paste
+        };
+        actions::dispatch(s, action, Some(ids[0]), tx);
+    }
+}
+
+fn paste_bitmap_or_default(s: &mut State, tx: &mut Tx) {
+    let Some(id) = s.primary_selected() else {
+        return;
+    };
+    let is_image = s
+        .app
+        .items
+        .iter()
+        .find(|item| item.id == id)
+        .is_some_and(|item| item.content_type == clippi_core::core::types::ContentType::Image);
+    let action = if is_image {
+        Action::PasteImageBitmap
+    } else {
+        Action::Paste
+    };
+    actions::dispatch(s, action, Some(id), tx);
+}
+
+fn request_delete_selection(s: &mut State) {
+    let ids = s.ui.selected_ids.clone();
+    if !ids.is_empty() {
+        actions::request_delete(s, ids);
+    }
+}
+
+/// Esc 链（列表无面板时）：收缩多选 → 清空单选 → 清空搜索（隐藏窗口在阶段 7 接入）。
+fn escape(s: &mut State) {
+    if s.ui.selected_ids.len() > 1 {
+        let first = s.ui.selected_ids[0];
+        s.select_single(first);
+        return;
+    }
+    if !s.ui.selected_ids.is_empty() {
+        s.clear_selection();
+        return;
+    }
+    if !s.ui.search.text.is_empty() {
+        s.ui.search.replace_text("");
+    }
+}
+
+/// `AppSpec::on_key`：未被焦点控件消费的按键（面板按键 / 列表快捷键 / Alt 组合 / Esc 链）。
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if panel_key(s, key) {
+        return true;
+    }
+    if s.view != View::Clipboard {
+        if matches!(&key.key, Key::Escape) {
+            s.view = View::Clipboard;
+            return true;
+        }
+        return false;
+    }
+    let cmd = primary_mods(key);
+    let alt_only =
+        key.mods.alt && !key.mods.cmd && !key.mods.ctrl && !key.mods.logo && !key.mods.shift;
+    if alt_only {
+        let Some(ch) = letter(key) else {
+            return false;
+        };
+        match ch {
+            'e' if s.app.settings.emoji_panel_enabled => {
+                s.view = if s.view == View::Emoji {
+                    View::Clipboard
+                } else {
+                    View::Emoji
+                };
+                return true;
+            }
+            't' if s.app.settings.transfer_station_enabled => {
+                s.app.toggle_transfer_filter();
+                return true;
+            }
+            'd' => {
+                s.app.toggle_favorites_filter();
+                return true;
+            }
+            'h' if s.app.has_hotkey_items || s.app.filters.is_hotkeys_active() => {
+                s.app.toggle_hotkeys_filter();
+                return true;
+            }
+            '1'..='9' => {
+                let slot = (ch as u8 - b'1') as usize;
+                if let Some(type_key) = actions::type_key_at(&s.app.settings, slot) {
+                    s.app.toggle_type_filter(type_key);
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        return false;
+    }
+    if matches!(&key.key, Key::Enter) {
+        if cmd {
+            if key.mods.shift {
+                if let Some(id) = s.primary_selected() {
+                    let transform = s.app.settings.last_clean_paste_transform();
+                    actions::dispatch(s, Action::CleanPaste(transform), Some(id), tx);
+                }
+            } else {
+                paste_bitmap_or_default(s, tx);
+            }
+        } else {
+            paste_selection(s, key.mods.shift, tx);
+        }
+        return true;
+    }
+    if cmd {
+        let Some(ch) = letter(key) else {
+            return false;
+        };
+        match ch {
+            'a' => {
+                s.select_all();
+                return true;
+            }
+            'c' => {
+                if let Some(id) = s.primary_selected() {
+                    actions::dispatch(s, Action::Copy, Some(id), tx);
+                }
+                return true;
+            }
+            'd' => {
+                if s.ui.selected_ids.len() > 1 {
+                    actions::dispatch(s, Action::BatchFav, None, tx);
+                } else if let Some(id) = s.primary_selected() {
+                    actions::dispatch(s, Action::ToggleFav, Some(id), tx);
+                }
+                return true;
+            }
+            'e' => {
+                if let Some(id) = s.primary_selected() {
+                    actions::dispatch(s, Action::Edit, Some(id), tx);
+                }
+                return true;
+            }
+            'p' => {
+                if let Some(id) = s.primary_selected() {
+                    actions::dispatch(s, Action::Preview, Some(id), tx);
+                }
+                return true;
+            }
+            't' => {
+                s.ui.panel = Some(Panel::TagPicker {
+                    batch: s.ui.selected_ids.len() > 1,
+                });
+                return true;
+            }
+            _ => return false,
+        }
+    }
+    match &key.key {
+        Key::Escape => {
+            escape(s);
+            true
+        }
+        Key::Up => {
+            move_selection(s, -1);
+            true
+        }
+        Key::Down => {
+            move_selection(s, 1);
+            true
+        }
+        Key::Delete | Key::Backspace => {
+            request_delete_selection(s);
+            true
+        }
+        Key::Function(2) => {
+            if let Some(id) = s.primary_selected()
+                && let Some(item) = s.app.items.iter().find(|item| item.id == id)
+            {
+                let note = item.note.clone();
+                s.start_note_edit(id, &note);
+                return true;
+            }
+            false
+        }
+        Key::Text(text)
+            if text == " "
+                && !key.mods.alt
+                && !key.mods.cmd
+                && !key.mods.ctrl
+                && !key.mods.shift =>
+        {
+            let Some(id) = s.primary_selected() else {
+                return false;
+            };
+            let open = s
+                .app
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .and_then(actions::single_open_action);
+            if let Some((_, action)) = open {
+                actions::dispatch(s, action, Some(id), tx);
+                true
+            } else if let Some(item) = s.app.items.iter().find(|item| item.id == id)
+                && item.content_type == clippi_core::core::types::ContentType::Image
+            {
+                actions::dispatch(s, Action::OpenImage, Some(id), tx);
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// 卡片单击后的处理（点击矩阵落点；卡片与测试共用）。
+pub fn apply_card_click(s: &mut State, id: i64, modifier: CardModifier, tx: &mut Tx) {
+    let click_actions = s.app.settings.click_actions();
+    let single_mode = click_actions.single != clippi_core::core::click_action::ClickAction::None;
+    let clicked_selected = s.is_selected(id);
+    let selected_count = s.ui.selected_ids.len();
+    let is_image = s
+        .app
+        .items
+        .iter()
+        .find(|item| item.id == id)
+        .is_some_and(|item| item.content_type == clippi_core::core::types::ContentType::Image);
+    match actions::resolve_card_click_action(
+        single_mode,
+        clicked_selected,
+        selected_count,
+        modifier,
+        is_image,
+    ) {
+        CardClickAction::SelectSingle => s.select_single(id),
+        CardClickAction::ToggleSelect => s.toggle_select(id),
+        CardClickAction::RangeSelect => s.select_range_to(id),
+        CardClickAction::PasteDefault => match click_actions.single {
+            clippi_core::core::click_action::ClickAction::Copy => {
+                actions::dispatch(s, Action::Copy, Some(id), tx);
+                s.select_single(id);
+            }
+            clippi_core::core::click_action::ClickAction::Paste => {
+                actions::dispatch(s, Action::Paste, Some(id), tx);
+                s.select_single(id);
+            }
+            clippi_core::core::click_action::ClickAction::None => s.select_single(id),
+        },
+        CardClickAction::PastePlain => {
+            actions::dispatch(s, Action::PastePlain, Some(id), tx);
+        }
+        CardClickAction::PasteBitmap => {
+            actions::dispatch(s, Action::PasteImageBitmap, Some(id), tx);
+        }
+        CardClickAction::Noop => {}
+    }
+}
+
+/// 卡片双击：双击模式按 `double` 动作；单击模式下双击不再触发（只保留单击）。
+pub fn apply_card_double_click(s: &mut State, id: i64, tx: &mut Tx) {
+    let click_actions = s.app.settings.click_actions();
+    if click_actions.single != clippi_core::core::click_action::ClickAction::None {
+        return;
+    }
+    match click_actions.double {
+        clippi_core::core::click_action::ClickAction::Paste => {
+            if s.ui.selected_ids.len() > 1 && s.is_selected(id) {
+                let ids = s.ui.selected_ids.clone();
+                s.app.batch_paste(&ids, s.app.settings.copy_as_plain_text);
+            } else {
+                actions::dispatch(s, Action::Paste, Some(id), tx);
+            }
+        }
+        clippi_core::core::click_action::ClickAction::Copy => {
+            actions::dispatch(s, Action::Copy, Some(id), tx);
+        }
+        clippi_core::core::click_action::ClickAction::None => {}
+    }
+}
+
+/// 卡片中键：按 `middle` 动作（不改选中）。
+pub fn apply_card_middle_click(s: &mut State, id: i64, tx: &mut Tx) {
+    match s.app.settings.click_actions().middle {
+        clippi_core::core::click_action::ClickAction::Copy => {
+            actions::dispatch(s, Action::Copy, Some(id), tx);
+        }
+        clippi_core::core::click_action::ClickAction::Paste => {
+            actions::dispatch(s, Action::Paste, Some(id), tx);
+        }
+        clippi_core::core::click_action::ClickAction::None => {}
+    }
+}
+
+/// 卡片右键：未选则先选中，然后打开单条或批量菜单。
+pub fn open_card_menu(s: &mut State, id: i64, x: f32, y: f32) {
+    if !s.is_selected(id) {
+        s.select_single(id);
+    }
+    let entries = match s.app.items.iter().find(|item| item.id == id) {
+        Some(_item) if s.ui.selected_ids.len() > 1 => {
+            actions::batch_menu(s, s.ui.selected_ids.len())
+        }
+        Some(item) => actions::item_menu(s, item),
+        None => return,
+    };
+    s.ui.panel = Some(Panel::Menu {
+        items: entries,
+        x,
+        y,
+        target: Some(id),
+    });
+}
+
+/// 悬停选中：仅当选择不超过一条、没有打开的面板时（对齐 gpui 壳 hover-to-select）。
+pub fn hover_select(s: &mut State, id: i64) {
+    if s.ui.selected_ids.len() <= 1
+        && s.ui.panel.is_none()
+        && s.ui.selected_ids.first() != Some(&id)
+    {
+        s.select_single(id);
+    }
+}
+
+/// 主修饰键的精确匹配（Windows 的 Ctrl 同时置 `cmd` + `ctrl`；macOS 的 Cmd 只置 `cmd`）。
+pub const PRIMARY_CLICK_MODS: [Mods; 2] = [
+    Mods {
+        shift: false,
+        cmd: true,
+        alt: false,
+        ctrl: true,
+        logo: false,
+    },
+    Mods {
+        shift: false,
+        cmd: true,
+        alt: false,
+        ctrl: false,
+        logo: false,
+    },
+];
+
+/// Shift 单击的修饰位。
+pub const SHIFT_CLICK_MODS: Mods = Mods {
+    shift: true,
+    cmd: false,
+    alt: false,
+    ctrl: false,
+    logo: false,
+};
 
 #[cfg(test)]
 pub(crate) mod test_support {

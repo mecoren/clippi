@@ -9,9 +9,12 @@ use clippi_core::core::types::{
     ClipboardItem, ContentType, DisplayKind, FileData, format_card_time, path_is_native, url_path,
     url_site_name,
 };
-use rune::{Color, El, Icon, SurfaceFit, Tx, el, row, text};
+use rune::{Color, El, Icon, SurfaceFit, Tx, el, row, text, text_input};
 
-use crate::state::{State, is_pending_image, rich_of};
+use crate::actions::{self, Action};
+use crate::state::{
+    State, apply_card_click, hover_select, is_pending_image, open_card_menu, rich_of,
+};
 use crate::theme::{Palette, Typography, mix, radius};
 use crate::ui::{self, icons};
 
@@ -67,7 +70,7 @@ pub fn view(s: &State, index: usize) -> El {
     let item = &s.app.items[index];
     let p = &s.theme.palette;
     let t = &s.theme.typography;
-    let selected = s.ui.selected_id == Some(item.id);
+    let selected = s.is_selected(item.id);
     let hovered = s.ui.hovered_id == Some(item.id);
 
     let mut card = rune::col()
@@ -90,14 +93,41 @@ pub fn view(s: &State, index: usize) -> El {
     }
 
     let id = item.id;
-    card.on_hover_change(move |s: &mut State, hovered: bool, _tx: &mut Tx| {
-        if hovered {
-            s.hover_item(Some(id));
-        } else if s.ui.hovered_id == Some(id) {
-            s.hover_item(None);
-        }
-    })
-    .on_press(move |s: &mut State, _tx: &mut Tx| s.select_item(Some(id)))
+    card = card
+        .on_hover_change(move |s: &mut State, hovered: bool, _tx: &mut Tx| {
+            if hovered {
+                s.hover_item(Some(id));
+                hover_select(s, id);
+            } else if s.ui.hovered_id == Some(id) {
+                s.hover_item(None);
+            }
+        })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            apply_card_click(s, id, crate::actions::CardModifier::None, tx);
+        })
+        .on_double_press(move |s: &mut State, tx: &mut Tx| {
+            crate::state::apply_card_double_click(s, id, tx);
+        })
+        .on_middle_press(move |s: &mut State, tx: &mut Tx| {
+            crate::state::apply_card_middle_click(s, id, tx);
+        })
+        .on_secondary_press(
+            move |s: &mut State, press: rune::PointerPress, _tx: &mut Tx| {
+                open_card_menu(s, id, press.x, press.y);
+            },
+        );
+    // 主修饰键 / Shift 单击：走同一点击矩阵（不同平台的主修饰位各注册一份）。
+    for mods in crate::state::PRIMARY_CLICK_MODS {
+        card = card.on_press_with(mods, move |s: &mut State, tx: &mut Tx| {
+            apply_card_click(s, id, crate::actions::CardModifier::Primary, tx);
+        });
+    }
+    card.on_press_with(
+        crate::state::SHIFT_CLICK_MODS,
+        move |s: &mut State, tx: &mut Tx| {
+            apply_card_click(s, id, crate::actions::CardModifier::Shift, tx);
+        },
+    )
 }
 
 fn card_fill(p: &Palette, selected: bool, hovered: bool) -> Color {
@@ -143,15 +173,30 @@ fn header(s: &State, p: &Palette, t: &Typography, item: &ClipboardItem) -> El {
     } else {
         &item.updated_at
     };
-    let mut head = row()
-        .key("card-head")
-        .w_full()
-        .h(20.0)
-        .gap(6.0)
-        .center_y()
+    let mut head = row().key("card-head").w_full().h(20.0).gap(6.0).center_y();
+    if s.ui.selected_ids.len() > 1
+        && let Some(position) = s.selection_position(item.id)
+    {
+        head = head.child(
+            el().key("card-order")
+                .size(16.0, 16.0)
+                .radius(radius::PILL)
+                .fill(p.accent)
+                .center()
+                .child(
+                    text(position.to_string())
+                        .font(t.caption)
+                        .color(p.on_accent),
+                ),
+        );
+    }
+    head = head
         .child(ui::glyph(icon, 14.0, p.titanium))
         .child(text(label).font(t.caption).color(p.titanium))
         .child(el().grow(1.0));
+    if s.ui.hovered_id == Some(item.id) && s.ui.panel.is_none() {
+        head = head.child(hover_toolbar(s, p, t, item));
+    }
     if item.is_favorite {
         head = head.child(ui::glyph(&icons::STAR_FILLED, 12.0, p.fav));
     }
@@ -165,7 +210,71 @@ fn header(s: &State, p: &Palette, t: &Typography, item: &ClipboardItem) -> El {
     )
 }
 
+/// 悬停工具条：单条 / 批量（多选且悬停项已选时）。
+fn hover_toolbar(s: &State, p: &Palette, t: &Typography, item: &ClipboardItem) -> El {
+    let batch = s.ui.selected_ids.len() > 1 && s.is_selected(item.id);
+    let buttons = if batch {
+        actions::batch_toolbar(s, s.ui.selected_ids.len())
+    } else {
+        actions::single_toolbar(s, item)
+    };
+    let id = Some(item.id);
+    let _ = t;
+    let mut bar = row().key("card-toolbar").gap(2.0).center_y();
+    for (index, (action, icon, tooltip, danger)) in buttons.into_iter().enumerate() {
+        let target = if matches!(
+            action,
+            Action::BatchPaste
+                | Action::MergeSelected
+                | Action::BatchTag
+                | Action::BatchPin
+                | Action::BatchFav
+                | Action::BatchDelete
+        ) {
+            None
+        } else {
+            id
+        };
+        let color = if danger { p.ember } else { p.titanium };
+        bar = bar.child(
+            el().key(format!("toolbar-{index}"))
+                .role("button")
+                .label(tooltip.clone())
+                .help(tooltip)
+                .focusable(true)
+                .size(20.0, 20.0)
+                .radius(radius::SM)
+                .center()
+                .hover_fill(p.on_card(p.press))
+                .press_fill(p.press)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if action == Action::Preview {
+                        // 「更多」钮：打开卡片菜单而不是直接预览
+                        if let Some(item) = s.app.items.iter().find(|i| Some(i.id) == target) {
+                            let entries = actions::card_more_menu(item);
+                            s.ui.panel = Some(crate::state::Panel::Menu {
+                                items: entries,
+                                x: 0.0,
+                                y: 96.0,
+                                target,
+                            });
+                        }
+                        return;
+                    }
+                    actions::dispatch(s, action, target, tx);
+                })
+                .child(ui::glyph(icon, 13.0, color)),
+        );
+    }
+    bar
+}
+
 fn content(s: &State, p: &Palette, t: &Typography, item: &ClipboardItem) -> El {
+    if let Some(crate::state::Panel::NoteEdit { id, .. }) = s.ui.panel.as_ref()
+        && *id == item.id
+    {
+        return note_editor(s, p, t);
+    }
     if is_pending_image(item) {
         return image_placeholder(p, t, I18nKey::ListNoItems.text());
     }
@@ -174,6 +283,50 @@ fn content(s: &State, p: &Palette, t: &Typography, item: &ClipboardItem) -> El {
         ContentType::File => files_content(p, t, item),
         ContentType::PlainText | ContentType::RichText => text_content(s, p, t, item),
     }
+}
+
+/// 内联备注编辑：输入框（Enter 提交）+ 对勾按钮。
+fn note_editor(s: &State, p: &Palette, t: &Typography) -> El {
+    let Some(crate::state::Panel::NoteEdit { text, .. }) = s.ui.panel.as_ref() else {
+        return el();
+    };
+    let input = text_input(text, t.body)
+        .key("note-input")
+        .role("textbox")
+        .label(I18nKey::ListNotePlaceholder.text().to_owned())
+        .placeholder(I18nKey::ListNotePlaceholder.text(), p.titanium_2)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(24.0)
+        .on_edit(|s: &mut State| match s.ui.panel.as_mut() {
+            Some(crate::state::Panel::NoteEdit { text, .. }) => text.as_mut(),
+            _ => unreachable!("note editor is only built for an open note edit"),
+        })
+        .on_submit(|s: &mut State, _tx: &mut Tx| s.commit_note_edit());
+    row()
+        .key("note-editor")
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .px(6.0)
+                .radius(radius::SM)
+                .fill(p.control)
+                .border(1.0, p.hairline)
+                .child(input),
+        )
+        .child(ui::glyph_button(
+            p,
+            "note-confirm",
+            &icons::CHECK,
+            I18nKey::DialogConfirm.text(),
+            |s: &mut State, _tx: &mut rune::Tx| {
+                s.commit_note_edit();
+            },
+        ))
 }
 
 fn preview_text(item: &ClipboardItem) -> String {

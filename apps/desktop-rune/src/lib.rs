@@ -5,6 +5,7 @@
 //! bin（`main.rs`）只保留进程准备与窗口装配；视图、状态、主题都在库里，无头测试
 //! （`rune::Runtime`）直接驱动 [`views::view`]。
 
+pub mod actions;
 pub mod state;
 pub mod theme;
 pub mod ui;
@@ -49,12 +50,16 @@ mod shell_tests {
     use rune::{Env, Runtime};
 
     fn boot(system_dark: bool) -> Runtime<State> {
-        Runtime::new(
-            test_state(),
-            views::view,
-            WINDOW_SIZE,
-            Env::new(system_dark, 2.0),
-        )
+        // 走 AppSpec 的无头运行时：`on_key` / `poll` 钩子与真实窗口同一套装配。
+        rune::App::new(desktop_spec())
+            .with_state(test_state())
+            .headless_runtime(WINDOW_SIZE, Env::new(system_dark, 2.0))
+    }
+
+    /// 按键在下一帧才应用（与真实事件循环一致）。
+    fn press(rt: &mut Runtime<State>, key: rune::KeyEvent) {
+        rt.key(key);
+        rt.frame(0.016);
     }
 
     fn apply_scene(s: &mut State, name: &str) {
@@ -113,6 +118,149 @@ mod shell_tests {
         assert!(rt.find("palette-grid").is_some());
         assert!(rt.find("typography-card").is_some());
         assert!(rt.find("control-samples").is_some());
+    }
+
+    #[test]
+    fn clicking_a_card_selects_it_and_arrow_keys_move_the_selection() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        rt.click("item-1");
+        assert_eq!(rt.state.ui.selected_ids, vec![1]);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Down));
+        assert_eq!(rt.state.ui.selected_ids, vec![2]);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Up));
+        assert_eq!(rt.state.ui.selected_ids, vec![1]);
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert!(
+            rt.state.ui.selected_ids.is_empty(),
+            "escape clears the single selection"
+        );
+    }
+
+    #[test]
+    fn ctrl_a_selects_all_and_escape_collapses_the_multi_selection() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        let cmd_a = rune::KeyEvent {
+            key: rune::Key::Text("a".to_owned()),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: true,
+                ..rune::Mods::NONE
+            },
+        };
+        press(&mut rt, cmd_a);
+        assert_eq!(rt.state.ui.selected_ids.len(), 10);
+        assert_eq!(
+            rt.state.app.selected_ids.len(),
+            10,
+            "synced to AppState for batch actions"
+        );
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert_eq!(
+            rt.state.ui.selected_ids,
+            vec![1],
+            "first item stays selected"
+        );
+    }
+
+    #[test]
+    fn alt_d_and_alt_digit_toggle_filters() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        let alt = |ch: &str| rune::KeyEvent {
+            key: rune::Key::Text(ch.to_owned()),
+            mods: rune::Mods {
+                alt: true,
+                ..rune::Mods::NONE
+            },
+        };
+        press(&mut rt, alt("d"));
+        assert!(rt.state.app.filters.is_favorites_active());
+        press(&mut rt, alt("d"));
+        assert!(!rt.state.app.filters.is_favorites_active());
+        press(&mut rt, alt("1"));
+        assert!(rt.state.app.filters.is_type_active("plain_text"));
+    }
+
+    #[test]
+    fn delete_with_confirmation_opens_the_confirm_panel_and_escape_cancels() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.state.app.settings.confirm_delete = true;
+        rt.frame(0.0);
+        rt.click("item-1");
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Delete));
+        assert!(matches!(
+            rt.state.ui.panel,
+            Some(crate::state::Panel::Confirm(_))
+        ));
+        rt.frame(0.05);
+        assert!(rt.find("confirm-card").is_some(), "dialog renders");
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert!(rt.state.ui.panel.is_none());
+        assert!(
+            rt.state.app.items.iter().any(|item| item.id == 1),
+            "item kept"
+        );
+    }
+
+    #[test]
+    fn secondary_click_opens_the_item_menu_and_escape_closes_it() {
+        let mut state = test_state();
+        apply_scene(&mut state, "fixtures");
+        crate::state::open_card_menu(&mut state, 1, 120.0, 140.0);
+        match &state.ui.panel {
+            Some(crate::state::Panel::Menu { items, target, .. }) => {
+                assert_eq!(*target, Some(1));
+                assert!(items.len() > 5, "single item menu has the action list");
+            }
+            _ => panic!("expected a menu panel"),
+        }
+        let mut rt = rune::App::new(desktop_spec())
+            .with_state(state)
+            .headless_runtime(WINDOW_SIZE, Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("menu-panel").is_some());
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert!(rt.state.ui.panel.is_none());
+    }
+
+    #[test]
+    fn f2_opens_the_inline_note_editor_and_enter_commits() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        rt.click("item-1");
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Function(2)));
+        assert!(matches!(
+            rt.state.ui.panel,
+            Some(crate::state::Panel::NoteEdit { id: 1, .. })
+        ));
+        rt.frame(0.02);
+        assert!(
+            rt.find("note-input").is_some(),
+            "note editor renders in the card"
+        );
+    }
+
+    #[test]
+    fn tab_and_type_chip_clicks_toggle_filters_and_panels() {
+        let mut rt = boot(false);
+        apply_scene(&mut rt.state, "fixtures");
+        rt.frame(0.0);
+        rt.click("filter-type-image");
+        assert!(rt.state.app.filters.is_type_active("image"));
+        rt.click("filter-tags");
+        assert!(matches!(
+            rt.state.ui.panel,
+            Some(crate::state::Panel::TagPanel)
+        ));
+        press(&mut rt, rune::KeyEvent::from(rune::Key::Escape));
+        assert!(rt.state.ui.panel.is_none());
     }
 
     #[test]

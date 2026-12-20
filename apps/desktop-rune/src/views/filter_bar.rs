@@ -10,7 +10,7 @@ use crate::theme::{Palette, Typography};
 use crate::ui::{self, icons};
 
 /// 内置类型筛选的展示表（键 / 图标 / 文案），顺序与 gpui 壳 `FILTER_TYPES` 一致。
-fn type_table() -> [(&'static str, &'static Icon, I18nKey); 8] {
+pub fn type_table() -> [(&'static str, &'static Icon, I18nKey); 8] {
     [
         ("plain_text", &icons::TYPE, I18nKey::FilterTextLabel),
         ("rich_text", &icons::FILE_TEXT, I18nKey::FilterRtfLabel),
@@ -54,7 +54,16 @@ pub fn view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> El {
     let compact = window_width < COMPACT_BELOW;
     let table = type_table();
 
-    let mut type_row = row().key("filter-types").w_full().gap(4.0).center_y();
+    let mut type_row = row()
+        .key("filter-types")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .center_y()
+        .on_secondary_press(|s: &mut State, _press, _tx: &mut Tx| {
+            s.ui.panel = Some(crate::state::Panel::TypeConfig);
+        });
     for key in visible_type_keys(&s.app.settings) {
         let Some((_, icon, label)) = table.iter().find(|(k, _, _)| *k == key) else {
             continue;
@@ -82,7 +91,11 @@ pub fn view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> El {
         tags_active,
         I18nKey::FilterTagsTooltip.text(),
         |s: &mut State, _tx: &mut Tx| {
-            s.ui.tag_panel_open = !s.ui.tag_panel_open;
+            s.ui.panel = if matches!(s.ui.panel, Some(crate::state::Panel::TagPanel)) {
+                None
+            } else {
+                Some(crate::state::Panel::TagPanel)
+            };
         },
     ));
 

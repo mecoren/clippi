@@ -9,6 +9,7 @@ pub mod filter_bar;
 pub mod fixture;
 pub mod gallery;
 pub mod list;
+pub mod panels;
 pub mod search_box;
 pub mod titlebar;
 pub mod toast;
@@ -43,6 +44,31 @@ pub const SCENES: &[Scene] = &[
         s.app.items = fixture::demo_items();
         s.app.total_item_count = s.app.items.len() as u32;
         s.app.has_favorite_items = true;
+    }),
+    ("menu", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items = fixture::demo_items();
+        s.ui.panel = Some(crate::state::Panel::Menu {
+            items: crate::actions::clean_menu(),
+            x: 90.0,
+            y: 150.0,
+            target: Some(1),
+        });
+    }),
+    ("confirm", |s| {
+        s.app.settings.theme = "light".to_owned();
+        s.refresh_theme();
+        s.app.items = fixture::demo_items();
+        s.open_confirm(crate::state::Confirm {
+            title: I18nKey::ConfirmDeleteSingleTitle.text().to_owned(),
+            message: I18nKey::ConfirmDeleteSingleMsg.text().to_owned(),
+            confirm_label: I18nKey::ConfirmDeleteLabel.text().to_owned(),
+            danger: true,
+            hold_seconds: 0,
+            started_at: None,
+            action: crate::state::ConfirmAction::Delete { ids: vec![1] },
+        });
     }),
     ("gallery", |s| {
         s.app.settings.theme = "light".to_owned();
@@ -82,6 +108,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         View::Edit => root.child(stub_view(p, t, I18nKey::EditPanelTitle.text())),
         View::Emoji => root.child(stub_view(p, t, I18nKey::EmojiPanel.text())),
     };
+    if let Some(layer) = panels::view(s, p, t, window_width) {
+        root = root.child(layer);
+    }
     if s.toast.is_some() {
         root = root.child(toast::view(s, p, t));
     }
@@ -91,9 +120,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 fn clipboard_view(s: &State, p: &Palette, t: &Typography, window_width: f32) -> El {
     col()
         .key("clipboard-view")
+        .role("list")
+        .label("clipboard")
+        .focusable(true)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        // 焦点在剪贴板视图上时，按键走元素自己的 on_key（列表快捷键 / Alt 组合 / Esc 链）；
+        // 真实窗口里焦点控件没消费的按键还会落到 `AppSpec::on_key`（同一个处理函数）。
+        .on_key(|s: &mut State, key: &rune::KeyEvent, tx: &mut rune::Tx| {
+            crate::state::on_key(s, key, tx)
+        })
         .child(search_box::view(s, p, t))
         .child(filter_bar::view(s, p, t, window_width))
         .child(list::view(s, p, t))

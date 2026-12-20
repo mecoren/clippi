@@ -50,29 +50,29 @@
 
 | ID | 功能点 | gpui 基准 | rune 实现 | 验证 | 状态 |
 |---|---|---|---|---|---|
-| C01 | 悬停选中、Ctrl 加选（最后一条不可取消）、Shift 区间、序号角标 | `ui/clipboard_list.rs:1183-1247` | state/selection | T | ⬜ 阶段 3 |
-| C02 | 点击矩阵：单击/双击/中键 × 无/复制/粘贴 × 修饰键（含单击模式与双击模式两套） | `ui/clipboard_list.rs:254-417`、`core/click_action.rs` | state/click_matrix | T | ⬜ 阶段 3 |
-| C03 | 悬停工具栏：单条 10 钮（提取链接/复制/清洗/纯文本粘贴/二维码/编辑/固定/收藏/更多/删除） | `ui/hover_toolbar.rs:226-450` | views/toolbar | T,S | ⬜ 阶段 3 |
-| C04 | 悬停工具栏：传输条目 4 钮、批量 6 钮、传输批量 1 钮 | 同上 | views/toolbar | T,S | ⬜ 阶段 3 |
-| C05 | 右键菜单：单条 26 项及显示条件 | `ui/context_menu.rs:165-459` | views/menu | T,S | ⬜ 阶段 3 |
-| C06 | 右键菜单：批量 / 传输批量 / 传输条目 / 卡片「更多」/ 清洗粘贴 5 项 | `ui/context_menu.rs:462-699` | views/menu | T,S | ⬜ 阶段 3 |
-| C07 | 列表快捷键：Ctrl+P/F/C/D/A/E/T、Ctrl+Enter、Ctrl+Shift+Enter、Enter、Shift+Enter、Space、F2、Delete/Backspace、↑↓、Esc | `ui/clipboard_list.rs:3821-3993` | state/keys | T | ⬜ 阶段 3 |
-| C08 | 搜索框按键：↑↓ 选择、Esc、Enter/Shift+Enter/Ctrl+Enter 粘贴、Ctrl+D/E/T、F2、Delete | `ui/search_box.rs:285-406` | state/keys | T | ⬜ 阶段 3 |
-| C09 | Tab / Shift+Tab 焦点在搜索框与列表间切换 | `ui/search_box.rs:97-119` | state/keys | T | ⬜ 阶段 3 |
-| C10 | Alt 组合：Alt+E/T/D/H、Alt+1–9（含「控件未被占用」门槛与 IME 保护） | `ui/root.rs:1670-1736` | state/keys | T | ⬜ 阶段 3 |
-| C11 | Esc 链：取消录制 → 预览 → 面板/编辑/确认 → 收缩多选 → 隐藏；设置/编辑/Emoji 各自的 Esc 语义 | `ui/clipboard_list.rs:2541-2577`、`ui/root.rs:1737-1803` | state/keys | T | ⬜ 阶段 3 |
-| C12 | 确认弹窗：单步（删除单条、按设置）与两步时停（每步 5s，Enter 不放行，Esc/点外取消） | `ui/components/confirm_dialog.rs` | ui/confirm_dialog | T | ⬜ 阶段 3 |
-| C13 | 内联备注编辑（F2 / 菜单；Enter 提交、Esc 取消、点他处先提交） | `ui/clipboard_card.rs:2045` | views/card | T | ⬜ 阶段 3 |
-| C14 | 内联热键录制（格式胶囊、Esc 取消、Enter 确认） | `ui/clipboard_list.rs:2856` | views/card | T,S | ⬜ 阶段 3 |
-| C15 | 标签选择器：单条/批量、新建、清除、两列网格、拖拽排序 | `ui/tag_picker.rs` | views/tag_picker | T,S | ⬜ 阶段 3 |
-| C16 | 标签筛选面板（OR/AND、清除、新建、网格、编辑、删除、排序）+ 标签编辑浮层 + 删除确认 | `ui/tag_filter.rs` | views/tag_panel | T,S | ⬜ 阶段 3 |
-| C17 | 类型筛选配置面板（显隐切换、拖拽排序、隐藏即停用） | `ui/type_filter_config.rs` | views/type_config | T | ⬜ 阶段 3 |
-| C18 | 粘贴变体：纯文本、位图、图片路径、OCR、文件路径、RGB、HEX | `state/app.rs:2353-3261` | 复用 AppState | T,M | ⬜ 阶段 3 |
-| C19 | 清洗粘贴 5 种变换（记忆上次选择，不改原条目）、批量粘贴 + 分隔符、合并条目 | `core/text_transform.rs`、`state/app.rs:3193-3502` | 复用 AppState | T | ⬜ 阶段 3 |
-| C20 | 打开动作：图片查看器、链接、文件夹、外部文本编辑器（镜像文件回写）、传输位置 | `state/app.rs:2329-2625` | 复用 AppState | T,M | ⬜ 阶段 3 |
-| C21 | 链接提取（可选删除源条目）、二维码识别与动作 | `state/app.rs:2701-2866` | 复用 AppState | T | ⬜ 阶段 3 |
-| C22 | 拖出到外部应用（≥6px，单击粘贴模式下禁用） | `platform/drag_out.rs` | `El::drag_out` / 复用 drag_out | M | ⬜ 阶段 3 |
-| C23 | 滚轮平滑滚动、方向键取消滑行、接近底部自动翻页、滚动时收起工具栏与预览 | `ui/components/smooth_scroll.rs` | views/list | T | ⬜ 阶段 3 |
+| C01 | 悬停选中、Ctrl 加选（最后一条不可取消）、Shift 区间、序号角标 | `ui/clipboard_list.rs:1183-1247` | state/selection | T | ✅ 阶段 3：悬停选中 / Ctrl 加选 / Shift 区间 / 序号角标；点击矩阵表驱动单测（修饰点击经 on_press_with 注册） |
+| C02 | 点击矩阵：单击/双击/中键 × 无/复制/粘贴 × 修饰键（含单击模式与双击模式两套） | `ui/clipboard_list.rs:254-417`、`core/click_action.rs` | state/click_matrix | T | ✅ 阶段 3：单击 / 双击 / 中键 × 模式矩阵（表驱动单测 + 卡片接线） |
+| C03 | 悬停工具栏：单条 10 钮（提取链接/复制/清洗/纯文本粘贴/二维码/编辑/固定/收藏/更多/删除） | `ui/hover_toolbar.rs:226-450` | views/toolbar | T,S | 🟡 阶段 3：复制/纯文本粘贴/二维码/编辑/固定/收藏/更多菜单/删除已落；「清洗」专用钮与提取链接钮的图标入口待补 |
+| C04 | 悬停工具栏：传输条目 4 钮、批量 6 钮、传输批量 1 钮 | 同上 | views/toolbar | T,S | ✅ 阶段 3：批量工具栏（粘贴 N / 合并 / 标签 / 固定 / 收藏 / 删除） |
+| C05 | 右键菜单：单条 26 项及显示条件 | `ui/context_menu.rs:165-459` | views/menu | T,S | ✅ 阶段 3：单条菜单全部项与显示条件（单测 + 场景快照） |
+| C06 | 右键菜单：批量 / 传输批量 / 传输条目 / 卡片「更多」/ 清洗粘贴 5 项 | `ui/context_menu.rs:462-699` | views/menu | T,S | 🟡 阶段 3：批量 / 卡片更多 / 清洗菜单已落；传输条目菜单待阶段 4 |
+| C07 | 列表快捷键：Ctrl+P/F/C/D/A/E/T、Ctrl+Enter、Ctrl+Shift+Enter、Enter、Shift+Enter、Space、F2、Delete/Backspace、↑↓、Esc | `ui/clipboard_list.rs:3821-3993` | state/keys | T | 🟡 阶段 3：Ctrl+C/D/E/T/A/P、Enter/Shift+Enter/Ctrl+Enter/Ctrl+Shift+Enter、Delete/Backspace、↑↓、Space、F2、Esc 已落；Ctrl+F 聚焦搜索、搜索框内 ↑↓/Enter/Esc 待补 |
+| C08 | 搜索框按键：↑↓ 选择、Esc、Enter/Shift+Enter/Ctrl+Enter 粘贴、Ctrl+D/E/T、F2、Delete | `ui/search_box.rs:285-406` | state/keys | T | 🟡 阶段 3：搜索框按键（↑↓/Enter/Esc）待补 |
+| C09 | Tab / Shift+Tab 焦点在搜索框与列表间切换 | `ui/search_box.rs:97-119` | state/keys | T | ⬜ 阶段 3：Tab/Shift+Tab 焦点在搜索框与列表间切换待补（rune 原生 Tab 焦点序已可用） |
+| C10 | Alt 组合：Alt+E/T/D/H、Alt+1–9（含「控件未被占用」门槛与 IME 保护） | `ui/root.rs:1670-1736` | state/keys | T | ✅ 阶段 3：Alt+E/T/D/H、Alt+1–9（IME 组合态保护待阶段 7） |
+| C11 | Esc 链：取消录制 → 预览 → 面板/编辑/确认 → 收缩多选 → 隐藏；设置/编辑/Emoji 各自的 Esc 语义 | `ui/clipboard_list.rs:2541-2577`、`ui/root.rs:1737-1803` | state/keys | T | 🟡 阶段 3：面板 → 多选收缩 → 清单选 → 清搜索已落；隐藏窗口待阶段 7 |
+| C12 | 确认弹窗：单步（删除单条、按设置）与两步时停（每步 5s，Enter 不放行，Esc/点外取消） | `ui/components/confirm_dialog.rs` | ui/confirm_dialog | T | 🟡 阶段 3：单步确认（删除单条/批量）+ 冷静期倒计时逻辑已落；两步时停流程随阶段 6 清空数据/恢复接入 |
+| C13 | 内联备注编辑（F2 / 菜单；Enter 提交、Esc 取消、点他处先提交） | `ui/clipboard_card.rs:2045` | views/card | T | ✅ 阶段 3：F2 / 菜单打开内联备注，Enter / 对勾提交，Esc 取消 |
+| C14 | 内联热键录制（格式胶囊、Esc 取消、Enter 确认） | `ui/clipboard_list.rs:2856` | views/card | T,S | 🟡 阶段 3：菜单项已登记；内联录制 UI 依赖热键录制运行时（阶段 7） |
+| C15 | 标签选择器：单条/批量、新建、清除、两列网格、拖拽排序 | `ui/tag_picker.rs` | views/tag_picker | T,S | 🟡 阶段 3：单条/批量选择、新建、清除已落；两列网格与拖拽排序待补 |
+| C16 | 标签筛选面板（OR/AND、清除、新建、网格、编辑、删除、排序）+ 标签编辑浮层 + 删除确认 | `ui/tag_filter.rs` | views/tag_panel | T,S | 🟡 阶段 3：OR/AND 切换、清除、新建、切换筛选已落；编辑浮层/删除确认/拖拽排序待补 |
+| C17 | 类型筛选配置面板（显隐切换、拖拽排序、隐藏即停用） | `ui/type_filter_config.rs` | views/type_config | T | 🟡 阶段 3：显隐切换 + 隐藏即停用已落；拖拽排序待补 |
+| C18 | 粘贴变体：纯文本、位图、图片路径、OCR、文件路径、RGB、HEX | `state/app.rs:2353-3261` | 复用 AppState | T,M | ✅ 阶段 3：纯文本/位图/图片路径/OCR/文件路径/RGB/HEX 经菜单与快捷键派发到 AppState |
+| C19 | 清洗粘贴 5 种变换（记忆上次选择，不改原条目）、批量粘贴 + 分隔符、合并条目 | `core/text_transform.rs`、`state/app.rs:3193-3502` | 复用 AppState | T | ✅ 阶段 3：清洗 5 种变换（菜单 + Ctrl+Shift+Enter 上次变换）、批量粘贴（分隔符走设置）、合并条目 |
+| C20 | 打开动作：图片查看器、链接、文件夹、外部文本编辑器（镜像文件回写）、传输位置 | `state/app.rs:2329-2625` | 复用 AppState | T,M | ✅ 阶段 3：图片查看器/链接/文件夹/外部编辑器（菜单与 Space） |
+| C21 | 链接提取（可选删除源条目）、二维码识别与动作 | `state/app.rs:2701-2866` | 复用 AppState | T | ✅ 阶段 3：提取链接 / 二维码识别与动作派发 |
+| C22 | 拖出到外部应用（≥6px，单击粘贴模式下禁用） | `platform/drag_out.rs` | `El::drag_out` / 复用 drag_out | M | ⬜ 阶段 3：拖出（依赖 rune 窗口句柄 / 平台拖出，阶段 7） |
+| C23 | 滚轮平滑滚动、方向键取消滑行、接近底部自动翻页、滚动时收起工具栏与预览 | `ui/components/smooth_scroll.rs` | views/list | T | 🟡 阶段 3：滚轮滚动由 rune 原生处理；接近底部自动翻页待补 |
 
 ## D. 二级视图
 

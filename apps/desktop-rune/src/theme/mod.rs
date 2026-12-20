@@ -93,6 +93,15 @@ pub fn over(base: Color, top: Color) -> Color {
     }
 }
 
+/// 解析 `#RRGGBB`（或 `RRGGBB`）；无效时回退 `fallback`。
+pub fn parse_hex(text: &str, fallback: Color) -> Color {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return fallback;
+    }
+    u32::from_str_radix(hex, 16).map(rgb).unwrap_or(fallback)
+}
+
 /// sRGB 通道（0..=255）→ 线性色；给运行时得到的系统强调色用。
 pub fn rgb8(r: u8, g: u8, b: u8) -> Color {
     Color {

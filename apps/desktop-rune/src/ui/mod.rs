@@ -111,6 +111,29 @@ pub fn filter_chip<S: 'static>(
     chip
 }
 
+/// 小图标钮（面板标题栏 / 卡片工具条）：20×20、圆角 SM、悬浮弱底、可访问名称必填。
+pub fn glyph_button<S: 'static>(
+    p: &Palette,
+    key: impl Into<String>,
+    ic: &'static Icon,
+    name: impl Into<String>,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let name: String = name.into();
+    el().key(key.into())
+        .role("button")
+        .label(name.clone())
+        .help(name)
+        .focusable(true)
+        .size(20.0, 20.0)
+        .radius(radius::SM)
+        .center()
+        .hover_fill(p.on_card(p.hover))
+        .press_fill(p.press)
+        .on_press(on_press)
+        .child(glyph(ic, 13.0, p.titanium))
+}
+
 /// 卡片面上的弱胶囊（标签、计数等）：18 高、胶囊圆角、`tag_bg` 底 + `titanium` 字。
 pub fn meta_pill(p: &Palette, t: &Typography, content: impl Into<String>, fg: Color) -> El {
     el().h(18.0)
