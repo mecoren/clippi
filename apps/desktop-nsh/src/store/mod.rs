@@ -65,6 +65,14 @@ pub enum ConfirmKind {
     DeleteItem(i64),
     ClearData,
     DeleteTransfer(u64),
+    DeleteTag(i64),
+}
+
+#[derive(Clone)]
+pub struct TagEditState {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
 }
 
 #[derive(Clone)]
@@ -115,6 +123,13 @@ pub struct TagPickerState {
     pub batch: bool,
 }
 
+/// 面板内拖拽排序携带的数据。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReorderDrag {
+    Tag(i64),
+    TypeKey(String),
+}
+
 /// 一条剪贴板条目在右键菜单 / 快捷键里可用的动作上下文。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ItemContext {
@@ -155,6 +170,9 @@ pub struct Runtime {
     pub note_edit: Option<NoteEditState>,
     pub hotkey_record: Option<HotkeyRecordState>,
     pub tag_picker: Option<TagPickerState>,
+    pub tag_panel_open: bool,
+    pub tag_edit: Option<TagEditState>,
+    pub type_config_open: bool,
     pub alt_pressed: bool,
 }
 
@@ -179,6 +197,9 @@ impl Default for Runtime {
             note_edit: None,
             hotkey_record: None,
             tag_picker: None,
+            tag_panel_open: false,
+            tag_edit: None,
+            type_config_open: false,
             alt_pressed: false,
         };
         ensure_app();
@@ -436,6 +457,9 @@ pub fn set_route(route: Route) {
         rt.tag_picker = None;
         rt.note_edit = None;
         rt.hotkey_record = None;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
     });
     sync_route(route);
 }
@@ -448,6 +472,9 @@ pub fn open_settings(tab: usize) {
         rt.tag_picker = None;
         rt.note_edit = None;
         rt.hotkey_record = None;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
     });
     sync_route(Route::Settings);
 }
@@ -1020,6 +1047,46 @@ pub fn confirm_proceed() {
                 });
             }
         }
+        ConfirmKind::DeleteTag(tag_id) => {
+            if step == 1 {
+                update(|rt| {
+                    rt.confirm_token += 1;
+                    let token = rt.confirm_token;
+                    if let Some(confirm) = rt.confirm.as_mut() {
+                        confirm.step = 2;
+                        confirm.ready = false;
+                        confirm.token = token;
+                        confirm.hold_until =
+                            Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS));
+                    }
+                });
+            } else {
+                let deleted = app_update(|app| app.delete_tag(tag_id)).unwrap_or(false);
+                if deleted {
+                    update(|rt| {
+                        rt.confirm = None;
+                        rt.confirm_token += 1;
+                        rt.sync_selection();
+                    });
+                } else {
+                    app_update(|app| {
+                        app.show_warning_toast(
+                            clippi_core::core::i18n_keys::I18nKey::TagDeleteFailedMsg.text(),
+                        );
+                    });
+                    update(|rt| {
+                        rt.confirm_token += 1;
+                        let token = rt.confirm_token;
+                        if let Some(confirm) = rt.confirm.as_mut() {
+                            confirm.ready = false;
+                            confirm.token = token;
+                            confirm.hold_until =
+                                Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS));
+                        }
+                    });
+                }
+            }
+        }
         ConfirmKind::DeleteTransfer(index) => {
             let hash = with_app(|app| {
                 app.transfer_entries
@@ -1281,6 +1348,175 @@ pub fn tag_picker_create(name: &str) {
 }
 
 /// 标签选择器输入框回车：已有同名标签则切换，否则新建并选中。
+/// 标签筛选面板输入框回车：已有同名标签则切换筛选，否则新建。
+pub fn tag_filter_panel_submit(name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    if let Some(tag) = tags()
+        .into_iter()
+        .find(|tag| tag.name.eq_ignore_ascii_case(name))
+    {
+        toggle_tag_filter(tag.id);
+        return;
+    }
+    app_update(|app| app.create_tag(name));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn toggle_tag_panel() {
+    update(|rt| {
+        rt.tag_panel_open = !rt.tag_panel_open;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
+    });
+}
+
+pub fn close_tag_panel() {
+    update(|rt| {
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+    });
+}
+
+pub fn clear_tag_filters() {
+    app_update(|app| app.clear_tag_filters());
+    update(|rt| rt.sync_selection());
+}
+
+pub fn tag_pinned(id: i64) -> bool {
+    with_settings(|settings| settings.pinned_tag_ids.contains(&id))
+}
+
+pub fn toggle_pinned_tag(id: i64) {
+    app_update(|app| app.toggle_pinned_tag(id));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn start_tag_edit(id: i64) {
+    let Some(tag) = tags().into_iter().find(|tag| tag.id == id) else {
+        return;
+    };
+    update(|rt| {
+        rt.tag_edit = Some(TagEditState {
+            id,
+            name: tag.name,
+            color: tag.color,
+        });
+    });
+}
+
+pub fn cancel_tag_edit() {
+    app_update(|app| app.cancel_edit_tag());
+    update(|rt| rt.tag_edit = None);
+}
+
+pub fn update_tag_edit(id: i64, name: &str, color: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    app_update(|app| app.update_tag(id, name, color));
+    update(|rt| {
+        rt.tag_edit = None;
+        rt.sync_selection();
+    });
+}
+
+pub fn request_delete_tag(id: i64) {
+    if !tags().iter().any(|tag| tag.id == id) {
+        return;
+    }
+    update(|rt| {
+        rt.confirm_token += 1;
+        let token = rt.confirm_token;
+        rt.tag_edit = None;
+        rt.confirm = Some(ConfirmState {
+            kind: ConfirmKind::DeleteTag(id),
+            step: 1,
+            ready: false,
+            token,
+            hold_until: Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS)),
+        });
+    });
+}
+
+pub fn reorder_tag(source_id: i64, target_id: i64, after: bool) {
+    app_update(|app| app.reorder_tag(source_id, target_id, after));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn toggle_type_config_panel() {
+    update(|rt| {
+        rt.type_config_open = !rt.type_config_open;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+    });
+}
+
+pub fn close_type_config_panel() {
+    update(|rt| rt.type_config_open = false);
+}
+
+pub fn type_filter_entries() -> Vec<clippi_core::core::settings::TypeFilterEntry> {
+    with_settings(|settings| {
+        if settings.type_filter_config.is_empty() {
+            BUILTIN_KEYS
+                .iter()
+                .map(|key| clippi_core::core::settings::TypeFilterEntry {
+                    key: (*key).to_owned(),
+                    visible: true,
+                })
+                .collect()
+        } else {
+            settings.type_filter_config.clone()
+        }
+    })
+}
+
+pub fn toggle_type_visible(key: &str) {
+    let mut hidden = false;
+    app_update(|app| {
+        if let Some(entry) = app
+            .settings
+            .type_filter_config
+            .iter_mut()
+            .find(|entry| entry.key == key)
+        {
+            entry.visible = !entry.visible;
+            hidden = !entry.visible;
+        } else {
+            return;
+        }
+        app.settings.save();
+        if hidden {
+            app.deactivate_type_filter(key);
+        }
+    });
+    update(|rt| rt.sync_selection());
+}
+
+pub fn reorder_type_filter(source_key: &str, target_key: &str, after: bool) {
+    app_update(|app| app.reorder_type_filter(source_key, target_key, after));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn type_label_for_key(key: &str) -> String {
+    use clippi_core::core::i18n_keys::I18nKey;
+    let label = match key {
+        "plain_text" => I18nKey::FilterTextLabel,
+        "rich_text" => I18nKey::FilterRtfLabel,
+        "image" => I18nKey::FilterImageLabel,
+        "file" => I18nKey::FilterFilesLabel,
+        "link" => I18nKey::FilterLinksLabel,
+        "path" => I18nKey::FilterPathLabel,
+        "color" => I18nKey::FilterColorLabel,
+        _ => I18nKey::FilterContactLabel,
+    };
+    label.text().to_owned()
+}
+
 pub fn tag_picker_submit(name: &str) {
     let name = name.trim();
     if name.is_empty() {
@@ -1330,6 +1566,9 @@ pub fn open_edit(id: i64) {
         });
         rt.route = Route::Edit;
         rt.preview_id = None;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
     });
     sync_route(Route::Edit);
 }
@@ -1343,6 +1582,9 @@ pub fn open_new_item() {
         });
         rt.route = Route::Edit;
         rt.preview_id = None;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
     });
     sync_route(Route::Edit);
 }
@@ -1493,6 +1735,9 @@ pub fn open_transfer() {
     update(|rt| {
         rt.route = Route::Transfer;
         rt.preview_id = None;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
     });
     sync_route(Route::Transfer);
 }

@@ -97,6 +97,9 @@ fn main_ready() -> bool {
             && rt.tag_picker.is_none()
             && rt.note_edit.is_none()
             && rt.hotkey_record.is_none()
+            && !rt.tag_panel_open
+            && rt.tag_edit.is_none()
+            && !rt.type_config_open
     })
 }
 
@@ -151,12 +154,21 @@ fn bind_keys() {
     on_key("escape", |_| match store::read(|rt| rt.route) {
         store::Route::Main => {
             let has_confirm = store::read(|rt| rt.confirm.is_some());
+            let has_tag_edit = store::read(|rt| rt.tag_edit.is_some());
+            let has_tag_panel = store::read(|rt| rt.tag_panel_open);
+            let has_type_config = store::read(|rt| rt.type_config_open);
             let has_hotkey = store::read(|rt| rt.hotkey_record.is_some());
             let has_note = store::read(|rt| rt.note_edit.is_some());
             let has_tag_picker = store::read(|rt| rt.tag_picker.is_some());
             let has_preview = store::read(|rt| rt.preview_id.is_some());
             if has_confirm {
                 store::confirm_cancel();
+            } else if has_tag_edit {
+                store::cancel_tag_edit();
+            } else if has_tag_panel {
+                store::close_tag_panel();
+            } else if has_type_config {
+                store::close_type_config_panel();
             } else if has_hotkey {
                 store::cancel_hotkey_recording();
             } else if has_note {

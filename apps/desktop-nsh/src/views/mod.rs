@@ -3,5 +3,7 @@ pub mod emoji;
 pub mod main;
 pub mod preview;
 pub mod settings;
+pub mod tag_filter;
 pub mod tag_picker;
 pub mod transfer;
+pub mod type_config;

@@ -8,7 +8,7 @@
 | Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
 | `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
 | `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
-| `apps/desktop-nsh`: `cargo test` | 通过：10 条 Headless 流程 + 4 条单测（见下） |
+| `apps/desktop-nsh`: `cargo test` | 通过：13 条 Headless 流程 + 4 条单测（见下） |
 | 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
 | `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
 
@@ -24,8 +24,13 @@
 8. `preview_overlay_opens_and_closes` — 选中卡片打开预览浮层并关闭。
 9. `inline_note_edit_saves_from_the_card` — F2 打开内联备注、输入并回车保存。
 10. `tag_picker_creates_and_assigns_a_tag` — Ctrl+T 打开标签选择器，新建并分配标签。
+11. `tag_filter_panel_creates_toggles_and_edits_tags` — 标签筛选面板创建、筛选、编辑名称、删除确认与取消、Esc 关闭。
+12. `tag_panel_drag_reorders_tags` — 标签面板拖拽调整顺序并持久化到 `tag_order`。
+13. `type_config_panel_toggles_and_reorders_types` — 类型配置面板显隐切换与拖拽排序。
 
 单测（4 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名。
+
+核心 i18n 新增 `ConfirmDeleteTagStep2Title`（删除标签第二步标题），`cargo test i18n` 通过。
 
 ## 真实窗口冒烟
 

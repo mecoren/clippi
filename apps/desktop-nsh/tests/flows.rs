@@ -1,8 +1,9 @@
 //! NSH 无头流程测试：真实引擎渲染根组件并操作界面；数据目录重定向到临时目录。
 
 use clippi_core::core::paths;
+use nsh_core::prelude::{point, px};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless};
 use std::sync::Mutex;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -157,6 +158,126 @@ fn inline_note_edit_saves_from_the_card() {
     app.press_key("enter").unwrap();
     app.wait_for("✎ important").unwrap();
     assert!(app.screen().shows("✎ important"));
+}
+
+#[test]
+fn tag_filter_panel_creates_toggles_and_edits_tags() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "tag filter item");
+    app.press("id:tag-filter-toggle").unwrap();
+    app.wait_for("标签筛选").unwrap();
+    app.type_text("text:搜索或创建标签", "work").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("#work").unwrap();
+    app.press("id:tag-filter-cell-1").unwrap();
+    app.wait_for_gone("tag filter item", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.press("id:tag-filter-cell-1").unwrap();
+    app.wait_for("tag filter item").unwrap();
+    app.press("id:tag-filter-edit-1").unwrap();
+    app.wait_for("编辑标签").unwrap();
+    app.type_text("id:tag-edit-name", " home").unwrap();
+    app.press("id:tag-edit-save").unwrap();
+    app.wait_for("#work home").unwrap();
+    app.press("id:tag-filter-delete-1").unwrap();
+    app.wait_for("确认删除标签").unwrap();
+    app.press("取消").unwrap();
+    app.wait_for_gone("确认删除标签", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("标签筛选", std::time::Duration::from_secs(3))
+        .unwrap();
+}
+
+#[test]
+fn tag_panel_drag_reorders_tags() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("id:tag-filter-toggle").unwrap();
+    app.wait_for("标签筛选").unwrap();
+    for name in ["alpha", "beta"] {
+        app.type_text("text:搜索或创建标签", name).unwrap();
+        app.press_key("enter").unwrap();
+    }
+    app.wait_for("#alpha").unwrap();
+    app.wait_for("#beta").unwrap();
+    app.settle();
+    let texts = app.screen().texts();
+    let alpha = texts.iter().position(|text| *text == "#alpha").unwrap();
+    let beta = texts.iter().position(|text| *text == "#beta").unwrap();
+    assert!(beta < alpha);
+    let source_rect = app
+        .screen()
+        .layout("id:tag-filter-cell-1")
+        .unwrap()
+        .unwrap();
+    let target_rect = app
+        .screen()
+        .layout("id:tag-filter-cell-2")
+        .unwrap()
+        .unwrap();
+    let dx = target_rect.bounds.origin.x.0 + 6.0
+        - (source_rect.bounds.origin.x.0 + source_rect.bounds.size.width.0 / 2.0);
+    let dy = target_rect.bounds.origin.y.0 + 4.0
+        - (source_rect.bounds.origin.y.0 + source_rect.bounds.size.height.0 / 2.0);
+    app.drag(
+        "id:tag-filter-cell-1",
+        point(px(dx), px(dy)),
+        DragOptions::default().hold(std::time::Duration::from_millis(600)),
+    )
+    .unwrap();
+    let texts = app.screen().texts();
+    let alpha = texts.iter().position(|text| *text == "#alpha").unwrap();
+    let beta = texts.iter().position(|text| *text == "#beta").unwrap();
+    assert!(alpha < beta, "alpha should move before beta: {texts:?}");
+}
+
+#[test]
+fn type_config_panel_toggles_and_reorders_types() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("id:type-config-toggle").unwrap();
+    app.wait_for("筛选类型").unwrap();
+    app.press("id:type-config-image").unwrap();
+    app.wait_for("○").unwrap();
+    app.press("id:type-config-image").unwrap();
+    app.wait_for_gone("○", std::time::Duration::from_secs(3))
+        .unwrap();
+    let texts = app.screen().texts();
+    let plain = texts.iter().position(|text| *text == "文本").unwrap();
+    let rich = texts.iter().position(|text| *text == "富文本").unwrap();
+    assert!(plain < rich);
+    let source_rect = app
+        .screen()
+        .layout("id:type-config-rich_text")
+        .unwrap()
+        .unwrap();
+    let target_rect = app
+        .screen()
+        .layout("id:type-config-plain_text")
+        .unwrap()
+        .unwrap();
+    let dx = target_rect.bounds.origin.x.0 + 6.0
+        - (source_rect.bounds.origin.x.0 + source_rect.bounds.size.width.0 / 2.0);
+    let dy = target_rect.bounds.origin.y.0 + 4.0
+        - (source_rect.bounds.origin.y.0 + source_rect.bounds.size.height.0 / 2.0);
+    app.drag(
+        "id:type-config-rich_text",
+        point(px(dx), px(dy)),
+        DragOptions::default().hold(std::time::Duration::from_millis(600)),
+    )
+    .unwrap();
+    let texts = app.screen().texts();
+    let plain = texts.iter().position(|text| *text == "文本").unwrap();
+    let rich = texts.iter().position(|text| *text == "富文本").unwrap();
+    assert!(
+        rich < plain,
+        "rich_text should move before plain_text: {texts:?}"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:type-config-panel", std::time::Duration::from_secs(3))
+        .unwrap();
 }
 
 #[test]

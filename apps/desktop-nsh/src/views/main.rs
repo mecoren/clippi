@@ -362,6 +362,17 @@ fn filter_row(p: Palette, s: f32) -> impl IntoElement {
         .flex_wrap()
         .items_center()
         .gap(px(6.0 * s))
+        .child(ui::chip_with_id(
+            p,
+            s,
+            "tag-filter-toggle",
+            I18nKey::FilterTagsTooltip.text().to_owned(),
+            store::read(|rt| rt.tag_panel_open)
+                || store::tags()
+                    .iter()
+                    .any(|tag| store::tag_filter_active(tag.id)),
+            store::toggle_tag_panel,
+        ))
         .children(keys.into_iter().enumerate().map(move |(index, key)| {
             let active = store::type_filter_active(key);
             let hint = (alt_hints && index < 9).then(|| (index + 1).to_string());
@@ -436,6 +447,15 @@ fn filter_row(p: Palette, s: f32) -> impl IntoElement {
             .into_element(),
         )
     })
+    .child(ui::chip_with_id(
+        p,
+        s,
+        "type-config-toggle",
+        I18nKey::FilterConfigTitle.text().to_owned(),
+        store::read(|rt| rt.type_config_open),
+        store::toggle_type_config_panel,
+    ))
+    .on_context_menu(move |_: &ContextMenuEvent| store::toggle_type_config_panel())
 }
 
 fn batch_or_source_row(p: Palette, s: f32) -> impl IntoElement {
@@ -1447,6 +1467,11 @@ pub fn overlays_root() -> Vec<AnyElement> {
     if let Some(id) = preview_id {
         out.push(crate::views::preview::overlay(p, s, id));
     }
+    out.push(crate::views::tag_filter::panel_overlay(p, s));
+    out.push(crate::views::type_config::overlay(p, s));
+    if store::read(|rt| rt.tag_edit.is_some()) {
+        out.push(crate::views::tag_filter::edit_overlay(p, s));
+    }
     if store::read(|rt| rt.tag_picker.is_some()) {
         out.push(crate::views::tag_picker::overlay(p, s));
     }
@@ -1508,6 +1533,20 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
                 I18nKey::BtnClearData.text().to_owned()
             };
         }
+        ConfirmKind::DeleteTag(id) => {
+            let name = store::tags()
+                .into_iter()
+                .find(|tag| tag.id == id)
+                .map(|tag| tag.name)
+                .unwrap_or_default();
+            title = if step == 1 {
+                I18nKey::ConfirmDeleteTagTitle.text().to_owned()
+            } else {
+                I18nKey::ConfirmDeleteTagStep2Title.text().to_owned()
+            };
+            message = I18nKey::ConfirmDeleteTagMsg.fmt(&[&name]);
+            action_label = I18nKey::ConfirmDeleteLabel.text().to_owned();
+        }
         ConfirmKind::DeleteTransfer(_) => {
             title = I18nKey::ConfirmDeleteSingleTitle.text().to_owned();
             message = I18nKey::ConfirmDeleteSingleMsg.text().to_owned();
@@ -1518,7 +1557,7 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
     if hold > 0 {
         action_label = I18nKey::DialogHoldLabel.fmt(&[&action_label, &hold.to_string()]);
     }
-    let needs_hold = matches!(kind, ConfirmKind::ClearData);
+    let needs_hold = matches!(kind, ConfirmKind::ClearData | ConfirmKind::DeleteTag(_));
     let options = with_clear_options();
     view()
         .absolute()
@@ -1609,7 +1648,9 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
                             true,
                             matches!(
                                 kind,
-                                ConfirmKind::DeleteItem(_) | ConfirmKind::DeleteTransfer(_)
+                                ConfirmKind::DeleteItem(_)
+                                    | ConfirmKind::DeleteTransfer(_)
+                                    | ConfirmKind::DeleteTag(_)
                             ),
                             ready,
                             store::confirm_proceed,
@@ -1655,7 +1696,12 @@ fn with_clear_options() -> (bool, bool, bool) {
 }
 
 fn confirm_hold_seconds(confirm: &store::ConfirmState) -> u64 {
-    if confirm.ready || !matches!(confirm.kind, ConfirmKind::ClearData) {
+    if confirm.ready
+        || !matches!(
+            confirm.kind,
+            ConfirmKind::ClearData | ConfirmKind::DeleteTag(_)
+        )
+    {
         return 0;
     }
     confirm

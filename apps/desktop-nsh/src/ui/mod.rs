@@ -68,6 +68,31 @@ pub fn chip(
         .child(text(label).text_size(px(11.5 * scale)).text_color(fg))
 }
 
+pub fn chip_with_id(
+    p: Palette,
+    scale: f32,
+    id: &str,
+    label: String,
+    active: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let fg = if active { p.accent } else { p.ink_2 };
+    let bg = if active { p.accent_soft } else { p.hover };
+    view()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .px(px(space::SM * scale))
+        .h(px(26.0 * scale))
+        .rounded(px(radius::PILL))
+        .bg(bg)
+        .hover(move |style| style.bg(p.selected))
+        .active(|style| style.opacity(0.65))
+        .test_id(id)
+        .on_press(on_press)
+        .child(text(label).text_size(px(11.5 * scale)).text_color(fg))
+}
+
 pub fn action_button(
     p: Palette,
     scale: f32,
