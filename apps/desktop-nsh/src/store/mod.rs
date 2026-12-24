@@ -316,6 +316,7 @@ pub struct Runtime {
     pub search: String,
     pub editor: Option<EditorState>,
     pub preview_id: Option<i64>,
+    pub preview_window_id: Option<i64>,
     pub emoji_tab: usize,
     pub emoji_category: usize,
     pub emoji_query: String,
@@ -365,6 +366,7 @@ impl Default for Runtime {
             search: String::new(),
             editor: None,
             preview_id: None,
+            preview_window_id: None,
             emoji_tab: 0,
             emoji_category: 1,
             emoji_query: String::new(),
@@ -765,9 +767,11 @@ const BUILTIN_KEYS: [&str; 8] = [
 ];
 
 pub fn set_route(route: Route) {
+    let close_preview_window = read(|rt| rt.preview_window_id.is_some());
     update(|rt| {
         rt.route = route;
         rt.preview_id = None;
+        rt.preview_window_id = None;
         rt.confirm = None;
         rt.tag_picker = None;
         rt.note_edit = None;
@@ -789,14 +793,19 @@ pub fn set_route(route: Route) {
             rt.refresh_emoji();
         }
     });
+    if close_preview_window {
+        crate::runtime::close_preview_window();
+    }
     sync_route(route);
 }
 
 pub fn open_settings(tab: usize) {
+    let close_preview_window = read(|rt| rt.preview_window_id.is_some());
     update(|rt| {
         rt.route = Route::Settings;
         rt.settings_tab = tab;
         rt.preview_id = None;
+        rt.preview_window_id = None;
         rt.tag_picker = None;
         rt.note_edit = None;
         rt.hotkey_record = None;
@@ -811,6 +820,9 @@ pub fn open_settings(tab: usize) {
         rt.config_sync_upload_confirm = None;
         rt.config_sync_pending_snapshot = None;
     });
+    if close_preview_window {
+        crate::runtime::close_preview_window();
+    }
     sync_route(Route::Settings);
 }
 
@@ -1493,6 +1505,30 @@ pub fn open_preview(id: i64) {
 
 pub fn close_preview() {
     update(|rt| rt.preview_id = None);
+}
+
+pub fn open_preview_window(id: i64) {
+    let previous_overlay = read(|rt| rt.preview_id);
+    update(|rt| {
+        rt.preview_id = None;
+        rt.preview_window_id = Some(id);
+    });
+    if !crate::runtime::open_preview_window() {
+        update(|rt| {
+            rt.preview_window_id = None;
+            rt.preview_id = previous_overlay;
+        });
+        show_warning_toast(I18nKey::PreviewOpenFailed.text());
+    }
+}
+
+pub fn close_preview_window() {
+    update(|rt| rt.preview_window_id = None);
+    crate::runtime::close_preview_window();
+}
+
+pub fn preview_window_closed() {
+    update(|rt| rt.preview_window_id = None);
 }
 
 pub fn preview_zoom_by(delta: f32) {
@@ -2564,8 +2600,10 @@ pub fn save_window_geometry(x: f32, y: f32, width: f32, height: f32) {
 
 /// 窗口隐藏后释放列表/预览/Emoji 等缓存，显示时重新加载。
 pub fn release_hidden_resources() {
+    let close_preview_window = read(|rt| rt.preview_window_id.is_some());
     update(|rt| {
         rt.preview_id = None;
+        rt.preview_window_id = None;
         rt.tag_picker = None;
         rt.note_edit = None;
         rt.hotkey_record = None;
@@ -2585,6 +2623,9 @@ pub fn release_hidden_resources() {
         app.items.shrink_to_fit();
         app.tags.shrink_to_fit();
     });
+    if close_preview_window {
+        crate::runtime::close_preview_window();
+    }
 }
 
 /// 窗口从隐藏重新显示时恢复列表与 Emoji 缓存。

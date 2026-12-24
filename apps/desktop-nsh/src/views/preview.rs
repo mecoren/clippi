@@ -8,10 +8,15 @@ use crate::store;
 use crate::theme::{Palette, radius, space};
 use crate::ui;
 
-pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
-    let Some(item) = store::item_by_id(id) else {
-        return view().into_element();
-    };
+struct PreviewParts {
+    badge: &'static str,
+    time: String,
+    item_id: i64,
+    content: AnyElement,
+}
+
+fn preview_parts(p: Palette, s: f32, id: i64) -> Option<PreviewParts> {
+    let item = store::item_by_id(id)?;
     let kind = item.display_kind();
     let badge = match kind {
         DisplayKind::Html => "HTML",
@@ -124,6 +129,24 @@ pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
             }
         }
     };
+    Some(PreviewParts {
+        badge,
+        time,
+        item_id,
+        content,
+    })
+}
+
+pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
+    let Some(PreviewParts {
+        badge,
+        time,
+        item_id,
+        content,
+    }) = preview_parts(p, s, id)
+    else {
+        return view().into_element();
+    };
     view()
         .absolute()
         .top(px(0.0))
@@ -175,6 +198,14 @@ pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
                         )
                         .child(text(time).text_size(px(10.5 * s)).text_color(p.ink_3))
                         .child(view().flex_1())
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            "preview-expand",
+                            I18nKey::PreviewExpand.text().to_owned(),
+                            false,
+                            move || store::open_preview_window(item_id),
+                        ))
                         .child(ui::action_button(
                             p,
                             s,
@@ -372,4 +403,102 @@ fn image_content(
                 ),
         )
         .into_element()
+}
+
+/// 独立预览窗口内容：随运行时 preview_window_id 刷新，关闭按钮收起窗口。
+pub fn window_screen() -> impl IntoElement {
+    let p = store::current_palette();
+    let s = store::current_font_scale();
+    let id = store::read(|rt| rt.preview_window_id);
+    match id.and_then(|id| preview_parts(p, s, id)) {
+        Some(PreviewParts {
+            badge,
+            time,
+            item_id,
+            content,
+        }) => view()
+            .w(relative(1.0))
+            .h(relative(1.0))
+            .flex()
+            .flex_col()
+            .bg(p.air)
+            .test_id("preview-window")
+            .child(
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::SM * s))
+                    .px(px(space::LG * s))
+                    .py(px(space::MD * s))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(
+                        text(badge)
+                            .text_size(px(10.5 * s))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .px(px(6.0 * s))
+                            .py(px(2.0 * s))
+                            .rounded(px(radius::SM * s))
+                            .bg(p.accent_soft),
+                    )
+                    .child(
+                        text(I18nKey::PreviewTitle.text())
+                            .text_size(px(13.0 * s))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.ink),
+                    )
+                    .child(text(time).text_size(px(10.5 * s)).text_color(p.ink_3))
+                    .child(view().flex_1())
+                    .child(ui::action_button(
+                        p,
+                        s,
+                        I18nKey::PreviewCopy.text(),
+                        true,
+                        false,
+                        true,
+                        move || store::copy_item(item_id),
+                    ))
+                    .child(ui::action_button(
+                        p,
+                        s,
+                        I18nKey::CtxEdit.text(),
+                        false,
+                        false,
+                        true,
+                        move || store::open_edit(item_id),
+                    ))
+                    .child(ui::icon_button(
+                        p,
+                        s,
+                        "✕",
+                        "preview-window-close",
+                        false,
+                        store::close_preview_window,
+                    )),
+            )
+            .child(
+                scroll()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .p(px(space::LG * s))
+                    .child(content),
+            )
+            .into_element(),
+        None => view()
+            .w(relative(1.0))
+            .h(relative(1.0))
+            .items_center()
+            .justify_center()
+            .bg(p.air)
+            .child(
+                text(I18nKey::PreviewEmpty.text())
+                    .text_size(px(12.0 * s))
+                    .text_color(p.ink_2),
+            )
+            .into_element(),
+    }
 }

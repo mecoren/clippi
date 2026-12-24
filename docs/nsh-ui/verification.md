@@ -8,7 +8,7 @@
 | Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
 | `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
 | `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
-| `apps/desktop-nsh`: `cargo test` | 通过：25 条 Headless 流程 + 18 条单测（见下） |
+| `apps/desktop-nsh`: `cargo test` | 通过：26 条 Headless 流程 + 18 条单测（见下） |
 | 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
 | `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
 
@@ -39,6 +39,7 @@
 23. `emoji_panel_categories_tabs_and_search` — Emoji 分类条（最近使用空态、分类切换）、颜文字标签切换、输入框内方向键与搜索跨分类结果。
 24. `sync_tab_transfer_station_toggle_and_transfer_view` — 同步页无启用后端时开启中转站提示、添加本地后端后开启中转站、自动过期选项、当前中转后端标记、返回主界面打开传输站视图并返回。
 25. `sync_tab_config_sync_controls_and_upload_dialog` — 同步页配置同步无后端提示、后端选择标签、上传确认弹窗（取消/关闭/Esc/确认关闭）。
+26. `preview_overlay_expands_into_a_standalone_window` — 桌面无头环境（`start_desktop`，Windows 桌面 idiom）下预览浮层「放大查看」打开独立 `preview` 窗口、展示条目内容、点击窗口关闭钮收起。
 
 单测（18 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名；Emoji 分类键覆盖三种标签、最近使用与 Unicode 分组拆分、搜索跨分类与符号「常用」排序、上下导航按最近使用行落位；传输站多选哈希切换；配置同步错误映射到已登记 i18n 文案；HTML 往返缓存与文本段回填、无缓存切入 HTML 保留缓冲、Markdown 预览行解析、HTML 可见文本预览；窗口定位（居中/跟随鼠标/记住位置/副屏负坐标/边缘钳制）。
 

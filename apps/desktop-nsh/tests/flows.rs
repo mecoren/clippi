@@ -28,6 +28,28 @@ fn start() -> (
     (app, dir, guard)
 }
 
+fn start_desktop() -> (
+    Headless,
+    tempfile::TempDir,
+    std::sync::MutexGuard<'static, ()>,
+) {
+    let guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = tempfile::tempdir().expect("temp data dir");
+    paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+    // SAFETY: 测试进程串行执行，避免启动真实托盘/剪贴板服务。
+    unsafe {
+        std::env::set_var("CLIPPI_NSH_HEADLESS", "1");
+    }
+    let mut config = EngineConfig::new(Root::of::<clippi_nsh::App>());
+    config.clock = nsh_core::time::Clock::manual(std::time::UNIX_EPOCH).with_frames();
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    let app = Headless::start(config).unwrap();
+    (app, dir, guard)
+}
+
 #[test]
 fn main_window_renders_shell_and_empty_state() {
     let (mut app, _dir, _guard) = start();
@@ -703,4 +725,29 @@ fn sync_tab_config_sync_controls_and_upload_dialog() {
         std::time::Duration::from_secs(3),
     )
     .unwrap();
+}
+
+#[test]
+fn preview_overlay_expands_into_a_standalone_window() {
+    let (mut app, _dir, _guard) = start_desktop();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "standalone preview text");
+    app.press("standalone preview text").unwrap();
+    app.press_key("mod+p").unwrap();
+    app.wait_for("id:preview-overlay").unwrap();
+    app.press("id:preview-expand").unwrap();
+    app.settle();
+    assert!(
+        app.window_ids().unwrap().iter().any(|id| id == "preview"),
+        "preview window should open: {:?}",
+        app.window_ids().unwrap()
+    );
+    app.wait_for("id:preview-window").unwrap();
+    assert!(app.screen().shows("standalone preview text"));
+    app.press("id:preview-window-close").unwrap();
+    app.settle();
+    assert!(
+        !app.window_ids().unwrap().iter().any(|id| id == "preview"),
+        "preview window should close"
+    );
 }

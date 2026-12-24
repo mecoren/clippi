@@ -12,8 +12,8 @@ use clippi_core::services::config_sync::ConfigSyncService;
 use clippi_core::services::gpui_clipboard::GpuiClipboardService;
 use clippi_core::services::gpui_sync::GpuiSyncService;
 use clippi_core::services::transfer_station::GpuiTransferService;
-use nsh_core::desktop::{WindowAttributes, WindowFrame, WindowMode};
-use nsh_core::element::desktop::{WindowRef, quit};
+use nsh_core::desktop::{WindowAttributes, WindowFrame, WindowKind, WindowMode};
+use nsh_core::element::desktop::{WindowRef, open_window, quit, window as app_window};
 
 use crate::store::{self, SettingsHotkeyTarget};
 use crate::window_position::{self, WorkArea};
@@ -189,7 +189,51 @@ struct Services {
 thread_local! {
     static SERVICES: RefCell<Option<Services>> = const { RefCell::new(None) };
     static MAIN_WINDOW: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
+    static PREVIEW_WINDOW: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
     static STARTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 打开独立预览窗口；已打开时显示并聚焦到前面。
+pub fn open_preview_window() -> bool {
+    if let Some(window) = PREVIEW_WINDOW.with(|cell| cell.borrow().clone()) {
+        window.show();
+        window.focus();
+        return true;
+    }
+    let mut attributes = WindowAttributes::default();
+    attributes.resizable = Some(true);
+    attributes.minimizable = Some(false);
+    attributes.maximizable = Some(true);
+    attributes.taskbar = Some(false);
+    let opened = open_window(
+        app_window()
+            .id("preview")
+            .kind(WindowKind::Dialog)
+            .title(I18nKey::PreviewTitle.text())
+            .default_size(size(px(760.0), px(560.0)))
+            .attributes(attributes)
+            .on_open_change(|change| {
+                if !change.open {
+                    PREVIEW_WINDOW.with(|cell| *cell.borrow_mut() = None);
+                    store::preview_window_closed();
+                }
+            })
+            .content(crate::views::preview::window_screen),
+    );
+    if let Some(window) = opened {
+        PREVIEW_WINDOW.with(|cell| *cell.borrow_mut() = Some(window));
+        true
+    } else {
+        false
+    }
+}
+
+/// 关闭独立预览窗口（由主界面按钮、路由切换或主窗口隐藏触发）。
+pub fn close_preview_window() {
+    let window = PREVIEW_WINDOW.with(|cell| cell.borrow_mut().take());
+    if let Some(window) = window {
+        window.close();
+    }
 }
 
 /// 由主窗口渲染时登记窗口句柄，供托盘与全局热键显隐窗口。
