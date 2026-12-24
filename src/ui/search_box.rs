@@ -63,6 +63,10 @@ pub struct SearchBox {
     state: Entity<AppState>,
     list_view: Entity<ClipboardListView>,
     last_lang_version: u64,
+    /// The list's empty-state "clear filters" action asks for the text field
+    /// to be emptied; `InputState::set_value` needs a `Window`, so it is
+    /// applied on the next render instead of from the event handler.
+    pending_clear_text: bool,
     /// Whether the cursor is over the new-entry button, which drives its
     /// expand/collapse transition.
     new_item_hovered: bool,
@@ -164,6 +168,7 @@ impl SearchBox {
             state,
             list_view,
             last_lang_version: clippi_core::core::i18n::lang_version(),
+            pending_clear_text: false,
             new_item_hovered: false,
             _subscriptions,
         }
@@ -196,10 +201,23 @@ impl SearchBox {
             input.set_value("", window, cx);
         });
     }
+
+    /// Ask the next render to empty the search input (used by the list's
+    /// empty-state "clear filters" action, which has no `Window`).
+    pub fn request_clear_text(&mut self, cx: &mut Context<Self>) {
+        self.pending_clear_text = true;
+        cx.notify();
+    }
 }
 
 impl Render for SearchBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_clear_text {
+            self.pending_clear_text = false;
+            self.input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+            });
+        }
         // 语言切换时刷新 InputState.placeholder
         let current = clippi_core::core::i18n::lang_version();
         if self.last_lang_version != current {

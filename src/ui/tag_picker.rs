@@ -120,7 +120,6 @@ impl RenderOnce for TagPickerPanel {
         let input_bg = Rgba::from(palette.on_card("control"));
         let text_1 = Rgba::from(palette.ink);
         let text_2 = Rgba::from(palette.ink_2);
-        let text_3 = Rgba::from(palette.ink_3);
         let accent = Rgba::from(palette.accent);
         let btn_hover = Rgba::from(palette.on_card("hover"));
         let sep_line = Rgba::from(palette.stroke);
@@ -291,14 +290,12 @@ impl RenderOnce for TagPickerPanel {
             })
             .child(div().h(px(1.)).w_full().bg(sep_line))
             .when(is_empty, |el| {
-                el.child(
-                    div()
-                        .px(px(6.))
-                        .py(px(12.))
-                        .text_size(typography::font(type_role::BODY))
-                        .text_color(text_3)
-                        .child(I18nKey::TagPickerNoTags.text()),
-                )
+                el.child(widgets::empty_state(
+                    &palette,
+                    "TagIcon",
+                    I18nKey::TagPickerNoTags.text(),
+                    "",
+                ))
             })
             .when(!is_empty, |el| {
                 el.child(

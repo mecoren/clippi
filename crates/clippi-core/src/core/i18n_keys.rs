@@ -72,7 +72,9 @@ define_i18n! {
     SymbolCategoryNumbers: ("数字", "Numbers"),
     SymbolCategoryGreek: ("希腊字母", "Greek letters"),
     EmojiEmpty: ("没有找到相关内容，试试其他关键词", "No matches. Try another keyword"),
+    EmojiEmptyTitle: ("没有找到内容", "Nothing found"),
     EmojiRecentEmpty: ("选择过的表情会显示在这里", "Emoji you use will appear here"),
+    EmojiRecentEmptyTitle: ("还没有最近使用", "No recent emoji yet"),
     EmojiPasteFailed: ("无法写入剪贴板，请重试", "Couldn't write to the clipboard. Try again"),
     GroupLocalBackup: ("本地备份与恢复", "Local backup and restore"),
     DescLocalBackup: ("按需备份或恢复设置和剪贴板数据，仅支持同一操作系统恢复", "Select settings and clipboard data; restore on the same operating system only"),
@@ -884,6 +886,8 @@ define_i18n! {
     // ─── Clipboard list ───
     ListNoItems:            ("暂无条目", "No items yet"),
     ListEmptyHint:          ("复制的内容将显示在这里", "Copied items will appear here"),
+    ListNoMatchesHint:      ("试试调整搜索词或清除筛选条件", "Try another keyword or clear the filters"),
+    ListClearFilters:       ("清除筛选", "Clear filters"),
     ListLoadFailed:         ("历史加载失败", "Failed to load history"),
     ListLoadFailedRetry:    ("重试", "Retry"),
     ListNotePlaceholder:    ("添加备注...", "Add a note..."),

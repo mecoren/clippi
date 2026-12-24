@@ -792,6 +792,10 @@ impl RootView {
                             wm.update(cx, |wm, cx| wm.prewarm_preview_flyout(id, cx));
                         });
                     }
+                    ClipboardListEvent::ClearFilters => {
+                        this.search_box
+                            .update(cx, |search, cx| search.request_clear_text(cx));
+                    }
                     ClipboardListEvent::RequestHide => {
                         this.window_manager.update(cx, |wm, cx| {
                             wm.hide_with_reason("list_request", cx);

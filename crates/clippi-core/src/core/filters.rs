@@ -165,6 +165,27 @@ impl ClipboardFilters {
         self.tag_ids.clear();
     }
 
+    /// Whether any filter dimension is currently narrowing the list.
+    pub fn has_active_filters(&self) -> bool {
+        !self.type_filters.is_empty()
+            || self.source_app.is_some()
+            || self.keyword.is_some()
+            || self.favorites_only
+            || self.hotkeys_only
+            || !self.tag_ids.is_empty()
+    }
+
+    /// Clear every filter dimension at once.
+    pub fn clear_all(&mut self) {
+        self.type_filters.clear();
+        self.source_app = None;
+        self.keyword = None;
+        self.favorites_only = false;
+        self.hotkeys_only = false;
+        self.tag_ids.clear();
+        self.tag_match_all = false;
+    }
+
     /// Toggle tag match mode between OR and AND
     pub fn toggle_tag_mode(&mut self) {
         self.tag_match_all = !self.tag_match_all;
@@ -384,5 +405,26 @@ mod tests {
         assert!(where_sql.contains("meta_type = 'path'"));
         assert!(!where_sql.contains("content_type = 'file'"));
         assert!(params.is_empty());
+    }
+
+    #[test]
+    fn clear_all_reports_and_removes_every_filter_dimension() {
+        let mut filters = ClipboardFilters::default();
+        assert!(!filters.has_active_filters());
+
+        filters.toggle_type("link");
+        filters.set_source_app(Some("Editor"));
+        filters.set_keyword("report");
+        filters.toggle_favorites_only();
+        filters.toggle_hotkeys_only();
+        filters.toggle_tag(7);
+        filters.toggle_tag_mode();
+        assert!(filters.has_active_filters());
+        assert_ne!(filters.signature(), ClipboardFilters::default().signature());
+
+        filters.clear_all();
+        assert!(!filters.has_active_filters());
+        assert_eq!(filters.signature(), ClipboardFilters::default().signature());
+        assert_eq!(filters.db_where(), ClipboardFilters::default().db_where());
     }
 }

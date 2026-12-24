@@ -3,7 +3,6 @@
 //! --- Uses `gpui_kit::component::v_virtual_list` to efficiently render thousands ---
 //! --- of clipboard items with dynamic card heights (68— 28px). ---
 
-use crate::ui::font::fs;
 use chrono::{DateTime, Utc};
 use std::borrow::Borrow;
 use std::time::Instant;
@@ -36,6 +35,7 @@ use super::hover_toolbar::ToolbarBounds;
 use super::preview::{PreviewPanelEvent, PreviewPanelView};
 use super::search_box::SearchBox;
 use super::tag_picker::TagState;
+use super::widgets;
 
 const CLIPBOARD_ROW_VERTICAL_SPACE: f32 = 12.0;
 const CLIPBOARD_BOTTOM_SCROLL_INSET: f32 = 36.0;
@@ -191,6 +191,9 @@ pub enum ClipboardListEvent {
     /// Build the full preview off-canvas during the hover dwell so promotion
     /// reveals an already-measured document instead of parsing on the fly.
     PreviewFlyoutPrewarm(i64),
+    /// The empty-state action cleared every filter dimension; the search box
+    /// clears its text field so the visible query matches the state again.
+    ClearFilters,
     RequestHide,
 }
 
@@ -3730,8 +3733,6 @@ impl Render for ClipboardListView {
         let focus_handle = self.focus_handle.clone();
         let p = Palette::current(cx);
         let bg = p.background;
-        let text_2 = p.ink_2;
-        let text_3 = p.ink_3;
 
         let empty_state = items_count == 0;
         let load_error = self.state.read(cx).load_error.clone();
@@ -3739,68 +3740,64 @@ impl Render for ClipboardListView {
         // --- Empty state — render a lightweight static placeholder, completely ---
         // --- avoiding the virtual list subtree so GPUI releases its element cache. ---
         if empty_state {
-            // An empty list has two very different causes: nothing has been
-            // copied yet, or the query failed. Both used to render as "no items
-            // yet", so a load failure looked like an empty history. The error
-            // case now says so and offers a retry.
+            // An empty list has three very different causes: nothing has been
+            // copied yet, a filter/search narrowed the result to nothing, or
+            // the query failed. Each now gets its own icon, copy, and action.
+            let filters_active = self.state.read(cx).filters.has_active_filters();
+            let empty_view = cx.entity();
             let body = match load_error {
-                Some(error) => div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(fs(13.))
-                            .text_color(p.warn)
-                            .child(I18nKey::ListLoadFailed.text()),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(280.))
-                            .text_size(fs(12.))
-                            .text_color(text_3)
-                            .child(error),
-                    )
-                    .child(
-                        div()
-                            .id("clippi-list-load-retry")
-                            .mt(px(4.))
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(6.))
-                            .text_size(fs(12.))
-                            .text_color(p.accent)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(p.hover))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
+                Some(error) => {
+                    let retry_view = empty_view.clone();
+                    widgets::empty_state(&p, "InfoIcon", I18nKey::ListLoadFailed.text(), &error)
+                        .child(
+                            widgets::btn_small(
+                                &p,
+                                "clippi-list-load-retry",
+                                I18nKey::ListLoadFailedRetry.text(),
+                                None,
+                                widgets::Tone::Accent,
+                            )
+                            .on_click(move |_, _window, cx| {
+                                retry_view.update(cx, |this, cx| {
                                     this.state.update(cx, |state, _| state.reload_items());
                                     this.sync_items_from_state(cx);
                                     cx.notify();
-                                }),
-                            )
-                            .child(I18nKey::ListLoadFailedRetry.text()),
+                                });
+                            }),
+                        )
+                        .into_any_element()
+                }
+                None if filters_active => widgets::empty_state(
+                    &p,
+                    "SearchIcon",
+                    I18nKey::QuickNoMatches.text(),
+                    I18nKey::ListNoMatchesHint.text(),
+                )
+                .child(
+                    widgets::btn_small(
+                        &p,
+                        "clippi-list-clear-filters",
+                        I18nKey::ListClearFilters.text(),
+                        Some("CloseIcon"),
+                        widgets::Tone::Plain,
                     )
-                    .into_any_element(),
-                None => div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(fs(13.))
-                            .text_color(text_2)
-                            .child(I18nKey::ListNoItems.text()),
-                    )
-                    .child(
-                        div()
-                            .text_size(fs(12.))
-                            .text_color(text_3)
-                            .child(I18nKey::ListEmptyHint.text()),
-                    )
-                    .into_any_element(),
+                    .on_click(move |_, _window, cx| {
+                        empty_view.update(cx, |this, cx| {
+                            this.state.update(cx, |state, _| state.clear_all_filters());
+                            this.sync_items_from_state(cx);
+                            cx.emit(ClipboardListEvent::ClearFilters);
+                            cx.notify();
+                        });
+                    }),
+                )
+                .into_any_element(),
+                None => widgets::empty_state(
+                    &p,
+                    "PasteIcon",
+                    I18nKey::ListNoItems.text(),
+                    I18nKey::ListEmptyHint.text(),
+                )
+                .into_any_element(),
             };
             return div()
                 // Keep the focused list in the dispatch tree so root-level
@@ -4038,29 +4035,6 @@ impl Render for ClipboardListView {
             })
             .pt(px(4.))
             .pb(px(8.))
-            .when(empty_state, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .h(px(200.))
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .text_size(fs(13.))
-                                .text_color(text_2)
-                                .child(I18nKey::ListNoItems.text()),
-                        )
-                        .child(
-                            div()
-                                .text_size(fs(12.))
-                                .text_color(text_3)
-                                .child(I18nKey::ListEmptyHint.text()),
-                        ),
-                )
-            })
             .when(!empty_state, |el| {
                 el.relative()
                     .flex_1()

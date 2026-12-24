@@ -426,19 +426,26 @@ impl Render for EmojiPanel {
         }
         let row_count = rows.len();
         let content: AnyElement = if self.entries.is_empty() {
+            let (glyph, title, detail) = if self.category == 0 && self.query.is_empty() {
+                (
+                    "FaceSmileIcon",
+                    I18nKey::EmojiRecentEmptyTitle.text(),
+                    I18nKey::EmojiRecentEmpty.text(),
+                )
+            } else {
+                (
+                    "SearchIcon",
+                    I18nKey::EmojiEmptyTitle.text(),
+                    I18nKey::EmojiEmpty.text(),
+                )
+            };
             div()
                 .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
                 .px(px(16.))
-                .text_size(fs(12.))
-                .text_color(p.ink_2)
-                .child(if self.category == 0 && self.query.is_empty() {
-                    I18nKey::EmojiRecentEmpty.text()
-                } else {
-                    I18nKey::EmojiEmpty.text()
-                })
+                .child(widgets::empty_state(&p, glyph, title, detail))
                 .into_any_element()
         } else {
             uniform_list(

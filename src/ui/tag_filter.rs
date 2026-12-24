@@ -535,14 +535,12 @@ impl Render for TagFilterPanel {
                     .scrollbar(scroll.handle(), ScrollbarAxis::Vertical)
             })
             .when(rows_is_empty, |el| {
-                el.child(
-                    div()
-                        .py(px(8.))
-                        .px(px(6.))
-                        .text_size(typography::font(type_role::BODY))
-                        .text_color(text_3)
-                        .child(I18nKey::TagFilterNoTags.text()),
-                )
+                el.child(widgets::empty_state(
+                    &p,
+                    "TagIcon",
+                    I18nKey::TagFilterNoTags.text(),
+                    "",
+                ))
             })
     }
 }

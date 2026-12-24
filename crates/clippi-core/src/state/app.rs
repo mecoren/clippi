@@ -1572,6 +1572,14 @@ impl AppState {
         self.reload_items();
     }
 
+    /// Clear every active filter (keyword, type, source, favorites, hotkeys,
+    /// tags) and reload visible items.
+    pub fn clear_all_filters(&mut self) {
+        self.filters.clear_all();
+        self.selected_ids.clear();
+        self.reload_items();
+    }
+
     /// Toggle tag matching mode and reload visible items.
     pub fn toggle_tag_match_mode(&mut self) {
         self.filters.toggle_tag_mode();
