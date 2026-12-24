@@ -1,8 +1,8 @@
 # apps/desktop-rune — Clippi 的 Rune 壳
 
 用 [Rune](https://github.com/anomalyco/rune)（GPU 渲染的 Rust 原生 UI 框架）+ Rune Kit 实现的 Clippi
-桌面界面。它是**独立 workspace**（自带 `Cargo.lock` 与 `rust-toolchain.toml`），与仓库根的 gpui 壳
-（包名 `clippi`，仍是发布渠道）共用同一份 `crates/clippi-core`：设置、数据库、剪贴板 / 热键 / 托盘
+桌面界面。它是**独立 workspace**（自带 `Cargo.lock` 与 `rust-toolchain.toml`），与 `apps/desktop-gpui`
+的 gpui 壳（包名 `clippi`，仍是发布渠道）共用同一份 `crates/clippi-core`：设置、数据库、剪贴板 / 热键 / 托盘
 等平台能力、后台服务与 `AppState` 都在共享 crate 里，本壳只做界面与窗口编排。
 
 - 实施计划与设计语言映射：`docs/rune-ui/implementation-plan.md`

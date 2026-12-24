@@ -1,5 +1,7 @@
 [workspace]
-members = ["cargo:."]
+# gpui 壳已迁入 apps/desktop-gpui（独立 Cargo workspace，参考 orbit 的 apps 布局）；
+# cargo-dist 仍从仓库根的 dist-workspace.toml 统一编排，产物输出到根 target/distrib。
+members = ["cargo:apps/desktop-gpui"]
 
 # Config for 'dist'
 [dist]

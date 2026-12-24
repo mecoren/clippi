@@ -40,8 +40,9 @@ Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.Drawing
 
 $repo = Split-Path -Parent $PSScriptRoot
+$appDir = Join-Path $repo 'apps/desktop-gpui'
 if (-not $OutRoot) { $OutRoot = Join-Path $repo 'docs/ui-redesign/baseline' }
-$exe = Join-Path $repo 'target/debug/clippi.exe'
+$exe = Join-Path $appDir 'target/debug/clippi.exe'
 $runDir = Join-Path $repo 'target/ui-baseline'
 
 Add-Type -TypeDefinition @'
@@ -170,7 +171,7 @@ if (Get-Process clippi -ErrorAction SilentlyContinue) {
 if (-not (Test-Path $exe)) { throw "找不到 $exe，先构建。" }
 if (-not $SkipBuild) {
     Write-Host '[1/6] cargo build'
-    Push-Location $repo
+    Push-Location $appDir
     try { & cargo build 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Note $_ } }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw 'cargo build 失败' }

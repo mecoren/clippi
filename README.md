@@ -45,7 +45,7 @@
 
 ```bash
 git clone https://github.com/Ruszero01/clippi.git
-cd clippi
+cd clippi/apps/desktop-gpui
 cargo run --release
 ```
 

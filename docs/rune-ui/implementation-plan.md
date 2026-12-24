@@ -30,7 +30,7 @@
 |---|---|---|---|
 | D1 | 「以当前项目的 tauri 实现为基准」 | 以**现有 gpui 实现**为唯一基准 | 本仓库全部历史无任何 tauri 代码（`git log --all --grep=tauri`、路径检索均为空）；该表述源自 orbit 模板（orbit 才有 desktop-tauri） |
 | D2 | 「主分支」 | 指 `wait`（`origin` 默认分支）；`main` 仅作上游镜像，不接受本地提交 | AGENTS.md §1、§9 |
-| D3 | 目录结构（参考 orbit 的 apps/crates） | 新增 `crates/clippi-core`（共享逻辑）与 `apps/desktop-rune`（rune 壳）；**gpui 壳保持在仓库根**，不迁入 `apps/desktop-gpui` | 迁移 gpui 壳会改动 `dist-workspace.toml` / `release.yml` / `installer.nsi` / `ci.yml` 的路径，属于 AGENTS.md §9「改变安装/发布流程」需先确认的事项；保留在根目录则发布链路零改动。如需迁移，请另行确认 |
+| D3 | 目录结构（参考 orbit 的 apps/crates） | 新增 `crates/clippi-core`（共享逻辑）与 `apps/desktop-rune`（rune 壳）；**2026-12-24 用户确认后，gpui 壳已迁入 `apps/desktop-gpui`（独立 workspace）**，根 workspace 仅管理 `crates/clippi-core` | 迁移时已同步 `dist-workspace.toml`（`members = ["cargo:apps/desktop-gpui"]`）、`release.yml`、`apps/desktop-gpui/installer.nsi`、`ci.yml`（新增 gpui 独立 job）与版本读取路径；与 orbit 的 apps/crates 布局一致 |
 | D4 | rune 版本 | git 依赖，锁定 `dev` 分支 rev `0b4d08db69b4fe984872eba04c5dc13279b3f828`（制定日本机能取到的最新提交；上游每天数十次提交，锁定保证可复现）；`rune` 与 `rune-kit` 必须同一 rev | crates.io 上的 `rune` 是同名脚本语言，`rune-kit` 不存在；rune 官方要求 pin `dev` rev |
 | D5 | 功能复用方式 | UI 无关逻辑（`core` / `platform` / `services` / `state`）抽到 `clippi-core`，两个壳共用同一份实现；rune 壳只写 UI 与「窗口编排」层 | 避免两套业务逻辑分叉；现有 `AppState` 本身不含 gpui 类型 |
 | D6 | 视觉语言 | 按 Apple 规范的**色彩角色 / 字体 / 同心圆角 / 排版**落地，密度按本项目紧凑面板校准；主操作与分段选中态用规范要求的「墨色」；`theme_color`（默认/跟随系统）继续作为选中高亮、焦点环、链接、热键胶囊的强调色（只做文字/图标色与 ≤35% 淡底，不做大面积饱和填充）；收藏/传输/危险/成功沿用本项目语义色 | 规范原文「无蓝色、选中态用墨色」与本项目强调色设置并存的最小冲突解法：既落规范，又不丢现有功能点 |
@@ -41,11 +41,14 @@
 
 ```
 clippi/
-├── Cargo.toml                 # 根 package `clippi` = gpui 壳（位置不变，发布链路零改动）
-├── src/                       #   ├ main.rs + ui/（gpui 专有）
-├── crates/clippi-core/        # 共享 crate（新）：UI 无关逻辑，两个壳共用
+├── Cargo.toml                 # 根虚拟 workspace：仅管理 crates/*（clippi-core）
+├── crates/clippi-core/        # 共享 crate：UI 无关逻辑，两个壳共用
 │   └── src/{core,platform,services,state}/
-└── apps/desktop-rune/         # rune 壳（新，独立 workspace）
+├── apps/desktop-gpui/         # gpui 壳（发布主链路，独立 workspace）
+│   ├── Cargo.toml / Cargo.lock / rust-toolchain.toml
+│   ├── src/                   # main.rs + ui/
+│   └── installer.nsi
+└── apps/desktop-rune/         # rune 壳（独立 workspace）
     ├── Cargo.toml / rust-toolchain.toml / .cargo/config.toml
     ├── src/
     │   ├── main.rs            # bin：窗口装配、托盘、单实例、启动顺序

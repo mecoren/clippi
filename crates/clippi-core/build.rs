@@ -5,13 +5,13 @@
 //! 的 build.rs 注入的值在这里读不到。
 //!
 //! - `CLIPPI_CHANNEL`：发布渠道（`release` / `dev`），规则见 [`embed_channel`]；
-//! - `CLIPPI_APP_VERSION` / `CLIPPI_APP_REPOSITORY`：仓库根 `Cargo.toml` 的
-//!   `[package]`。版本号只在根 `Cargo.toml` 写一处，见 [`embed_app_identity`]。
+//! - `CLIPPI_APP_VERSION` / `CLIPPI_APP_REPOSITORY`：gpui 壳 `apps/desktop-gpui/Cargo.toml`
+//!   的 `[package]`。版本号只在那里写一处，见 [`embed_app_identity`]。
 
 fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../../Cargo.toml");
+    println!("cargo:rerun-if-changed=../../apps/desktop-gpui/Cargo.toml");
     embed_channel();
     embed_app_identity();
     embed_windows_manifest();
@@ -55,18 +55,19 @@ fn embed_channel() {
     );
 }
 
-/// Embed the app's version and repository URL, read from the workspace root manifest.
+/// Embed the app's version and repository URL, read from the gpui shell manifest.
 ///
 /// `env!("CARGO_PKG_VERSION")` inside this crate would resolve to *this crate's*
 /// version, not the app's. The update checker, the config snapshot's `app_version`,
-/// the User-Agent and the tray label all need the app's version, so the root
-/// `[package]` table stays the single source of truth and is parsed here instead of
-/// being copied into a second `version = "…"` that a release could forget to bump.
+/// the User-Agent and the tray label all need the app's version, so the gpui
+/// shell's `[package]` table stays the single source of truth and is parsed here
+/// instead of being copied into a second `version = "…"` that a release could
+/// forget to bump.
 fn embed_app_identity() {
     let manifest = std::path::Path::new(
         &std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
     )
-    .join("../../Cargo.toml");
+    .join("../../apps/desktop-gpui/Cargo.toml");
     let text = std::fs::read_to_string(&manifest)
         .unwrap_or_else(|error| panic!("read {}: {error}", manifest.display()));
     let root: toml::Value = text
@@ -74,12 +75,12 @@ fn embed_app_identity() {
         .unwrap_or_else(|error| panic!("parse {}: {error}", manifest.display()));
     let package = root
         .get("package")
-        .expect("the workspace root manifest has a [package] table");
+        .expect("the gpui shell manifest has a [package] table");
     let string = |key: &str| {
         package
             .get(key)
             .and_then(toml::Value::as_str)
-            .unwrap_or_else(|| panic!("the workspace root manifest has no package.{key}"))
+            .unwrap_or_else(|| panic!("the gpui shell manifest has no package.{key}"))
             .to_string()
     };
     println!("cargo:rustc-env=CLIPPI_APP_VERSION={}", string("version"));

@@ -62,7 +62,7 @@ fn titlebar_logo_image() -> Arc<Image> {
     LOGO.get_or_init(|| {
         Arc::new(Image::from_bytes(
             ImageFormat::Png,
-            include_bytes!("../../assets/LOGO_notext.png").to_vec(),
+            include_bytes!("../../../../assets/LOGO_notext.png").to_vec(),
         ))
     })
     .clone()

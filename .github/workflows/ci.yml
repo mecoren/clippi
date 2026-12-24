@@ -1,5 +1,10 @@
 # Validation gate for this fork's main branch (`wait`).
 #
+# Two workspaces are gated separately:
+#   - root workspace: only `crates/clippi-core` (shared, UI-agnostic logic)
+#   - `apps/desktop-gpui`: the gpui shell, an independent Cargo workspace
+#     (orbit-style apps/ layout) with its own Cargo.lock and toolchain pin.
+#
 # Upstream's workflows cannot cover this repository: `wait` is a branch upstream
 # does not have, and `release.yml` only triggers on `v*` tags, so a push to
 # `wait` would otherwise land unverified. The steps mirror section 8 of
@@ -34,9 +39,8 @@ env:
 
 jobs:
   check:
-    # Windows is the primary platform (AGENTS.md 6.6). The gpui-pre dependency
-    # has no backend with default features off and the project does not support
-    # Linux, so Linux runners cannot build this crate at all. macOS-only files
+    # Root workspace: shared crate `crates/clippi-core` only.
+    # Windows is the primary platform (AGENTS.md 6.6); macOS-only files
     # (`*_macos.rs`, `src/platform/ocr_helper.m`) are therefore not covered by
     # this job; add a `macos-15` job when that becomes worth the runner minutes.
     runs-on: windows-latest
@@ -62,6 +66,35 @@ jobs:
 
       # `-D warnings` is the only way to enforce AGENTS.md section 8's "no new
       # warnings": the tree is warning-free today, so anything reported is new.
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+  gpui:
+    # gpui shell (`apps/desktop-gpui`), an independent Cargo workspace. Same
+    # fmt / clippy / test gate as the root workspace, run from the app dir.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Pin Rust toolchain
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.96.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 

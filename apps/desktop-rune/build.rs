@@ -1,7 +1,8 @@
 //! `clippi-rune` 的构建脚本：应用版本、构建身份与 Windows 清单。
 //!
-//! - `CLIPPI_APP_VERSION`：解析仓库根 `Cargo.toml` 的 `[package] version`（版本号单一真值；
-//!   依赖 crate `clippi-core` 的版本号是 0.0.0，不能用 `env!("CARGO_PKG_VERSION")` 当应用版本）。
+//! - `CLIPPI_APP_VERSION`：解析 gpui 壳 `apps/desktop-gpui/Cargo.toml` 的 `[package] version`
+//!   （版本号单一真值；依赖 crate `clippi-core` 的版本号是 0.0.0，不能用
+//!   `env!("CARGO_PKG_VERSION")` 当应用版本）。
 //! - `CLIPPI_RUNE_BUILD_ID` / `CLIPPI_RUNE_BUILD_EPOCH`：`startup: clippi-rune …` 日志把运行中的
 //!   二进制绑定到确切的源码状态与构建时刻。
 //! - Windows 清单：Common Controls v6（`clippi-core` 平台代码依赖）+ PerMonitorV2 感知。
@@ -22,12 +23,12 @@ fn main() {
     embed_manifest();
 }
 
-/// Embed the app version from the workspace root manifest (`[package] version`).
+/// Embed the app version from the gpui shell manifest (`[package] version`).
 fn embed_app_version() {
     let manifest = std::path::Path::new(
         &std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
     )
-    .join("../../Cargo.toml");
+    .join("../desktop-gpui/Cargo.toml");
     println!("cargo:rerun-if-changed={}", manifest.display());
     let text = std::fs::read_to_string(&manifest)
         .unwrap_or_else(|error| panic!("read {}: {error}", manifest.display()));
@@ -38,7 +39,7 @@ fn embed_app_version() {
         .get("package")
         .and_then(|package| package.get("version"))
         .and_then(toml::Value::as_str)
-        .expect("the workspace root manifest has package.version");
+        .expect("the gpui shell manifest has package.version");
     println!("cargo:rustc-env=CLIPPI_APP_VERSION={version}");
 }
 

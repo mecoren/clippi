@@ -45,7 +45,7 @@ Install [Rust](https://www.rust-lang.org/tools/install) and your platform's buil
 
 ```bash
 git clone https://github.com/Ruszero01/clippi.git
-cd clippi
+cd clippi/apps/desktop-gpui
 cargo run --release
 ```
 

@@ -10,7 +10,7 @@ use gpui::{px, relative, DefiniteLength, Hsla, Pixels, Rgba};
 pub fn design() -> &'static serde_json::Value {
     static DESIGN: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
     DESIGN.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../assets/theme.json")).expect("theme.json")
+        serde_json::from_str(include_str!("../../../../../assets/theme.json")).expect("theme.json")
     })
 }
 

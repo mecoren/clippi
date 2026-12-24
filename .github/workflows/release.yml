@@ -81,9 +81,9 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)"
+            VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' apps/desktop-gpui/Cargo.toml | head -n1)"
             if [ -z "$VERSION" ]; then
-              echo "Cannot read the package version from Cargo.toml" >&2
+              echo "Cannot read the package version from apps/desktop-gpui/Cargo.toml" >&2
               exit 1
             fi
             TAG="v${VERSION}"
@@ -133,17 +133,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)"
+          VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' apps/desktop-gpui/Cargo.toml | head -n1)"
           if [ -z "$VERSION" ]; then
-            echo "::error::Cannot read the package version from Cargo.toml"
+            echo "::error::Cannot read the package version from apps/desktop-gpui/Cargo.toml"
             exit 1
           fi
 
           # `[package.metadata.bundle] version` is a second copy that must move
           # with the crate version; drift ships a wrong app bundle version.
-          BUNDLE_VERSION="$(awk '/^\[package\.metadata\.bundle\]/{f=1; next} /^\[/{f=0} f && /^version = /{gsub(/[",]/, ""); print $3; exit}' Cargo.toml)"
+          BUNDLE_VERSION="$(awk '/^\[package\.metadata\.bundle\]/{f=1; next} /^\[/{f=0} f && /^version = /{gsub(/[",]/, ""); print $3; exit}' apps/desktop-gpui/Cargo.toml)"
           if [ -n "$BUNDLE_VERSION" ] && [ "$BUNDLE_VERSION" != "$VERSION" ]; then
-            echo "::error::Cargo.toml [package] version ${VERSION} != [package.metadata.bundle] version ${BUNDLE_VERSION}"
+            echo "::error::apps/desktop-gpui/Cargo.toml [package] version ${VERSION} != [package.metadata.bundle] version ${BUNDLE_VERSION}"
             exit 1
           fi
 
@@ -233,7 +233,7 @@ jobs:
         run: |
           VERSION="${{ needs.plan.outputs.tag }}"
           VERSION="${VERSION#v}"
-          BIN="target/x86_64-pc-windows-msvc/dist/clippi.exe"
+          BIN="apps/desktop-gpui/target/x86_64-pc-windows-msvc/dist/clippi.exe"
           STAGING="target/nsis-staging"
           mkdir -p "$STAGING"
           cp "$BIN" "$STAGING/"
@@ -242,7 +242,7 @@ jobs:
           # Convert to Windows-style path for makensis
           STAGING_WIN="$(cygpath -w "$PWD/$STAGING")"
           # //D prevents Git Bash from mangling /D into a drive-relative path
-          "C:/Program Files (x86)/NSIS/makensis.exe" //INPUTCHARSET UTF8 //DVERSION="$VERSION" "//DSTAGING=$STAGING_WIN" installer.nsi
+          "C:/Program Files (x86)/NSIS/makensis.exe" //INPUTCHARSET UTF8 //DVERSION="$VERSION" "//DSTAGING=$STAGING_WIN" apps/desktop-gpui/installer.nsi
           # Copy output to distrib for upload
           mkdir -p target/distrib
           cp "$STAGING"/Clippi_*_x64-setup.exe target/distrib/
@@ -254,8 +254,8 @@ jobs:
           # Extract architecture label from target triple (e.g. aarch64-apple-darwin → aarch64)
           TARGET="${{ matrix.targets[0] }}"
           ARCH="${TARGET%%-*}"
-          VERSION="$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "clippi") | .version')"
-          BIN_PATH="target/${TARGET}/dist/clippi"
+          VERSION="$(cargo metadata --no-deps --format-version=1 --manifest-path apps/desktop-gpui/Cargo.toml | jq -r '.packages[] | select(.name == "clippi") | .version')"
+          BIN_PATH="apps/desktop-gpui/target/${TARGET}/dist/clippi"
           APP_DIR="target/Clippi.app"
           mkdir -p "$APP_DIR/Contents/MacOS"
           mkdir -p "$APP_DIR/Contents/Resources"

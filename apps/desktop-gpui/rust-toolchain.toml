@@ -1,0 +1,6 @@
+[toolchain]
+# gpui 壳与仓库根 CI 门禁同为 1.96.0（见 .github/workflows/ci.yml）；
+# 与 apps/desktop-rune（1.99.1）彼此独立。
+channel = "1.96.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

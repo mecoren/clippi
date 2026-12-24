@@ -6,10 +6,10 @@ fn main() {
     // `build=<sha>-dirty` and `built=<time>` in the startup log always describe
     // the binary that is actually running.
     println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed=crates/clippi-core/src");
+    println!("cargo:rerun-if-changed=../../crates/clippi-core/src");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
-    for git_file in [".git/HEAD", ".git/index"] {
+    for git_file in ["../../.git/HEAD", "../../.git/index"] {
         if std::path::Path::new(git_file).exists() {
             println!("cargo:rerun-if-changed={git_file}");
         }
@@ -28,7 +28,7 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/STACK:33554432");
 
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("assets/LOGO_notext.ico");
+        res.set_icon("../../assets/LOGO_notext.ico");
         res.set("FileDescription", "Clippi");
         res.set("ProductName", "Clippi");
         res.set("OriginalFilename", "clippi.exe");
