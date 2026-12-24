@@ -642,6 +642,8 @@ fn list_area(p: Palette, s: f32, load_error: Option<String>) -> impl IntoElement
     }
     list(store::item_count, card_row)
         .keys(|| store::read(|rt| rt.item_ids()))
+        .on_load_more(store::load_more_items)
+        .load_more_threshold(3.0)
         .estimated_item_size(px(116.0 * s))
         .flex_1()
         .w_full()

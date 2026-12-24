@@ -669,6 +669,14 @@ pub fn item_count() -> usize {
     with_app(|app| app.items.len()).unwrap_or(0)
 }
 
+/// 接近列表底部时翻倍已加载页宽并重读（核心增量分页）。
+pub fn load_more_items() {
+    let grown = app_update(|app| app.grow_loaded_page()).unwrap_or(false);
+    if grown {
+        update(|rt| rt.sync_selection());
+    }
+}
+
 pub fn total_count() -> u32 {
     with_app(|app| app.total_item_count).unwrap_or(0)
 }
