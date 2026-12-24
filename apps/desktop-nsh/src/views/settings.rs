@@ -1332,6 +1332,7 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
     let fav = store::with_settings(|settings| settings.sync_favorites_only);
     let images = store::with_settings(|settings| settings.sync_include_images);
     let backends = store::with_settings(|settings| settings.sync_backends.clone());
+    let statuses = store::with_app(|app| app.sync.backends.clone()).unwrap_or_default();
     let mut backend_rows: Vec<AnyElement> = Vec::new();
     if backends.is_empty() {
         backend_rows.push(
@@ -1345,29 +1346,164 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
             .into_element(),
         );
     } else {
-        for backend in backends {
+        for (index, backend) in backends.iter().enumerate() {
+            let status = statuses
+                .iter()
+                .find(|status| status.config.id == backend.id)
+                .cloned();
+            let syncing = status.as_ref().is_some_and(|status| status.syncing);
+            let status_text = if syncing {
+                I18nKey::SyncSyncing.text().to_owned()
+            } else {
+                match status.as_ref().map(|status| status.status.as_str()) {
+                    Some("online") => I18nKey::SyncStatusOnline.text().to_owned(),
+                    Some("error") => I18nKey::SyncStatusError.text().to_owned(),
+                    _ => I18nKey::SyncStatusOffline.text().to_owned(),
+                }
+            };
+            let status_color = if syncing {
+                p.accent
+            } else {
+                match status.as_ref().map(|status| status.status.as_str()) {
+                    Some("online") => p.ok,
+                    Some("error") => p.danger,
+                    _ => p.ink_3,
+                }
+            };
+            let last_sync = if backend.last_sync_at.is_empty() {
+                I18nKey::SyncNeverSynced.text().to_owned()
+            } else {
+                clippi_core::services::gpui_sync::format_last_sync(&backend.last_sync_at)
+            };
+            let location = if backend.backend_type == "webdav" {
+                backend.webdav_url.clone()
+            } else {
+                backend.folder_path.clone()
+            };
+            let id_toggle = backend.id.clone();
+            let id_sync = backend.id.clone();
+            let id_edit = backend.id.clone();
+            let id_delete = backend.id.clone();
+            let enabled_now = backend.enabled;
             backend_rows.push(
-                row(
-                    p,
-                    s,
-                    &backend.name,
-                    Some(if backend.backend_type == "webdav" {
-                        backend.webdav_url.as_str()
-                    } else {
-                        backend.folder_path.as_str()
-                    }),
-                    text(if backend.enabled {
-                        I18nKey::ToggleOn.text()
-                    } else {
-                        I18nKey::ToggleOff.text()
-                    })
-                    .text_size(px(11.0 * s))
-                    .text_color(if backend.enabled { p.ok } else { p.ink_3 }),
-                )
-                .into_element(),
+                view()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0 * s))
+                    .px(px(space::LG * s))
+                    .py(px(space::MD * s))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .test_id(&format!("backend-card-{index}"))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0 * s))
+                            .child(
+                                text(backend.name.clone())
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(12.5 * s))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.ink)
+                                    .number_of_lines(1),
+                            )
+                            .child(
+                                text(status_text)
+                                    .text_size(px(10.5 * s))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(status_color),
+                            )
+                            .child(text(last_sync).text_size(px(10.0 * s)).text_color(p.ink_3)),
+                    )
+                    .child(
+                        text(location)
+                            .text_size(px(10.5 * s))
+                            .text_color(p.ink_3)
+                            .number_of_lines(1),
+                    )
+                    .when(
+                        status
+                            .as_ref()
+                            .is_some_and(|status| !status.status_message.is_empty()),
+                        |card| {
+                            let message = status
+                                .as_ref()
+                                .map(|status| status.status_message.clone())
+                                .unwrap_or_default();
+                            card.child(
+                                text(message)
+                                    .text_size(px(10.0 * s))
+                                    .text_color(p.danger)
+                                    .number_of_lines(2),
+                            )
+                        },
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0 * s))
+                            .child(ui::chip_with_id(
+                                p,
+                                s,
+                                &format!("backend-toggle-{index}"),
+                                if enabled_now {
+                                    I18nKey::ToggleOn.text().to_owned()
+                                } else {
+                                    I18nKey::ToggleOff.text().to_owned()
+                                },
+                                enabled_now,
+                                move || store::toggle_backend_enabled(&id_toggle),
+                            ))
+                            .child(ui::chip_with_id(
+                                p,
+                                s,
+                                &format!("backend-sync-{index}"),
+                                I18nKey::SyncNow.text().to_owned(),
+                                false,
+                                move || store::sync_backend_now(Some(id_sync.clone())),
+                            ))
+                            .child(ui::chip_with_id(
+                                p,
+                                s,
+                                &format!("backend-edit-{index}"),
+                                I18nKey::BackendTooltipEdit.text().to_owned(),
+                                false,
+                                move || store::open_backend_edit(&id_edit),
+                            ))
+                            .child(ui::chip_with_id(
+                                p,
+                                s,
+                                &format!("backend-delete-{index}"),
+                                I18nKey::BackendTooltipDelete.text().to_owned(),
+                                false,
+                                move || store::delete_backend(&id_delete),
+                            )),
+                    )
+                    .into_element(),
             );
         }
     }
+    let add_row = row(
+        p,
+        s,
+        I18nKey::GroupBackends.text(),
+        Some(I18nKey::SyncNeverSynced.text()),
+        ui::chip_with_id(
+            p,
+            s,
+            "backend-add",
+            I18nKey::SyncAddBackend.text().to_owned(),
+            true,
+            store::open_backend_add,
+        ),
+    );
+    let mut backend_group_rows = vec![add_row.into_element()];
+    backend_group_rows.extend(backend_rows);
     view()
         .flex()
         .flex_col()
@@ -1384,7 +1520,9 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
                     Some(I18nKey::DescSyncAuto.text()),
                     enabled,
                     move || {
-                        store::save_settings(|settings| settings.sync_enabled = !enabled);
+                        store::save_sync_settings(|settings| {
+                            settings.sync_enabled = !enabled;
+                        });
                     },
                 )
                 .into_element(),
@@ -1395,8 +1533,25 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
                     Some(I18nKey::DescSyncAuto.text()),
                     auto,
                     move || {
-                        store::save_settings(|settings| settings.sync_auto_enabled = !auto);
+                        store::save_sync_settings(|settings| {
+                            settings.sync_auto_enabled = !auto;
+                        });
                     },
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::GroupSyncMaster.text(),
+                    None,
+                    ui::chip_with_id(
+                        p,
+                        s,
+                        "sync-now-all",
+                        I18nKey::SyncNow.text().to_owned(),
+                        false,
+                        || store::sync_backend_now(None),
+                    ),
                 )
                 .into_element(),
             ],
@@ -1413,7 +1568,9 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
                     Some(I18nKey::DescSyncFavorites.text()),
                     fav,
                     move || {
-                        store::save_settings(|settings| settings.sync_favorites_only = !fav);
+                        store::save_sync_settings(|settings| {
+                            settings.sync_favorites_only = !fav;
+                        });
                     },
                 )
                 .into_element(),
@@ -1424,13 +1581,20 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
                     Some(I18nKey::DescSyncIncludeImages.text()),
                     images,
                     move || {
-                        store::save_settings(|settings| settings.sync_include_images = !images);
+                        store::save_sync_settings(|settings| {
+                            settings.sync_include_images = !images;
+                        });
                     },
                 )
                 .into_element(),
             ],
         ))
-        .child(group(p, s, I18nKey::GroupBackends.text(), backend_rows))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupBackends.text(),
+            backend_group_rows,
+        ))
 }
 
 fn version_tab(p: Palette, s: f32) -> impl IntoElement {

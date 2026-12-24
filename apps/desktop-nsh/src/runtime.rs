@@ -381,6 +381,32 @@ fn toggle_main() {
     }
 }
 
+/// 后端配置变化后重建同步服务的路由表（不触发同步）。
+pub fn reload_sync_service() {
+    let settings = store::with_settings(|settings| settings.clone());
+    SERVICES.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(services) = guard.as_mut() {
+            services.sync.reload_from_settings(&settings);
+        }
+    });
+}
+
+/// 立即同步单个或全部已启用后端；服务未启动时返回 false。
+pub fn trigger_sync(backend_id: Option<&str>) -> bool {
+    SERVICES.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(services) = guard.as_mut() else {
+            return false;
+        };
+        match backend_id {
+            Some(id) => services.sync.trigger_backend_sync(id),
+            None => services.sync.trigger_pull_all(),
+        }
+        true
+    })
+}
+
 /// 应用剪贴板应用黑名单；热键黑名单由轮询按前台应用即时切换注册。
 pub fn apply_blacklists() {
     let clipboard_blacklist =
@@ -780,6 +806,7 @@ fn tick() {
     if store::app_update(|app| app.poll_external_editor_edits()).unwrap_or(false) {
         dirty = true;
     }
+    store::poll_backend_test();
     let alt_enabled = store::with_settings(|settings| settings.alt_shortcuts_enabled);
     let alt_down = alt_enabled && clippi_core::platform::hotkey::alt_is_down();
     if store::read(|rt| rt.alt_pressed) != alt_down {

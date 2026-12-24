@@ -1,3 +1,4 @@
+pub mod backend_editor;
 pub mod dialogs;
 pub mod edit;
 pub mod emoji;

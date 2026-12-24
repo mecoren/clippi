@@ -8,7 +8,7 @@
 | Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
 | `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
 | `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
-| `apps/desktop-nsh`: `cargo test` | 通过：18 条 Headless 流程 + 12 条单测（见下） |
+| `apps/desktop-nsh`: `cargo test` | 通过：19 条 Headless 流程 + 12 条单测（见下） |
 | 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
 | `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
 
@@ -32,6 +32,7 @@
 16. `settings_general_shows_window_and_startup_controls` — 设置页通用/快捷键标签展示开机自启、主题色、窗口位置、任务栏与快捷窗口同步筛选控件。
 17. `settings_dialogs_open_and_close` — 字体选择（搜索 Segoe UI、应用、恢复系统默认）、隐私类型、剪贴板/快捷键黑名单浮层开关与 Esc 关闭。
 18. `settings_hotkey_recording_controls_render` — 快捷键页三处录制控件与最近十项列表渲染，无头环境点击录制给出监听不可用提示。
+19. `sync_backend_crud_test_and_actions` — 同步后端新增（本地文件夹测试/保存）、编辑改名、启停、立即同步、WebDAV URL 校验与取消、删除。
 
 单测（12 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名；HTML 往返缓存与文本段回填、无缓存切入 HTML 保留缓冲、Markdown 预览行解析、HTML 可见文本预览；窗口定位（居中/跟随鼠标/记住位置/副屏负坐标/边缘钳制）。
 

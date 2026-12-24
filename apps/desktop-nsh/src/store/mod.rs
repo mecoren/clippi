@@ -23,6 +23,41 @@ thread_local! {
     static EDIT_FIND: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
     static MENU_OPENED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
     static FONT_FAMILIES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static BACKEND_FORM: RefCell<BackendForm> = const { RefCell::new(BackendForm::new()) };
+}
+
+static BACKEND_TEST_RESULT: std::sync::Mutex<Option<Result<(), String>>> =
+    std::sync::Mutex::new(None);
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct BackendForm {
+    pub name: String,
+    pub folder_path: String,
+    pub root_url: String,
+    pub webdav_path: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl BackendForm {
+    const fn new() -> Self {
+        Self {
+            name: String::new(),
+            folder_path: String::new(),
+            root_url: String::new(),
+            webdav_path: String::new(),
+            username: String::new(),
+            password: String::new(),
+        }
+    }
+}
+
+pub fn backend_form() -> BackendForm {
+    BACKEND_FORM.with(|form| form.borrow().clone())
+}
+
+pub fn update_backend_form(change: impl FnOnce(&mut BackendForm)) {
+    BACKEND_FORM.with(|form| change(&mut form.borrow_mut()));
 }
 
 /// 系统字体族列表（首次枚举后缓存）。
@@ -202,6 +237,14 @@ pub struct ItemContext {
     pub transfer_enabled: bool,
 }
 
+#[derive(Clone)]
+pub struct BackendEditor {
+    pub edit_id: Option<String>,
+    pub backend_type: String,
+    pub test_pending: bool,
+    pub test_result: Option<Result<(), String>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BlacklistKind {
     Clipboard,
@@ -237,6 +280,7 @@ pub struct Runtime {
     pub privacy_dialog_open: bool,
     pub app_list_dialog: Option<BlacklistKind>,
     pub font_picker_open: bool,
+    pub backend_editor: Option<BackendEditor>,
     pub alt_pressed: bool,
 }
 
@@ -269,6 +313,7 @@ impl Default for Runtime {
             privacy_dialog_open: false,
             app_list_dialog: None,
             font_picker_open: false,
+            backend_editor: None,
             alt_pressed: false,
         };
         ensure_app();
@@ -532,6 +577,7 @@ pub fn set_route(route: Route) {
         rt.privacy_dialog_open = false;
         rt.app_list_dialog = None;
         rt.font_picker_open = false;
+        rt.backend_editor = None;
     });
     sync_route(route);
 }
@@ -550,6 +596,7 @@ pub fn open_settings(tab: usize) {
         rt.privacy_dialog_open = false;
         rt.app_list_dialog = None;
         rt.font_picker_open = false;
+        rt.backend_editor = None;
     });
     sync_route(Route::Settings);
 }
@@ -2019,6 +2066,7 @@ pub fn set_settings_tab(tab: usize) {
         rt.privacy_dialog_open = false;
         rt.app_list_dialog = None;
         rt.font_picker_open = false;
+        rt.backend_editor = None;
     });
 }
 
@@ -2230,6 +2278,320 @@ pub fn set_auto_start_enabled(enabled: bool) {
             );
         }
     }
+}
+
+// ── 同步后端 ──────────────────────────────────────────────────────────────
+
+pub fn open_backend_add() {
+    BACKEND_FORM.with(|form| *form.borrow_mut() = BackendForm::default());
+    update(|rt| {
+        rt.backend_editor = Some(BackendEditor {
+            edit_id: None,
+            backend_type: String::new(),
+            test_pending: false,
+            test_result: None,
+        });
+        rt.privacy_dialog_open = false;
+        rt.app_list_dialog = None;
+        rt.font_picker_open = false;
+    });
+}
+
+pub fn open_backend_edit(id: &str) {
+    let config = with_settings(|settings| {
+        settings
+            .sync_backends
+            .iter()
+            .find(|config| config.id == id)
+            .cloned()
+    });
+    let Some(config) = config else {
+        return;
+    };
+    let root_url = if config.webdav_root_url.trim().is_empty() {
+        config.webdav_url.clone()
+    } else {
+        config.webdav_root_url.clone()
+    };
+    BACKEND_FORM.with(|form| {
+        *form.borrow_mut() = BackendForm {
+            name: config.name.clone(),
+            folder_path: config.folder_path.clone(),
+            root_url,
+            webdav_path: config.webdav_path.clone(),
+            username: config.webdav_username.clone(),
+            password: config.webdav_password.clone(),
+        };
+    });
+    update(|rt| {
+        rt.backend_editor = Some(BackendEditor {
+            edit_id: Some(config.id.clone()),
+            backend_type: config.backend_type.clone(),
+            test_pending: false,
+            test_result: None,
+        });
+        rt.privacy_dialog_open = false;
+        rt.app_list_dialog = None;
+        rt.font_picker_open = false;
+    });
+}
+
+pub fn close_backend_editor() {
+    update(|rt| rt.backend_editor = None);
+}
+
+pub fn choose_backend_type(kind: &'static str) {
+    update(|rt| {
+        if let Some(editor) = rt.backend_editor.as_mut() {
+            editor.backend_type = kind.to_owned();
+            editor.test_pending = false;
+            editor.test_result = None;
+        }
+    });
+}
+
+pub fn test_backend_connection() {
+    let Some(editor) = read(|rt| rt.backend_editor.clone()) else {
+        return;
+    };
+    if editor.test_pending {
+        return;
+    }
+    let form = backend_form();
+    if let Ok(mut slot) = BACKEND_TEST_RESULT.lock() {
+        *slot = None;
+    }
+    if editor.backend_type != "webdav" {
+        let result = local_folder_test_result(&form.folder_path);
+        update(|rt| {
+            if let Some(editor) = rt.backend_editor.as_mut() {
+                editor.test_pending = false;
+                editor.test_result = Some(result);
+            }
+        });
+        return;
+    }
+    update(|rt| {
+        if let Some(editor) = rt.backend_editor.as_mut() {
+            editor.test_pending = true;
+            editor.test_result = None;
+        }
+    });
+    std::thread::spawn(move || {
+        let url =
+            clippi_core::core::settings::compose_webdav_url(&form.root_url, &form.webdav_path);
+        let result = if url.trim().is_empty() {
+            Err(clippi_core::core::i18n_keys::I18nKey::BackendUrlRequired
+                .text()
+                .to_owned())
+        } else if clippi_core::services::gpui_sync::test_webdav_connection(
+            &url,
+            &form.username,
+            &form.password,
+        ) {
+            Ok(())
+        } else {
+            Err(clippi_core::core::i18n_keys::I18nKey::BackendTestFail
+                .text()
+                .to_owned())
+        };
+        if let Ok(mut slot) = BACKEND_TEST_RESULT.lock() {
+            *slot = Some(result);
+        }
+    });
+}
+
+fn local_folder_test_result(path: &str) -> Result<(), String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(clippi_core::core::i18n_keys::I18nKey::BackendTestFail
+            .text()
+            .to_owned());
+    }
+    match std::fs::create_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            log::warn!("backend folder test failed: {error}");
+            Err(clippi_core::core::i18n_keys::I18nKey::BackendTestFail
+                .text()
+                .to_owned())
+        }
+    }
+}
+
+/// 主循环轮询后台 WebDAV 测试结果。
+pub fn poll_backend_test() {
+    if read(|rt| rt.backend_editor.is_none()) {
+        return;
+    }
+    let result = BACKEND_TEST_RESULT
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some(result) = result {
+        update(|rt| {
+            if let Some(editor) = rt.backend_editor.as_mut() {
+                editor.test_pending = false;
+                editor.test_result = Some(result);
+            }
+        });
+    }
+}
+
+pub fn save_backend_from_form() {
+    let Some(editor) = read(|rt| rt.backend_editor.clone()) else {
+        return;
+    };
+    let form = backend_form();
+    let name = form.name.trim().to_owned();
+    if name.is_empty() {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::BackendNameRequired.text());
+        return;
+    }
+    let backend_type = editor.backend_type.clone();
+    if backend_type == "webdav" && form.root_url.trim().is_empty() {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::BackendUrlRequired.text());
+        return;
+    }
+    let url = clippi_core::core::settings::compose_webdav_url(&form.root_url, &form.webdav_path);
+    app_update(|app| {
+        if let Some(edit_id) = &editor.edit_id {
+            if let Some(config) = app
+                .settings
+                .sync_backends
+                .iter_mut()
+                .find(|config| &config.id == edit_id)
+            {
+                config.name = name.clone();
+                if backend_type == "webdav" {
+                    config.webdav_url = url.clone();
+                    config.webdav_root_url = form.root_url.trim().trim_end_matches('/').to_owned();
+                    config.webdav_path = form.webdav_path.trim().trim_matches('/').to_owned();
+                    config.webdav_username = form.username.clone();
+                    if !form.password.is_empty() {
+                        config.webdav_password = form.password.clone();
+                    }
+                } else {
+                    config.folder_path = form.folder_path.trim().to_owned();
+                }
+            }
+        } else {
+            let (interval, device_name) = if backend_type == "webdav" {
+                (
+                    600,
+                    clippi_core::services::backends::local_folder::hostname(),
+                )
+            } else {
+                (60, String::new())
+            };
+            app.settings
+                .sync_backends
+                .push(clippi_core::core::settings::BackendConfig {
+                    id: clippi_core::core::settings::generate_id(),
+                    enabled: true,
+                    backend_type: backend_type.clone(),
+                    name: name.clone(),
+                    folder_path: if backend_type == "webdav" {
+                        String::new()
+                    } else {
+                        form.folder_path.trim().to_owned()
+                    },
+                    device_name,
+                    last_sync_at: String::new(),
+                    last_item_count: 0,
+                    last_tag_count: 0,
+                    sync_interval_secs: Some(interval),
+                    webdav_url: if backend_type == "webdav" {
+                        url.clone()
+                    } else {
+                        String::new()
+                    },
+                    webdav_root_url: if backend_type == "webdav" {
+                        form.root_url.trim().trim_end_matches('/').to_owned()
+                    } else {
+                        String::new()
+                    },
+                    webdav_path: if backend_type == "webdav" {
+                        form.webdav_path.trim().trim_matches('/').to_owned()
+                    } else {
+                        String::new()
+                    },
+                    webdav_username: if backend_type == "webdav" {
+                        form.username.clone()
+                    } else {
+                        String::new()
+                    },
+                    webdav_password: if backend_type == "webdav" {
+                        form.password.clone()
+                    } else {
+                        String::new()
+                    },
+                });
+        }
+        app.settings.save();
+        app.sync = clippi_core::state::sync::SyncState::from_settings(&app.settings);
+    });
+    crate::runtime::reload_sync_service();
+    update(|rt| {
+        rt.backend_editor = None;
+        rt.sync_selection();
+    });
+}
+
+pub fn toggle_backend_enabled(id: &str) {
+    app_update(|app| {
+        if let Some(config) = app
+            .settings
+            .sync_backends
+            .iter_mut()
+            .find(|config| config.id == id)
+        {
+            config.enabled = !config.enabled;
+        }
+        app.settings.save();
+        app.sync = clippi_core::state::sync::SyncState::from_settings(&app.settings);
+    });
+    crate::runtime::reload_sync_service();
+    notify();
+}
+
+pub fn delete_backend(id: &str) {
+    app_update(|app| {
+        app.settings.sync_backends.retain(|config| config.id != id);
+        app.settings.save();
+        app.sync = clippi_core::state::sync::SyncState::from_settings(&app.settings);
+    });
+    crate::runtime::reload_sync_service();
+    update(|rt| {
+        if rt
+            .backend_editor
+            .as_ref()
+            .is_some_and(|editor| editor.edit_id.as_deref() == Some(id))
+        {
+            rt.backend_editor = None;
+        }
+        rt.sync_selection();
+    });
+}
+
+pub fn sync_backend_now(id: Option<String>) {
+    if !crate::runtime::trigger_sync(id.as_deref()) {
+        log::warn!("sync service unavailable; sync request ignored");
+    }
+    notify();
+}
+
+pub fn save_sync_settings<F: FnOnce(&mut AppSettings)>(change: F) {
+    app_update(|app| {
+        change(&mut app.settings);
+        app.settings.save();
+        app.sync.auto_enabled = app.settings.sync_auto_enabled;
+        app.sync.favorites_only = app.settings.sync_favorites_only;
+        app.sync.include_images = app.settings.sync_include_images;
+        app.sync.compress_images = app.settings.sync_compress_images;
+    });
+    crate::runtime::reload_sync_service();
+    notify();
 }
 
 // ── 传输站 ────────────────────────────────────────────────────────────────

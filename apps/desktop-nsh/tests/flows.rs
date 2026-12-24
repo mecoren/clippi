@@ -274,6 +274,51 @@ fn settings_hotkey_recording_controls_render() {
 }
 
 #[test]
+fn sync_backend_crud_test_and_actions() {
+    let (mut app, dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("同步").unwrap();
+    app.wait_for("同步设置").unwrap();
+    app.press("id:backend-add").unwrap();
+    app.wait_for("id:backend-editor").unwrap();
+    app.press("id:backend-type-local").unwrap();
+    app.wait_for("id:backend-name-input").unwrap();
+    app.type_text("id:backend-name-input", "local sync")
+        .unwrap();
+    let folder = dir.path().join("nsh-sync-folder");
+    app.type_text("id:backend-folder-input", &folder.to_string_lossy())
+        .unwrap();
+    app.press("id:backend-test").unwrap();
+    app.wait_for("连接成功").unwrap();
+    app.press("id:backend-save").unwrap();
+    app.wait_for_gone("id:backend-editor", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.wait_for("local sync").unwrap();
+    app.press("id:backend-edit-0").unwrap();
+    app.wait_for("id:backend-editor").unwrap();
+    app.type_text("id:backend-name-input", " edited").unwrap();
+    app.press("id:backend-save").unwrap();
+    app.wait_for("local sync edited").unwrap();
+    app.press("id:backend-toggle-0").unwrap();
+    app.press("id:backend-sync-0").unwrap();
+    app.press("id:backend-add").unwrap();
+    app.wait_for("id:backend-editor").unwrap();
+    app.press("id:backend-type-webdav").unwrap();
+    app.wait_for("id:backend-url-input").unwrap();
+    app.type_text("id:backend-name-input", "dav").unwrap();
+    app.press("id:backend-save").unwrap();
+    app.wait_for("请输入服务器地址").unwrap();
+    app.press("id:backend-cancel").unwrap();
+    app.wait_for_gone("id:backend-editor", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.press("id:backend-delete-0").unwrap();
+    app.wait_for_gone("local sync edited", std::time::Duration::from_secs(3))
+        .unwrap();
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();
