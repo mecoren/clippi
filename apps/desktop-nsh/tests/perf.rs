@@ -25,6 +25,7 @@ fn seed(dir: &std::path::Path, count: usize) -> Duration {
 fn run_fixture(count: usize) {
     let dir = tempfile::tempdir().expect("temp dir");
     paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+    std::fs::write(dir.path().join("clippi.toml"), "language = \"zh_CN\"\n").unwrap();
     let seeded = seed(dir.path(), count);
     let mut config = EngineConfig::new(Root::of::<clippi_nsh::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::UNIX_EPOCH).with_frames();
@@ -95,6 +96,7 @@ fn dpi_matrix_startup() {
     for ratio in [1.0_f32, 1.25, 1.5, 2.0] {
         let dir = tempfile::tempdir().expect("temp dir");
         paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+        std::fs::write(dir.path().join("clippi.toml"), "language = \"zh_CN\"\n").unwrap();
         let mut config = EngineConfig::new(Root::of::<clippi_nsh::App>());
         config.clock = nsh_core::time::Clock::manual(std::time::UNIX_EPOCH).with_frames();
         config.environment.os = nsh_core::platform::Os::Windows;
@@ -114,6 +116,7 @@ fn dpi_matrix_startup() {
 fn memory_release_after_hide() {
     let dir = tempfile::tempdir().expect("temp dir");
     paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+    std::fs::write(dir.path().join("clippi.toml"), "language = \"zh_CN\"\n").unwrap();
     let _seeded = seed(dir.path(), 10_000);
     let mut config = EngineConfig::new(Root::of::<clippi_nsh::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::UNIX_EPOCH).with_frames();

@@ -57,6 +57,7 @@
 - 打包产物（`nsh package --target windows`，`Clippi NSH.exe`）：启动成功，窗口标题 `Clippi`、响应正常；
   隔离数据目录（`CLIPPI_NSH_DATA_DIR`）下成功建库并渲染主窗口。
 - 二次启动打包产物：4 秒内退出，原实例保持 1 个（端口 19877 通知显示主窗口，单实例生效）。
+- 2026-12-25 重新打包（`nsh package --target windows`，EXIT:0：crate 20.5s / runner 11m30s / setup 13.9s）：用隔离数据目录直接启动新 `Clippi NSH.exe`，窗口标题 `Clippi` 且响应正常，生成 `clippi.db`/`clippi.toml`/`images/`；再次启动 3 秒后进程数仍为 1（单实例生效），随后清理进程。
 - 会话处于锁屏时托盘创建可能 `Access denied`：`TrayManager::new` 由 `catch_unwind` 捕获并降级为无托盘；
   此时关闭按钮直接退出应用（`runtime::tray_available()`），避免隐藏后无法唤回。正常解锁桌面应可创建托盘。
 - 启动日志：`cargo run` 由 `boot::init_logging` 写入 `clippi.log`；打包 runner 已由 NSH 设置全局 logger，
@@ -95,4 +96,4 @@ Toast 3 秒自动清除、空闲时不因轮询强制重绘。
 - 全部功能映射项（A–F）已无 ⬜/🟡，逐项见 [`feature-parity.md`](feature-parity.md)。
 - 真实桌面复核项（受限/无头会话无法覆盖）：托盘在正常解锁桌面的创建与交互；快速粘贴窗口的低层键盘钩子与粘贴路径；悬停预览的真实鼠标悬停；卡片拖出到资源管理器/浏览器；Aero Snap/双击最大化拦截；系统文件/目录对话框与致命错误框；Win+V 注册需注销重启；开机自启实际效果；真实网络更新下载/安装。
 - macOS 平台实测未进行（当前仅 Windows 验证环境）；相关 `*_macos.rs` / OCR helper 沿用核心既有实现，未在本机编译运行。
-- 远端 CI：见本轮最终提交后的 Actions 查询结果（`gh` 未登录，使用公开 REST API 查询）。
+- 远端 CI：`gh` 未登录，使用公开 REST API 查询（见文末「远端 CI」）。

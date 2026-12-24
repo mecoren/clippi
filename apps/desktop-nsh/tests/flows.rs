@@ -8,6 +8,11 @@ use std::sync::Mutex;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// 固定界面语言，避免测试断言依赖宿主机系统语言（CI 常为 en-US）。
+fn seed_chinese_config(dir: &std::path::Path) {
+    std::fs::write(dir.join("clippi.toml"), "language = \"zh_CN\"\n").expect("write test config");
+}
+
 fn start() -> (
     Headless,
     tempfile::TempDir,
@@ -18,6 +23,7 @@ fn start() -> (
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = tempfile::tempdir().expect("temp data dir");
     paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+    seed_chinese_config(dir.path());
     // SAFETY: 测试进程串行执行，避免启动真实托盘/剪贴板服务。
     unsafe {
         std::env::set_var("CLIPPI_NSH_HEADLESS", "1");
@@ -38,6 +44,7 @@ fn start_desktop() -> (
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = tempfile::tempdir().expect("temp data dir");
     paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+    seed_chinese_config(dir.path());
     // SAFETY: 测试进程串行执行，避免启动真实托盘/剪贴板服务。
     unsafe {
         std::env::set_var("CLIPPI_NSH_HEADLESS", "1");
