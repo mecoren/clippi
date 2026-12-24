@@ -129,3 +129,18 @@ fn clear_data_dialog_opens_and_cancel_keeps_items() {
     app.wait_for("clear me please").unwrap();
     assert!(app.screen().shows("clear me please"));
 }
+
+#[test]
+fn preview_overlay_opens_and_closes() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "previewable text");
+    app.press("previewable text").unwrap();
+    app.press("⤢").unwrap();
+    app.wait_for("预览").unwrap();
+    assert!(app.screen().shows("previewable text"));
+    app.press("id:关闭").unwrap();
+    app.wait_for_gone("id:关闭", std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(!app.screen().shows("id:关闭"));
+}

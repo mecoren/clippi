@@ -51,6 +51,14 @@ pub fn bind_window(window: WindowRef) {
             .as_ref()
             .is_none_or(|existing| existing.id() != window.id());
         if replace {
+            let close_window = window.clone();
+            window.on_close_press(move |_| {
+                if tray_available() {
+                    close_window.hide();
+                } else {
+                    quit();
+                }
+            });
             *cell.borrow_mut() = Some(window);
         }
     });
