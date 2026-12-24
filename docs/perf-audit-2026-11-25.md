@@ -439,14 +439,15 @@ ORDER BY pinned DESC, updated_at DESC LIMIT 128 OFFSET ?;
 | 7 后台连接 | `Database::open_for_job`：OCR/QR/链接/网页标题/同步/中转站刷新不再重跑迁移链与启动全表图标清理（写锁） | `0885cde` + 本次 |
 | 8 读路径 | `PRAGMA mmap_size = 256MB`：关键字扫描 65–112 ms → 18 ms，不增加 SQLite 页缓存堆 | `0885cde` |
 | 3 列表页载荷 | v13 新增 `list_preview` / `list_preview_len`（写时预览 + 字节长度戳）：列表页 31.5 ms → 8.0 ms；旧行自动回退、无启动回填 | 本次 |
+| 6 每帧渲染（P3） | 卡片派生（`rich_data`/`file_data`/类型/二维码/富文本预览）按内容指纹缓存、胶囊文本宽度整形缓存、列表项改存 `Rc<ClipboardItem>`（行内不再深拷贝载荷）、状态分类改借用（去掉每卡 5 次 `String` clone）、富文本行改用借用渲染 | 本次 |
 | 防止回退 | 新增执行计划测试（聚合必须走索引）+ 预览一致性/过期回退/写路径刷新测试 | `0885cde` + 本次 |
 
 按本次实测，2 万条历史下「每次复制」的主线程成本从 **120–220 ms 降到约 10–20 ms**，「每次唤出」从 70–90 ms 降到约 20–30 ms（其中 13–16 ms 仍是列表页载荷，见下）。
 
 尚未实施（按性价比排序，均需单独评估）：
 
-1. **P2 快速窗口**：弹窗的独立搜索/筛选每字符走一次 `load_keyword_filtered_items`（最多 1 600 行整行扫描，`max_items` 越大越差），且没有防抖。**注意**：不能照搬主窗口的 150 ms 防抖——`set_query` 的注释说明「一次轮询可能整批处理连续字符 + 回车」，延迟重建会让回车粘到旧列表上。正确解法是把扫描移出 UI 线程（需要第二连接与请求代际），改动较大。默认设置下弹窗与主列表共用同一页，只有开启「独立筛选」或输入搜索词时才走这条路径。
-2. **P3 每帧渲染**：卡片每帧 2–4 次 serde 解析、5 次 `String` clone、字体整形、`stat`/`open`（第 6 节）。既有帧追踪显示当前没有突破 vsync 预算，属于 CPU 浪费与低端机风险；改动集中在 `clipboard_card.rs` / `clipboard_list.rs`，需要 UI 冒烟验证。
+1. **P2 快速窗口（已落地）**：弹窗搜索已改为防抖 + 后台连接查询（`c64b4cc`、`a5ec0f1`），结果按关键字与代号双重校验；主窗口走同一页时不受影响。
+2. **P3 每帧渲染（部分落地）**：卡片每帧的 serde 解析、5 次 `String` clone 与富文本预览重复解析已由上述改动消除；仍待处理的是渲染期文件系统探测（来源图标/favicon/文件图标/缩略图的 `stat`/`open`）与部分动画键的 `format!` 分配，涉及后台就绪事件，需单独 UI 冒烟验证。
 3. **`synchronous = NORMAL`**：能把每次复制的 2–3 次提交从 `FULL` 降到 `NORMAL`，但这是耐久性语义变更（掉电可能丢最后一个事务），未在未经确认的情况下改动。
 4. **`ANALYZE` / 冗余 tombstone 索引**：实测 `ANALYZE` 会让聚合退回全表扫描，明确不做；`idx_item_tags_tag`、`idx_del_items_hash`、`idx_uf_items_hash`、`idx_del_tags_name` 属冗余，收益仅常数级，暂不迁移。
 5. **同步/合并路径的预览**：`insert_sync_item_raw` / `update_sync_item` / `merge_from` 仍写原始 `rich_data` 而不写 `list_preview`，这些行按设计走 SQL 兜底（正确但慢）；若要同步历史也享受快路径，需要在这三处补算预览。
