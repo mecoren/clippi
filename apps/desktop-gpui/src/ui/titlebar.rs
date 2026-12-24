@@ -187,6 +187,12 @@ impl Render for Titlebar {
             window,
             cx,
         );
+        let pin_hint_progress = shortcut_progress(
+            ("titlebar-pin-shortcut", hint_generation),
+            alt_pressed && self.alt_shortcuts_available,
+            window,
+            cx,
+        );
         let emoji_hint_progress = shortcut_progress(
             ("titlebar-emoji-shortcut", hint_generation),
             alt_pressed && self.emoji_shortcut_available && emoji_enabled,
@@ -550,42 +556,50 @@ impl Render for Titlebar {
                     })
                     // --- Pin button (28x28) ---
                     .child(
-                        titlebar_button("titlebar-pin", &p, &focus_pin)
-                            .aria_label(if pinned {
-                                I18nKey::TitlebarTooltipUnpin.text()
-                            } else {
-                                I18nKey::TitlebarTooltipPin.text()
-                            })
-                            .tooltip(move |window, cx| {
-                                let label = if pinned {
-                                    I18nKey::TitlebarTooltipUnpin.text()
-                                } else {
-                                    I18nKey::TitlebarTooltipPin.text()
-                                };
-                                widgets::tooltip(label, window, cx)
-                            })
-                            .on_key_down({
-                                let action = pin_action.clone();
-                                move |ev: &KeyDownEvent, window, cx| {
-                                    if is_activation_key(ev) {
-                                        cx.stop_propagation();
-                                        action(window, cx);
-                                    }
-                                }
-                            })
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                pin_action(window, cx);
-                            })
-                            .child(widgets::icon_moving(
-                                "titlebar-pin",
-                                "PinIcon",
-                                IconSize::Md.scaled(),
-                                if pinned { accent } else { text_2 },
-                            ))
-                            .child(widgets::icon_probe(
-                                "titlebar-pin",
-                                CursorStyle::PointingHand,
-                            )),
+                        div()
+                            .relative()
+                            .child(
+                                titlebar_button("titlebar-pin", &p, &focus_pin)
+                                    .aria_label(if pinned {
+                                        I18nKey::TitlebarTooltipUnpin.text()
+                                    } else {
+                                        I18nKey::TitlebarTooltipPin.text()
+                                    })
+                                    .tooltip(move |window, cx| {
+                                        let label = if pinned {
+                                            I18nKey::TitlebarTooltipUnpin.text()
+                                        } else {
+                                            I18nKey::TitlebarTooltipPin.text()
+                                        };
+                                        widgets::tooltip(label, window, cx)
+                                    })
+                                    .on_key_down({
+                                        let action = pin_action.clone();
+                                        move |ev: &KeyDownEvent, window, cx| {
+                                            if is_activation_key(ev) {
+                                                cx.stop_propagation();
+                                                action(window, cx);
+                                            }
+                                        }
+                                    })
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        pin_action(window, cx);
+                                    })
+                                    .child(widgets::icon_moving(
+                                        "titlebar-pin",
+                                        "PinIcon",
+                                        IconSize::Md.scaled(),
+                                        if pinned { accent } else { text_2 },
+                                    ))
+                                    .child(widgets::icon_probe(
+                                        "titlebar-pin",
+                                        CursorStyle::PointingHand,
+                                    )),
+                            )
+                            .when(
+                                self.alt_shortcuts_available && pin_hint_progress > 0.001,
+                                |slot| slot.child(shortcut_popover("P", pin_hint_progress, &p)),
+                            ),
                     )
                     // --- Settings button (28x28) ---
                     .child(
