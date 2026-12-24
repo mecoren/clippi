@@ -878,6 +878,7 @@ define_i18n! {
     QuickHintShiftPlain:     ("Shift 纯文本", "Shift for plain text"),
     QuickHintShiftPlainHeld: ("Shift 纯文本粘贴", "Shift to paste plain text"),
     QuickHintAdvanced:       ("{0} 高级功能", "{0} advanced"),
+    QuickOpenNow:            ("打开快速窗口", "Open quick window"),
 
     // ─── Preview ───
     PreviewTitle:           ("预览", "Preview"),

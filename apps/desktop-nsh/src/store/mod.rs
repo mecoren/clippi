@@ -353,6 +353,13 @@ pub struct Runtime {
     pub config_sync_upload_confirm: Option<String>,
     pub config_sync_pending_snapshot: Option<clippi_core::core::config_sync::ConfigSnapshot>,
     pub config_sync_busy: bool,
+    pub quick_open: bool,
+    pub quick_query: String,
+    pub quick_selected: usize,
+    pub quick_first_visible: usize,
+    pub quick_search_armed: bool,
+    pub quick_alt_index: usize,
+    pub quick_pending_delete: Option<i64>,
 }
 
 impl Default for Runtime {
@@ -403,6 +410,13 @@ impl Default for Runtime {
             config_sync_upload_confirm: None,
             config_sync_pending_snapshot: None,
             config_sync_busy: false,
+            quick_open: false,
+            quick_query: String::new(),
+            quick_selected: 0,
+            quick_first_visible: 0,
+            quick_search_armed: false,
+            quick_alt_index: 0,
+            quick_pending_delete: None,
         };
         ensure_app();
         runtime.load_error = LOAD_ERROR.with(|error| error.borrow().clone());
@@ -2601,9 +2615,12 @@ pub fn save_window_geometry(x: f32, y: f32, width: f32, height: f32) {
 /// 窗口隐藏后释放列表/预览/Emoji 等缓存，显示时重新加载。
 pub fn release_hidden_resources() {
     let close_preview_window = read(|rt| rt.preview_window_id.is_some());
+    let close_quick_window = read(|rt| rt.quick_open);
     update(|rt| {
         rt.preview_id = None;
         rt.preview_window_id = None;
+        rt.quick_open = false;
+        rt.quick_search_armed = false;
         rt.tag_picker = None;
         rt.note_edit = None;
         rt.hotkey_record = None;
@@ -2625,6 +2642,11 @@ pub fn release_hidden_resources() {
     });
     if close_preview_window {
         crate::runtime::close_preview_window();
+    }
+    if close_quick_window {
+        app_update(|app| app.set_quick_window_visible(false));
+        crate::runtime::configure_quick_hook(false);
+        crate::runtime::hide_quick_window();
     }
 }
 
@@ -3657,6 +3679,459 @@ pub fn cleanup_now() {
     }
 }
 
+// ── 快速粘贴窗口 ──────────────────────────────────────────────────────────
+
+pub const QUICK_VISIBLE_ROWS: usize = 5;
+
+/// 高级粘贴模式列表（按条目类型）与默认下标；末尾附带收藏/删除动作。
+pub fn quick_alt_modes(item: &ClipboardItem, image_alt_mode: &str) -> (Vec<&'static str>, usize) {
+    let is_image = item.content_type == ContentType::Image;
+    let is_file = item.content_type == ContentType::File && !item.file_data.is_empty();
+    let is_color = item.meta_type == "color";
+    let (mut modes, default_index): (Vec<&'static str>, usize) = if is_image {
+        let modes = vec!["bitmap", "path", "ocr"];
+        let index = modes
+            .iter()
+            .position(|mode| *mode == image_alt_mode)
+            .unwrap_or(0);
+        (modes, index)
+    } else if is_file {
+        (vec!["file_path"], 0)
+    } else if is_color {
+        let current_is_hex = clippi_core::core::color::detect_color(&item.full_text)
+            .map(|_| {
+                item.full_text.starts_with('#')
+                    || (item.full_text.len() == 6
+                        && item.full_text.chars().all(|ch| ch.is_ascii_hexdigit()))
+            })
+            .unwrap_or(false);
+        if current_is_hex {
+            (vec!["rgb"], 0)
+        } else {
+            (vec!["hex"], 0)
+        }
+    } else {
+        (vec!["default"], 0)
+    };
+    modes.push("favorite");
+    modes.push("delete");
+    (modes, default_index)
+}
+
+pub fn quick_count() -> usize {
+    with_app(|app| app.quick_items().len()).unwrap_or(0)
+}
+
+pub fn quick_item_at(index: usize) -> Option<ClipboardItem> {
+    with_app(|app| app.quick_items().get(index).cloned()).flatten()
+}
+
+pub fn quick_type_active(key: &str) -> bool {
+    with_app(|app| app.quick_filters().is_type_active(key)).unwrap_or(false)
+}
+
+fn quick_reset_alt_index() -> usize {
+    let image_alt = with_settings(|settings| settings.image_alt_mode.clone());
+    with_app(|app| {
+        app.quick_items().first().map(|item| {
+            let (_, default_index) = quick_alt_modes(item, &image_alt);
+            default_index
+        })
+    })
+    .flatten()
+    .unwrap_or(0)
+}
+
+fn quick_default_alt_for_index(index: usize) -> usize {
+    let Some(item) = quick_item_at(index) else {
+        return 0;
+    };
+    let image_alt = with_settings(|settings| settings.image_alt_mode.clone());
+    quick_alt_modes(&item, &image_alt).1
+}
+
+fn clamp_quick_window(selected: usize, first: usize, len: usize) -> (usize, usize) {
+    if len == 0 {
+        return (0, 0);
+    }
+    let selected = selected.min(len - 1);
+    let mut first = first.min(selected);
+    if selected >= first + QUICK_VISIBLE_ROWS {
+        first = selected + 1 - QUICK_VISIBLE_ROWS;
+    }
+    first = first.min(len.saturating_sub(QUICK_VISIBLE_ROWS));
+    (selected, first)
+}
+
+fn quick_page_target(selected: usize, len: usize, delta: i64) -> (usize, usize) {
+    if len == 0 {
+        return (0, 0);
+    }
+    let current_page = (selected / QUICK_VISIBLE_ROWS) as i64;
+    let offset = selected % QUICK_VISIBLE_ROWS;
+    let last_page = (len - 1) / QUICK_VISIBLE_ROWS;
+    let next_page = (current_page + delta).clamp(0, last_page as i64) as usize;
+    let first = next_page * QUICK_VISIBLE_ROWS;
+    ((first + offset).min(len - 1), first)
+}
+
+fn quick_clamp_selection(rt: &mut Runtime, len: usize) {
+    let (selected, first) = clamp_quick_window(rt.quick_selected, rt.quick_first_visible, len);
+    rt.quick_selected = selected;
+    rt.quick_first_visible = first;
+}
+
+/// 打开/切换快速粘贴窗口；再次调用关闭。
+pub fn quick_toggle() {
+    if read(|rt| rt.quick_open) {
+        quick_hide();
+    } else {
+        quick_show();
+    }
+}
+
+pub fn quick_show() {
+    let auto_focus = with_settings(|settings| settings.auto_focus_search);
+    update(|rt| {
+        rt.quick_open = true;
+        rt.quick_query.clear();
+        rt.quick_selected = 0;
+        rt.quick_first_visible = 0;
+        rt.quick_alt_index = 0;
+        rt.quick_pending_delete = None;
+        rt.quick_search_armed = auto_focus;
+    });
+    app_update(|app| {
+        app.set_quick_window_visible(true);
+        app.reset_quick_source_filter_for_show();
+        app.reload_quick_items();
+    });
+    update(|rt| {
+        rt.quick_alt_index = quick_reset_alt_index();
+    });
+    if !crate::runtime::show_quick_window() {
+        update(|rt| {
+            rt.quick_open = false;
+            rt.quick_search_armed = false;
+        });
+        app_update(|app| app.set_quick_window_visible(false));
+        return;
+    }
+    crate::runtime::configure_quick_hook(true);
+    crate::runtime::sync_quick_hook_state();
+}
+
+pub fn quick_hide() {
+    if !read(|rt| rt.quick_open) {
+        return;
+    }
+    update(|rt| {
+        rt.quick_open = false;
+        rt.quick_search_armed = false;
+        rt.quick_pending_delete = None;
+    });
+    app_update(|app| app.set_quick_window_visible(false));
+    crate::runtime::configure_quick_hook(false);
+    crate::runtime::hide_quick_window();
+}
+
+pub fn quick_window_closed() {
+    if read(|rt| rt.quick_open) {
+        update(|rt| {
+            rt.quick_open = false;
+            rt.quick_search_armed = false;
+        });
+        app_update(|app| app.set_quick_window_visible(false));
+        crate::runtime::configure_quick_hook(false);
+    }
+}
+
+pub fn quick_move(delta: i64) {
+    let len = quick_count();
+    update(|rt| {
+        if len == 0 {
+            rt.quick_selected = 0;
+            rt.quick_first_visible = 0;
+            return;
+        }
+        rt.quick_selected = (rt.quick_selected as i64 + delta).clamp(0, len as i64 - 1) as usize;
+        quick_clamp_selection(rt, len);
+        rt.quick_alt_index = quick_default_alt_for_index(rt.quick_selected);
+        rt.quick_pending_delete = None;
+    });
+}
+
+pub fn quick_page(delta: i64) {
+    let len = quick_count();
+    update(|rt| {
+        if len == 0 {
+            return;
+        }
+        let (selected, first) = quick_page_target(rt.quick_selected, len, delta);
+        rt.quick_selected = selected;
+        rt.quick_first_visible = first;
+        quick_clamp_selection(rt, len);
+        rt.quick_alt_index = quick_default_alt_for_index(rt.quick_selected);
+        rt.quick_pending_delete = None;
+    });
+}
+
+/// 选中当前可见槽位（0 起），返回选中条目 id。
+pub fn quick_select_slot(slot: usize) -> Option<i64> {
+    if slot >= QUICK_VISIBLE_ROWS {
+        return None;
+    }
+    let len = quick_count();
+    let index = read(|rt| rt.quick_first_visible + slot);
+    if index >= len {
+        return None;
+    }
+    let id = quick_item_at(index).map(|item| item.id);
+    update(|rt| {
+        rt.quick_selected = index;
+        rt.quick_alt_index = quick_default_alt_for_index(index);
+        rt.quick_pending_delete = None;
+        quick_clamp_selection(rt, len);
+    });
+    id
+}
+
+pub fn quick_click_slot(slot: usize) {
+    if quick_select_slot(slot).is_some() {
+        quick_paste_selected();
+    }
+}
+
+pub fn quick_paste_selected() {
+    let id = quick_select_current();
+    let Some(id) = id else {
+        return;
+    };
+    paste_item_default(id);
+    quick_hide();
+}
+
+pub fn quick_paste_plain() {
+    let id = quick_select_current();
+    let Some(id) = id else {
+        return;
+    };
+    paste_item_plain(id);
+    quick_hide();
+}
+
+fn quick_select_current() -> Option<i64> {
+    let index = read(|rt| rt.quick_selected);
+    quick_item_at(index).map(|item| item.id)
+}
+
+pub fn quick_cycle_alt(delta: i64) {
+    let selected_index = read(|rt| rt.quick_selected);
+    let Some(item) = quick_item_at(selected_index) else {
+        return;
+    };
+    let image_alt = with_settings(|settings| settings.image_alt_mode.clone());
+    let (modes, _) = quick_alt_modes(&item, &image_alt);
+    if modes.is_empty() {
+        return;
+    }
+    update(|rt| {
+        let len = modes.len() as i64;
+        rt.quick_alt_index = (rt.quick_alt_index as i64 + delta).rem_euclid(len) as usize;
+        rt.quick_pending_delete = None;
+    });
+}
+
+pub fn quick_execute_advanced() {
+    let selected_index = read(|rt| rt.quick_selected);
+    let Some(item) = quick_item_at(selected_index) else {
+        return;
+    };
+    let id = item.id;
+    let image_alt = with_settings(|settings| settings.image_alt_mode.clone());
+    let (modes, _) = quick_alt_modes(&item, &image_alt);
+    let index = read(|rt| rt.quick_alt_index).min(modes.len().saturating_sub(1));
+    let Some(mode) = modes.get(index).copied() else {
+        return;
+    };
+    match mode {
+        "favorite" => {
+            app_update(|app| app.quick_toggle_item_favorite(id));
+            let len = quick_count();
+            update(|rt| {
+                quick_clamp_selection(rt, len);
+                rt.quick_pending_delete = None;
+                rt.quick_alt_index = quick_default_alt_for_index(rt.quick_selected);
+            });
+            notify();
+        }
+        "delete" => {
+            if with_settings(|settings| settings.confirm_delete) {
+                let pending = read(|rt| rt.quick_pending_delete);
+                if pending != Some(id) {
+                    update(|rt| rt.quick_pending_delete = Some(id));
+                    return;
+                }
+            }
+            app_update(|app| app.quick_delete_item(id));
+            let len = quick_count();
+            update(|rt| {
+                quick_clamp_selection(rt, len);
+                rt.quick_pending_delete = None;
+                rt.quick_alt_index = quick_default_alt_for_index(rt.quick_selected);
+            });
+            notify();
+        }
+        "default" => {
+            paste_item_default(id);
+            quick_hide();
+        }
+        "bitmap" | "path" | "ocr" | "rgb" | "hex" | "file_path" => {
+            let variant = match mode {
+                "path" => "image_path",
+                other => other,
+            };
+            paste_variant(id, variant);
+            quick_hide();
+        }
+        _ => {}
+    }
+}
+
+pub fn quick_set_query(query: String) {
+    let keyword = query.clone();
+    update(|rt| {
+        rt.quick_query = query;
+        rt.quick_selected = 0;
+        rt.quick_first_visible = 0;
+        rt.quick_pending_delete = None;
+    });
+    app_update(|app| app.set_quick_keyword(&keyword));
+    update(|rt| {
+        rt.quick_alt_index = quick_reset_alt_index();
+    });
+    crate::runtime::sync_quick_hook_state();
+    notify();
+}
+
+pub fn quick_push_char(character: char) {
+    let mut query = read(|rt| rt.quick_query.clone());
+    query.push(character);
+    update(|rt| rt.quick_search_armed = true);
+    quick_set_query(query);
+}
+
+pub fn quick_pop_char() {
+    let mut query = read(|rt| rt.quick_query.clone());
+    if query.pop().is_some() {
+        quick_set_query(query);
+    }
+}
+
+pub fn quick_clear_query() {
+    quick_set_query(String::new());
+}
+
+pub fn quick_toggle_search() {
+    update(|rt| rt.quick_search_armed = !rt.quick_search_armed);
+    crate::runtime::sync_quick_hook_state();
+    notify();
+}
+
+pub fn quick_toggle_type_filter(key: &str) {
+    app_update(|app| app.quick_toggle_type_filter(key));
+    let len = quick_count();
+    update(|rt| {
+        rt.quick_selected = 0;
+        rt.quick_first_visible = 0;
+        quick_clamp_selection(rt, len);
+        rt.quick_alt_index = quick_default_alt_for_index(0);
+        rt.quick_pending_delete = None;
+    });
+    notify();
+}
+
+fn quick_toggle_type_filter_slot(slot: usize) {
+    let enabled = with_settings(|settings| settings.alt_shortcuts_enabled);
+    if !enabled {
+        return;
+    }
+    let keys = visible_type_keys();
+    if let Some(key) = keys.get(slot) {
+        quick_toggle_type_filter(key);
+    }
+}
+
+pub fn handle_quick_key(key: clippi_core::platform::keyboard_hook::QuickKey) {
+    use clippi_core::platform::keyboard_hook::QuickKey;
+    if !read(|rt| rt.quick_open) {
+        return;
+    }
+    match key {
+        QuickKey::Previous => quick_move(-1),
+        QuickKey::Next => quick_move(1),
+        QuickKey::PreviousPage => quick_page(-1),
+        QuickKey::NextPage => quick_page(1),
+        QuickKey::PreviousAltMode => quick_cycle_alt(-1),
+        QuickKey::NextAltMode => quick_cycle_alt(1),
+        QuickKey::Paste => quick_paste_selected(),
+        QuickKey::PastePlain => quick_paste_plain(),
+        QuickKey::PasteAdvanced => quick_execute_advanced(),
+        QuickKey::Close => {
+            if read(|rt| rt.quick_query.is_empty()) {
+                quick_hide();
+            } else {
+                quick_clear_query();
+            }
+        }
+        QuickKey::Pick(slot) => {
+            if quick_select_slot(slot).is_some() {
+                quick_paste_selected();
+            }
+        }
+        QuickKey::PickPlain(slot) => {
+            if quick_select_slot(slot).is_some() {
+                quick_paste_plain();
+            }
+        }
+        QuickKey::ToggleTypeFilter(slot) => quick_toggle_type_filter_slot(slot),
+        QuickKey::SearchToggle => quick_toggle_search(),
+        QuickKey::Char(character) => quick_push_char(character),
+        QuickKey::Backspace => quick_pop_char(),
+    }
+}
+
+/// 热键监听器在键盘钩子不可用时注册的全局快速动作回退。
+pub fn handle_quick_action(action: clippi_core::platform::hotkey::QuickAction) {
+    use clippi_core::platform::hotkey::QuickAction;
+    if !read(|rt| rt.quick_open) {
+        return;
+    }
+    match action {
+        QuickAction::Previous => quick_move(-1),
+        QuickAction::Next => quick_move(1),
+        QuickAction::PreviousPage => quick_page(-1),
+        QuickAction::NextPage => quick_page(1),
+        QuickAction::Paste => quick_paste_selected(),
+        QuickAction::PasteShift => quick_paste_plain(),
+        QuickAction::PasteCtrl => quick_execute_advanced(),
+        QuickAction::Close => {
+            if read(|rt| rt.quick_query.is_empty()) {
+                quick_hide();
+            } else {
+                quick_clear_query();
+            }
+        }
+        QuickAction::Pick(slot) => {
+            if quick_select_slot(slot).is_some() {
+                quick_paste_selected();
+            }
+        }
+        QuickAction::PreviousAltMode => quick_cycle_alt(-1),
+        QuickAction::NextAltMode => quick_cycle_alt(1),
+    }
+}
+
 // ── 周期性维护 ────────────────────────────────────────────────────────────
 
 /// 周期性维护：按设置到期检查并后台执行缓存/保留期清理与传输站过期清理。
@@ -4412,6 +4887,62 @@ mod tests {
         assert_eq!(
             config_sync_error_text(&ConfigSyncError::InvalidSnapshot("bad".into())),
             I18nKey::ConfigSyncToastInvalidSnapshot.fmt(&["bad"])
+        );
+    }
+
+    #[test]
+    fn quick_window_selection_clamps_and_pages() {
+        assert_eq!(clamp_quick_window(7, 0, 20), (7, 3));
+        assert_eq!(clamp_quick_window(2, 4, 20), (2, 2));
+        assert_eq!(clamp_quick_window(99, 0, 20), (19, 15));
+        assert_eq!(clamp_quick_window(0, 0, 0), (0, 0));
+        assert_eq!(quick_page_target(1, 12, 1), (6, 5));
+        assert_eq!(quick_page_target(6, 12, -1), (1, 0));
+        assert_eq!(quick_page_target(10, 12, 1), (10, 10));
+    }
+
+    #[test]
+    fn quick_alt_modes_follow_item_type_and_append_actions() {
+        let text = text_item("hello");
+        assert_eq!(
+            quick_alt_modes(&text, "bitmap"),
+            (vec!["default", "favorite", "delete"], 0)
+        );
+
+        let mut image = text_item("");
+        image.content_type = ContentType::Image;
+        assert_eq!(
+            quick_alt_modes(&image, "bitmap"),
+            (vec!["bitmap", "path", "ocr", "favorite", "delete"], 0)
+        );
+        assert_eq!(quick_alt_modes(&image, "path").1, 1);
+        assert_eq!(quick_alt_modes(&image, "unknown").1, 0);
+
+        let mut file = text_item("");
+        file.content_type = ContentType::File;
+        let mut data = FileData::default();
+        data.files.push(clippi_core::core::types::FileInfo {
+            name: "a.txt".to_owned(),
+            path: "/tmp/a.txt".to_owned(),
+            is_dir: false,
+        });
+        file.file_data = data.to_json();
+        assert_eq!(
+            quick_alt_modes(&file, "bitmap"),
+            (vec!["file_path", "favorite", "delete"], 0)
+        );
+
+        let mut hex = text_item("#ff0000");
+        hex.meta_type = "color".to_owned();
+        assert_eq!(
+            quick_alt_modes(&hex, "bitmap"),
+            (vec!["rgb", "favorite", "delete"], 0)
+        );
+        let mut rgb = text_item("rgb(255, 0, 0)");
+        rgb.meta_type = "color".to_owned();
+        assert_eq!(
+            quick_alt_modes(&rgb, "bitmap"),
+            (vec!["hex", "favorite", "delete"], 0)
         );
     }
 }

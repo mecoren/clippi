@@ -336,7 +336,7 @@ fn search_row(p: Palette, s: f32) -> impl IntoElement {
         )
 }
 
-fn type_label(key: &str) -> String {
+pub(crate) fn type_label(key: &str) -> String {
     let label = match key {
         "plain_text" => I18nKey::FilterTextLabel,
         "rich_text" => I18nKey::FilterRtfLabel,

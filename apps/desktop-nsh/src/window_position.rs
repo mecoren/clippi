@@ -30,6 +30,25 @@ pub fn follow_position(
     clamp_to_work_area(cursor_x - 16.0, cursor_y - 12.0, win_w, win_h, area)
 }
 
+/// 快速窗口在光标附近弹出：优先右下偏移，越界时翻到光标左上，最后钳制到工作区。
+pub fn quick_position(
+    cursor_x: f32,
+    cursor_y: f32,
+    win_w: f32,
+    win_h: f32,
+    area: WorkArea,
+) -> (f32, f32) {
+    let mut x = cursor_x + 12.0;
+    let mut y = cursor_y + 12.0;
+    if x + win_w > area.x + area.width {
+        x = cursor_x - win_w - 12.0;
+    }
+    if y + win_h > area.y + area.height {
+        y = cursor_y - win_h - 12.0;
+    }
+    clamp_to_work_area(x, y, win_w, win_h, area)
+}
+
 pub fn remember_position(
     saved_x: f32,
     saved_y: f32,
@@ -98,5 +117,33 @@ mod tests {
             height: 1040.0,
         };
         assert_eq!(center_position(480.0, 720.0, second), (-1200.0, 160.0));
+    }
+
+    #[test]
+    fn quick_position_flips_and_clamps_near_edges() {
+        assert_eq!(
+            quick_position(500.0, 300.0, 430.0, 326.0, area()),
+            (512.0, 312.0)
+        );
+        // 右下越界：翻到光标左上。
+        assert_eq!(
+            quick_position(1800.0, 1000.0, 430.0, 326.0, area()),
+            (1358.0, 662.0)
+        );
+        // 光标靠左上时正常向右下偏移。
+        assert_eq!(
+            quick_position(20.0, 20.0, 430.0, 326.0, area()),
+            (32.0, 32.0)
+        );
+        let small = WorkArea {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        assert_eq!(
+            quick_position(900.0, 900.0, 430.0, 326.0, small),
+            (0.0, 0.0)
+        );
     }
 }

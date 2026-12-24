@@ -190,7 +190,160 @@ thread_local! {
     static SERVICES: RefCell<Option<Services>> = const { RefCell::new(None) };
     static MAIN_WINDOW: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
     static PREVIEW_WINDOW: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
+    static QUICK_WINDOW: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
     static STARTED: Cell<bool> = const { Cell::new(false) };
+}
+
+const QUICK_WINDOW_WIDTH: f32 = 430.0;
+const QUICK_HEADER_HEIGHT: f32 = 40.0;
+const QUICK_TYPE_BAR_HEIGHT: f32 = 30.0;
+const QUICK_ROW_HEIGHT: f32 = 44.0;
+const QUICK_HINT_HEIGHT: f32 = 34.0;
+
+fn quick_window_size() -> (f32, f32) {
+    let scale = store::current_font_scale();
+    let type_bar = if store::with_settings(|settings| settings.alt_shortcuts_enabled)
+        && !store::visible_type_keys().is_empty()
+    {
+        QUICK_TYPE_BAR_HEIGHT
+    } else {
+        0.0
+    };
+    let height = QUICK_HEADER_HEIGHT
+        + type_bar
+        + QUICK_ROW_HEIGHT * store::QUICK_VISIBLE_ROWS as f32
+        + QUICK_HINT_HEIGHT;
+    (QUICK_WINDOW_WIDTH * scale, height * scale)
+}
+
+fn position_quick_window(window: &WindowRef) {
+    let (width, height) = quick_window_size();
+    let cursor = clippi_core::platform::monitor::get_cursor_pos();
+    let area =
+        cursor.and_then(|(x, y)| clippi_core::platform::monitor::get_monitor_work_area(x, y));
+    let (x, y) = match (cursor, area) {
+        (Some((cursor_x, cursor_y)), Some(area)) => {
+            let work_area = window_position::WorkArea {
+                x: area.x as f32,
+                y: area.y as f32,
+                width: area.width as f32,
+                height: area.height as f32,
+            };
+            window_position::quick_position(
+                cursor_x as f32,
+                cursor_y as f32,
+                width,
+                height,
+                work_area,
+            )
+        }
+        _ => {
+            let state = main_window().and_then(|main| main.state());
+            let (origin_x, origin_y) = state
+                .map(|state| (state.bounds.origin.x.0, state.bounds.origin.y.0))
+                .unwrap_or((0.0, 0.0));
+            (origin_x + 32.0, origin_y + 32.0)
+        }
+    };
+    window.set_bounds(WindowFrame {
+        x: Some(px(x)),
+        y: Some(px(y)),
+        width: Some(px(width)),
+        height: Some(px(height)),
+        animated: Some(false),
+    });
+}
+
+/// 显示（或重新定位）快速粘贴窗口；键盘输入由低层键盘钩子转发。
+pub fn show_quick_window() -> bool {
+    if let Some(window) = QUICK_WINDOW.with(|cell| cell.borrow().clone()) {
+        position_quick_window(&window);
+        window.show();
+        return true;
+    }
+    let mut attributes = WindowAttributes::default();
+    attributes.resizable = Some(false);
+    attributes.movable = Some(false);
+    attributes.minimizable = Some(false);
+    attributes.maximizable = Some(false);
+    attributes.closable = Some(false);
+    attributes.focusable = Some(false);
+    attributes.activate = Some(false);
+    attributes.close_on_blur = Some(false);
+    attributes.close_on_escape = Some(false);
+    attributes.taskbar = Some(false);
+    attributes.shadow = Some(true);
+    let opened = open_window(
+        app_window()
+            .id("quick")
+            .kind(WindowKind::Popup)
+            .title(I18nKey::QuickSearchPlaceholder.text())
+            .attributes(attributes)
+            .on_open_change(|change| {
+                if !change.open {
+                    QUICK_WINDOW.with(|cell| *cell.borrow_mut() = None);
+                    store::quick_window_closed();
+                }
+            })
+            .content(crate::views::quick::screen),
+    );
+    match opened {
+        Some(window) => {
+            position_quick_window(&window);
+            window.show();
+            QUICK_WINDOW.with(|cell| *cell.borrow_mut() = Some(window));
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn hide_quick_window() {
+    if let Some(window) = QUICK_WINDOW.with(|cell| cell.borrow().clone()) {
+        window.hide();
+    }
+}
+
+/// 开启/关闭低层键盘钩子；钩子不可用时回退到全局快速动作热键。
+pub fn configure_quick_hook(active: bool) {
+    use clippi_core::platform::keyboard_hook;
+    if !headless() {
+        if active {
+            if let Err(error) = keyboard_hook::refresh() {
+                log::warn!("quick paste keyboard hook unavailable: {error}");
+            }
+            let type_count = if store::with_settings(|settings| settings.alt_shortcuts_enabled) {
+                store::visible_type_keys().len()
+            } else {
+                0
+            };
+            keyboard_hook::set_type_shortcut_count(type_count);
+            sync_quick_hook_state();
+            keyboard_hook::set_enabled(true);
+        } else {
+            keyboard_hook::set_enabled(false);
+        }
+    }
+    let hook_available = !headless() && keyboard_hook::is_available();
+    SERVICES.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(services) = guard.as_mut()
+            && let Some(hotkey) = services.hotkey.as_mut()
+        {
+            hotkey.set_quick_actions_enabled(active && !hook_available);
+        }
+    });
+}
+
+/// 同步搜索态（是否可输入、查询是否为空）到键盘钩子。
+pub fn sync_quick_hook_state() {
+    if headless() {
+        return;
+    }
+    use clippi_core::platform::keyboard_hook;
+    let (query, armed) = store::read(|rt| (rt.quick_query.clone(), rt.quick_search_armed));
+    keyboard_hook::set_query_empty(query.trim().is_empty());
+    keyboard_hook::set_search_armed(armed);
 }
 
 /// 打开独立预览窗口；已打开时显示并聚焦到前面。
@@ -932,6 +1085,11 @@ fn tick() {
     if store::poll_periodic_maintenance() {
         dirty = true;
     }
+    if store::read(|rt| rt.quick_open) {
+        for key in clippi_core::platform::keyboard_hook::take_events() {
+            store::handle_quick_key(key);
+        }
+    }
     let alt_enabled = store::with_settings(|settings| settings.alt_shortcuts_enabled);
     let alt_down = alt_enabled && clippi_core::platform::hotkey::alt_is_down();
     if store::read(|rt| rt.alt_pressed) != alt_down {
@@ -986,8 +1144,14 @@ fn tick() {
                 break;
             };
             match event {
-                HotkeyEvent::Main => toggle_main(),
-                HotkeyEvent::Quick => show_main(),
+                HotkeyEvent::Main => {
+                    if store::read(|rt| rt.quick_open) {
+                        store::quick_hide();
+                    }
+                    toggle_main()
+                }
+                HotkeyEvent::Quick => store::quick_toggle(),
+                HotkeyEvent::QuickAction(action) => store::handle_quick_action(action),
                 HotkeyEvent::PastePlain => paste_plain_from_clipboard(&services.clipboard),
                 HotkeyEvent::CustomItem(id) => {
                     let format = store::with_app(|app| app.get_item_hotkey_format(id))
@@ -1015,7 +1179,6 @@ fn tick() {
                         dirty = true;
                     }
                 }
-                _ => {}
             }
         }
         // 快捷键黑名单：前台应用命中时注销全局热键，离开后恢复。

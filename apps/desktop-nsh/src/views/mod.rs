@@ -4,6 +4,7 @@ pub mod edit;
 pub mod emoji;
 pub mod main;
 pub mod preview;
+pub mod quick;
 pub mod settings;
 pub mod tag_filter;
 pub mod tag_picker;

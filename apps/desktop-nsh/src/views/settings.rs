@@ -888,14 +888,26 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                     s,
                     I18nKey::QuickHotkeyLabel.text(),
                     Some(I18nKey::HotkeyPressToRecord.text()),
-                    hotkey_recording_control(
-                        p,
-                        s,
-                        &quick,
-                        SettingsHotkeyTarget::Quick,
-                        I18nKey::HotkeyPressToRecord,
-                        "hotkey-record-quick",
-                    ),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0 * s))
+                        .child(hotkey_recording_control(
+                            p,
+                            s,
+                            &quick,
+                            SettingsHotkeyTarget::Quick,
+                            I18nKey::HotkeyPressToRecord,
+                            "hotkey-record-quick",
+                        ))
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            "quick-window-open",
+                            I18nKey::QuickOpenNow.text().to_owned(),
+                            false,
+                            store::quick_toggle,
+                        )),
                 )
                 .into_element(),
                 row(

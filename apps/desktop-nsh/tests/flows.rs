@@ -751,3 +751,29 @@ fn preview_overlay_expands_into_a_standalone_window() {
         "preview window should close"
     );
 }
+
+#[test]
+fn quick_window_opens_from_settings_and_hides_again() {
+    let (mut app, _dir, _guard) = start_desktop();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "quick window item");
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("快捷键").unwrap();
+    app.wait_for("id:quick-window-open").unwrap();
+    app.press("id:quick-window-open").unwrap();
+    app.settle();
+    assert!(
+        app.window_ids().unwrap().iter().any(|id| id == "quick"),
+        "quick window should open: {:?}",
+        app.window_ids().unwrap()
+    );
+    app.wait_for("id:quick-window").unwrap();
+    assert!(app.screen().shows("quick window item"));
+    assert!(app.screen().shows("Enter 粘贴"));
+    app.press("id:quick-type-0").unwrap();
+    app.press("id:quick-window-open").unwrap();
+    app.wait_for_gone("id:quick-window", std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(app.screen().shows("同步筛选状态"));
+}
