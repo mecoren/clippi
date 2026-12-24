@@ -497,6 +497,9 @@ pub enum WindowManagerEvent {
     /// A background favicon fetch published a new cache file; repaint cards
     /// that show link icons, without touching the list contents.
     FaviconReady,
+    /// A background file-icon job finished writing its PNG; refresh cached
+    /// card icon paths and repaint without replacing the list.
+    IconCacheReady,
     /// Paste shortcut recording completed for an app.
     PasteShortcutRecorded {
         app_name: String,
@@ -2352,6 +2355,10 @@ impl WindowManager {
         // replacing their items would drop selection and scroll position.
         if clippi_core::services::favicon::take_favicon_ready() {
             cx.emit(WindowManagerEvent::FaviconReady);
+            self.notify_quick_asset_ready(cx);
+        }
+        if crate::ui::clipboard_card::take_icon_cache_ready() {
+            cx.emit(WindowManagerEvent::IconCacheReady);
             self.notify_quick_asset_ready(cx);
         }
     }

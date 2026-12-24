@@ -13,6 +13,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use base64::Engine;
@@ -724,6 +725,20 @@ struct CardFacts {
     kind: DisplayKind,
     has_qr: bool,
     file_data: Option<FileData>,
+    /// Icon/thumbnail paths resolved once per facts revision instead of
+    /// `stat`-ing every file on every frame. The cache is cleared when the
+    /// list items are replaced and when a background asset-ready flag fires
+    /// (favicon / file icon / thumbnail), so newly published files show up.
+    source_icon_path: OnceCell<Option<std::path::PathBuf>>,
+    link_favicon_path: Option<std::path::PathBuf>,
+    file_icon_paths: Vec<Option<std::path::PathBuf>>,
+    image_preview_path: Option<std::path::PathBuf>,
+    /// Pre-formatted animation ids: building them in render allocated a new
+    /// `String`/`SharedString` per card per frame (toolbar reveal every card,
+    /// transfer/upload spinners on transfer cards).
+    toolbar_transition_id: SharedString,
+    download_spinner_id: SharedString,
+    upload_spinner_id: SharedString,
     preview: OnceCell<RichPreview>,
 }
 
@@ -734,11 +749,48 @@ impl CardFacts {
         let has_qr = item.content_type == ContentType::Image && rich.qr_text.is_some();
         let file_data = (item.content_type == ContentType::File || item.meta_type == "transfer")
             .then(|| FileData::from_json(&item.file_data));
+        let link_favicon_path = if kind == DisplayKind::Link {
+            let domain = url_domain(&item.full_text);
+            if domain.is_empty() {
+                None
+            } else {
+                clippi_core::services::favicon::favicon_cache_path(&domain)
+                    .map(std::path::PathBuf::from)
+            }
+        } else {
+            None
+        };
+        let file_icon_paths = if item.content_type == ContentType::File {
+            file_data
+                .as_ref()
+                .map(|data| {
+                    data.files
+                        .iter()
+                        .map(|file| cached_file_icon_path(&file.path, file.is_dir))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let image_preview_path =
+            if item.content_type == ContentType::Image && rich.remote_host.is_none() {
+                image_preview_path(item)
+            } else {
+                None
+            };
         Self {
             rich,
             kind,
             has_qr,
             file_data,
+            source_icon_path: OnceCell::new(),
+            link_favicon_path,
+            file_icon_paths,
+            image_preview_path,
+            toolbar_transition_id: format!("card-toolbar-{}", item.id).into(),
+            download_spinner_id: format!("transfer-download-spinner-{}", item.id).into(),
+            upload_spinner_id: format!("transfer-upload-spinner-{}", item.id).into(),
             preview: OnceCell::new(),
         }
     }
@@ -755,6 +807,9 @@ fn card_facts_key(item: &ClipboardItem) -> u64 {
     item.full_text.hash(&mut hasher);
     item.rich_data.hash(&mut hasher);
     item.file_data.hash(&mut hasher);
+    item.image_path.hash(&mut hasher);
+    item.source_app_name.hash(&mut hasher);
+    item.source_app_icon.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -762,6 +817,21 @@ const CARD_FACTS_CACHE_CAPACITY: usize = 64;
 
 thread_local! {
     static CARD_FACTS_CACHE: RefCell<HashMap<u64, Rc<CardFacts>>> = RefCell::new(HashMap::new());
+}
+
+/// Drop every cached card derivation. Called when the list replaces its items
+/// (a fresh snapshot may see newly generated thumbnails/icons) and when a
+/// background asset-ready signal arrives while the same list stays visible.
+pub(crate) fn clear_card_facts_cache() {
+    CARD_FACTS_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
+/// Background file-icon work finished; the window manager poll loop turns
+/// this into a repaint + cache refresh so the icon appears without a reload.
+static ICON_CACHE_READY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn take_icon_cache_ready() -> bool {
+    ICON_CACHE_READY.swap(false, Ordering::AcqRel)
 }
 
 fn cached_card_facts(item: &ClipboardItem) -> Rc<CardFacts> {
@@ -1219,6 +1289,7 @@ pub(crate) fn cached_file_icon_path(file_path: &str, is_dir: bool) -> Option<std
                 }
             }
             finish_icon_cache_job(&finish_key);
+            ICON_CACHE_READY.store(true, Ordering::Release);
         });
         return None;
     }
@@ -1840,11 +1911,7 @@ impl RenderOnce for ClipboardCard {
         let kind = facts.kind;
         let has_qr = facts.has_qr;
         let remote_host = rich_data.remote_host.clone();
-        let preview_img_path = if remote_host.is_some() {
-            None
-        } else {
-            image_preview_path(&item)
-        };
+        let preview_img_path = facts.image_preview_path.clone();
         let image_name = image_display_name(&item);
         let meta_type = item.meta_type.clone();
         // --- Unified cached item validity ---
@@ -1907,7 +1974,10 @@ impl RenderOnce for ClipboardCard {
         let show_source = show_source_app && !item.source_app_name.is_empty();
         let label = type_label(&item, kind, has_qr, facts.file_data.as_ref());
         let source_icon_path = if show_source {
-            source_icon_path(&item)
+            facts
+                .source_icon_path
+                .get_or_init(|| source_icon_path(&item))
+                .clone()
         } else {
             None
         };
@@ -2018,21 +2088,12 @@ impl RenderOnce for ClipboardCard {
         let icon_kind = kind;
         let single_file_icon =
             if content_type == ContentType::File && transfer_file_data.files.len() == 1 {
-                transfer_file_data
-                    .files
-                    .first()
-                    .and_then(|file| cached_file_icon_path(&file.path, file.is_dir))
+                facts.file_icon_paths.first().cloned().flatten()
             } else {
                 None
             };
         let link_favicon = if icon_kind == DisplayKind::Link {
-            let domain = url_domain(full_text);
-            if domain.is_empty() {
-                None
-            } else {
-                clippi_core::services::favicon::favicon_cache_path(&domain)
-                    .map(std::path::PathBuf::from)
-            }
+            facts.link_favicon_path.clone()
         } else {
             None
         };
@@ -2710,82 +2771,86 @@ impl RenderOnce for ClipboardCard {
                                 .flex_col()
                                 .gap(sc(4.))
                                 .overflow_hidden()
-                                .children(files.iter().take(4).map(|fi| {
-                                    let stem_len = if fi.is_dir {
-                                        fi.name.len()
-                                    } else {
-                                        split_name_ext(&fi.name).0.len()
-                                    };
-                                    let (stem_el, ext_el) = file_name_highlighted(
-                                        &fi.name,
-                                        stem_len,
-                                        text_1,
-                                        text_2,
-                                        &search_terms,
-                                        highlight_bg,
-                                        highlight_text,
-                                    );
-                                    let cached_icon = if remote_host.is_some() {
-                                        None
-                                    } else {
-                                        cached_file_icon_path(&fi.path, fi.is_dir)
-                                    };
-                                    let fallback_icon = if fi.is_dir {
-                                        "PathIcon"
-                                    } else {
-                                        "FileImageIcon"
-                                    };
-                                    let row = div()
-                                        .rounded(sc(4.))
-                                        .bg(subtle_row_bg)
-                                        .px(sc(6.))
-                                        .py(sc(4.))
-                                        .flex()
-                                        .flex_row()
-                                        .gap(sc(4.))
-                                        .items_center()
-                                        .overflow_hidden();
-                                    let row = if multi {
-                                        row.child(
-                                            div()
-                                                .w(sc(14.))
-                                                .h(sc(14.))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(if let Some(path) = cached_icon {
-                                                    gpui::img(path)
-                                                        .when_some(
-                                                            image_cache.clone(),
-                                                            |img, cache| img.image_cache(&cache),
-                                                        )
-                                                        .w(sc(14.))
-                                                        .h(sc(14.))
-                                                        .rounded(Radius::Sm.scaled())
-                                                        .into_any_element()
-                                                } else {
-                                                    widgets::icon(
-                                                        fallback_icon,
-                                                        sc(12.),
-                                                        Hsla::from(text_3),
-                                                    )
-                                                    .into_any_element()
-                                                }),
-                                        )
-                                    } else {
-                                        row
-                                    };
-                                    row.child(
-                                        div()
-                                            .flex_1()
+                                .children(files.iter().take(4).enumerate().map(
+                                    |(file_index, fi)| {
+                                        let stem_len = if fi.is_dir {
+                                            fi.name.len()
+                                        } else {
+                                            split_name_ext(&fi.name).0.len()
+                                        };
+                                        let (stem_el, ext_el) = file_name_highlighted(
+                                            &fi.name,
+                                            stem_len,
+                                            text_1,
+                                            text_2,
+                                            &search_terms,
+                                            highlight_bg,
+                                            highlight_text,
+                                        );
+                                        let cached_icon = if remote_host.is_some() {
+                                            None
+                                        } else {
+                                            facts.file_icon_paths.get(file_index).cloned().flatten()
+                                        };
+                                        let fallback_icon = if fi.is_dir {
+                                            "PathIcon"
+                                        } else {
+                                            "FileImageIcon"
+                                        };
+                                        let row = div()
+                                            .rounded(sc(4.))
+                                            .bg(subtle_row_bg)
+                                            .px(sc(6.))
+                                            .py(sc(4.))
                                             .flex()
                                             .flex_row()
-                                            .gap(sc(0.))
-                                            .overflow_hidden()
-                                            .child(stem_el)
-                                            .child(ext_el),
-                                    )
-                                }))
+                                            .gap(sc(4.))
+                                            .items_center()
+                                            .overflow_hidden();
+                                        let row = if multi {
+                                            row.child(
+                                                div()
+                                                    .w(sc(14.))
+                                                    .h(sc(14.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(if let Some(path) = cached_icon {
+                                                        gpui::img(path)
+                                                            .when_some(
+                                                                image_cache.clone(),
+                                                                |img, cache| {
+                                                                    img.image_cache(&cache)
+                                                                },
+                                                            )
+                                                            .w(sc(14.))
+                                                            .h(sc(14.))
+                                                            .rounded(Radius::Sm.scaled())
+                                                            .into_any_element()
+                                                    } else {
+                                                        widgets::icon(
+                                                            fallback_icon,
+                                                            sc(12.),
+                                                            Hsla::from(text_3),
+                                                        )
+                                                        .into_any_element()
+                                                    }),
+                                            )
+                                        } else {
+                                            row
+                                        };
+                                        row.child(
+                                            div()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_row()
+                                                .gap(sc(0.))
+                                                .overflow_hidden()
+                                                .child(stem_el)
+                                                .child(ext_el),
+                                        )
+                                    },
+                                ))
                         }
                     } // else: multi-file or normal single file
                 }
@@ -3131,8 +3196,7 @@ impl RenderOnce for ClipboardCard {
                     TransferPillKind::Local => ok,
                     TransferPillKind::Cloud | TransferPillKind::Downloading => pin,
                 };
-                let animation_id: SharedString =
-                    format!("transfer-download-spinner-{}", item.id).into();
+                let animation_id: SharedString = facts.download_spinner_id.clone();
                 el.child(
                     div()
                         .h(sc(18.))
@@ -3180,8 +3244,7 @@ impl RenderOnce for ClipboardCard {
                 )
             })
             .when(source_is_uploading || source_is_uploaded, |el| {
-                let uploading_spinner_id: SharedString =
-                    format!("transfer-upload-spinner-{}", item.id).into();
+                let uploading_spinner_id: SharedString = facts.upload_spinner_id.clone();
                 el.child(
                     div()
                         .size(sc(18.))
@@ -3261,7 +3324,7 @@ impl RenderOnce for ClipboardCard {
         let reveal = keyed_transition(
             window,
             cx,
-            SharedString::from(format!("card-toolbar-{}", item.id)),
+            facts.toolbar_transition_id.clone(),
             motion::fast(),
             0.0_f32,
             motion::ease_out,

@@ -714,6 +714,8 @@ impl ClipboardListView {
     }
 
     pub fn set_items(&mut self, items: Vec<ClipboardItem>, cx: &mut Context<Self>) {
+        // A fresh snapshot may see newly generated thumbnails / icons.
+        crate::ui::clipboard_card::clear_card_facts_cache();
         // A passive refresh (thumbnail ready, usage count) must not yank the
         // flyout away while the pointer is still on the same card. Only drop
         // it when the previewed entry is gone.
@@ -832,6 +834,7 @@ impl ClipboardListView {
     /// separate Vec for virtual scrolling. Without clearing both, hidden
     /// windows can retain large clipboard payloads until the next reload.
     pub fn release_items_for_hide(&mut self, cx: &mut Context<Self>) {
+        crate::ui::clipboard_card::clear_card_facts_cache();
         self.hide_preview_panel(cx);
         if let Some(idx) = self.selected_index {
             if let Some(item) = self.items.get(idx) {
@@ -870,6 +873,7 @@ impl ClipboardListView {
     /// deleted/removed items are repaired so the list never keeps a dead
     /// multi-select state.
     pub(crate) fn sync_items_from_state(&mut self, cx: &mut Context<Self>) {
+        crate::ui::clipboard_card::clear_card_facts_cache();
         self.hide_preview_panel(cx);
         self.state
             .update(cx, |state, _| state.clear_usage_sync_request());
