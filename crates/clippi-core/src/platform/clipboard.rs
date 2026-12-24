@@ -66,7 +66,8 @@ fn png_format_available() -> bool {
 /// 记录检测到序列号变化的时间点。
 /// 记录从序列号变化到开始读取的耗时。
 /// 记录剪贴板当前可用格式（IsClipboardFormatAvailable 不触发渲染、不读内容）。
-pub(crate) fn take_thumbnail_ready() -> bool {
+/// 是否有新生成的图片缩略图可供列表重绘（每次发布后只返回一次 true）。
+pub fn take_thumbnail_ready() -> bool {
     THUMBNAIL_READY.swap(false, Ordering::SeqCst)
 }
 

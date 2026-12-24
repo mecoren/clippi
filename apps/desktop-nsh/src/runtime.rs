@@ -1085,6 +1085,12 @@ fn tick() {
     if store::poll_periodic_maintenance() {
         dirty = true;
     }
+    if clippi_core::platform::clipboard::take_thumbnail_ready()
+        || clippi_core::services::favicon::take_favicon_ready()
+        || clippi_core::services::file_status::take_status_changed()
+    {
+        dirty = true;
+    }
     if store::read(|rt| rt.quick_open) {
         for key in clippi_core::platform::keyboard_hook::take_events() {
             store::handle_quick_key(key);

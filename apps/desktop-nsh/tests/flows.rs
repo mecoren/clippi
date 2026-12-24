@@ -359,6 +359,12 @@ fn data_tab_backup_dialog_and_cleanup_now() {
     app.wait_for_gone("id:data-dialog", std::time::Duration::from_secs(3))
         .unwrap();
     app.press("id:cleanup-now").unwrap();
+    app.settle();
+    assert!(
+        app.screen().shows("没有需要清理的数据") || app.screen().shows("清理完成"),
+        "cleanup should report empty or completed"
+    );
+    app.press("id:cleanup-now").unwrap();
     app.wait_for("没有需要清理的数据").unwrap();
 }
 

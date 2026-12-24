@@ -714,6 +714,42 @@ fn type_badge(item: &ClipboardItem) -> &'static str {
     }
 }
 
+fn card_favicon_path(item: &ClipboardItem) -> Option<String> {
+    if item.display_kind() != DisplayKind::Link {
+        return None;
+    }
+    let domain = clippi_core::core::types::url_domain(&item.full_text);
+    if domain.is_empty() {
+        return None;
+    }
+    clippi_core::services::favicon::favicon_cache_path(&domain)
+}
+
+fn card_image_thumb_path(item: &ClipboardItem) -> Option<String> {
+    if item.display_kind() != DisplayKind::Image {
+        return None;
+    }
+    if let Some(thumb) = clippi_core::platform::clipboard::image_thumbnail_path(item.content_hash) {
+        return Some(thumb.to_string_lossy().to_string());
+    }
+    if !item.image_path.is_empty() {
+        clippi_core::platform::clipboard::ensure_thumbnail_for_image(
+            &item.image_path,
+            item.content_hash,
+        );
+    }
+    None
+}
+
+fn card_source_icon_path(item: &ClipboardItem) -> Option<String> {
+    if item.source_app_name.is_empty() {
+        return None;
+    }
+    clippi_core::core::paths::cache_app_icon(&item.source_app_name, &item.source_app_icon)
+        .filter(|path| path.exists())
+        .map(|path| path.to_string_lossy().to_string())
+}
+
 fn card_row(at: Position) -> impl IntoElement {
     let Some(item) = store::item_at(at.index()) else {
         return view().into_element();
@@ -732,6 +768,9 @@ fn card_row(at: Position) -> impl IntoElement {
             .cloned()
     });
     let context = store::item_context(&item);
+    let favicon = card_favicon_path(&item);
+    let thumb = card_image_thumb_path(&item);
+    let source_icon = card_source_icon_path(&item);
     let uploading = context.is_file
         && store::with_app(|app| {
             FileData::from_json(&item.file_data)
@@ -821,6 +860,14 @@ fn card_row(at: Position) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0 * s))
+                .when_some(favicon, |row, path| {
+                    row.child(
+                        image(path)
+                            .w(px(14.0 * s))
+                            .h(px(14.0 * s))
+                            .rounded(px(3.0 * s)),
+                    )
+                })
                 .child(
                     text(badge)
                         .text_size(px(10.5 * s))
@@ -855,14 +902,26 @@ fn card_row(at: Position) -> impl IntoElement {
                 .child(text(time).text_size(px(10.0 * s)).text_color(p.ink_3)),
         )
         .child(
-            view().flex_row().gap(px(6.0 * s)).items_center().child(
-                text(preview)
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_size(px(12.5 * s))
-                    .text_color(p.ink)
-                    .number_of_lines(2),
-            ),
+            view()
+                .flex_row()
+                .gap(px(6.0 * s))
+                .items_center()
+                .when_some(thumb, |row, path| {
+                    row.child(
+                        image(path)
+                            .w(px(46.0 * s))
+                            .h(px(36.0 * s))
+                            .rounded(px(radius::SM * s)),
+                    )
+                })
+                .child(
+                    text(preview)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(12.5 * s))
+                        .text_color(p.ink)
+                        .number_of_lines(2),
+                ),
         );
     if note_editing {
         body = body.child(inline_note_editor(p, s, item.note.clone()));
@@ -879,11 +938,19 @@ fn card_row(at: Position) -> impl IntoElement {
     }
     let mut meta = view().flex_row().items_center().gap(px(6.0 * s));
     if !item.source_app_name.is_empty() {
+        let app_row = view().flex_row().items_center().gap(px(4.0 * s));
+        let app_row = if let Some(path) = source_icon {
+            app_row.child(image(path).w(px(12.0 * s)).h(px(12.0 * s)))
+        } else {
+            app_row
+        };
         meta = meta.child(
-            text(item.source_app_name.clone())
-                .text_size(px(10.0 * s))
-                .text_color(p.ink_3)
-                .number_of_lines(1),
+            app_row.child(
+                text(item.source_app_name.clone())
+                    .text_size(px(10.0 * s))
+                    .text_color(p.ink_3)
+                    .number_of_lines(1),
+            ),
         );
     }
     for tag in item.tags.iter().take(3) {

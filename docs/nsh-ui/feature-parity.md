@@ -37,7 +37,7 @@
 | B06 | 收藏筛选 / 清除筛选 / 空态 | 同上 + `list_area` | T, M | ✅ |
 | B07 | 标签筛选 / 来源应用筛选行 | `store::tags` 标签胶囊 + OR/AND 切换；来源应用行 | C, M | ✅ |
 | B08 | 虚拟化列表、分页加载、空态、加载错误态 | `list` + `store::load_more_items`（接近底部自动翻倍页宽，`on_load_more` 阈值 3 个视口，复用核心 `AppState::grow_loaded_page` 增量分页）+ 空态/加载错误态 | C, T | ✅ |
-| B09 | 卡片：文本/富文本/图片/文件/链接/路径/邮箱/电话/密钥/颜色/到期标记 | 类型角标 + 预览文本；数据来自 `item.display_kind()` | T, M | 🟡（无缩略图/favicon/来源图标） |
+| B09 | 卡片：文本/富文本/图片/文件/链接/路径/邮箱/电话/密钥/颜色/到期标记 | 类型角标 + 预览文本；图片条目显示缩略图（核心 `image_thumbnail_path` / 缺失时后台 `ensure_thumbnail_for_image`）、链接显示缓存 favicon、来源应用显示缓存图标（`cache_app_icon`）；运行时 200ms 轮询消费缩略图/favicon/文件状态就绪信号触发重绘 | C | ✅（真实桌面视觉需实机复核） |
 | B10 | 卡片头：类型、置顶、收藏、时间、选中序号；底部：标签/备注/来源 | `card_row` | T, M | ✅ |
 | B11 | 卡片悬停/选中工具栏（复制/粘贴/编辑/收藏/置顶/预览/删除） | 行内局部 hover 信号 + `when(selected || hovered)` 显示的 `card_actions` | T, M | ✅ |
 | B12 | 底栏版本与计数、Toast | `bottom_bar`、`toast_view` | C, M | ✅ |
@@ -107,6 +107,7 @@
 - `crates/clippi-core/src/core/i18n_keys.rs`：新增 `CtxClose`、`EditCharCount`、`ConfirmDeleteTagStep2Title`、`FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered`、`TransferUploading`、`TransferSelectAll`、`TransferSelectNone`、`QuickOpenNow` 等 key。
 - `crates/clippi-core/src/core/emoji.rs`：共享 `vertical_selection`（上下网格导航，含不满一行的最近使用行），gpui 与 NSH 共用。
 - `crates/clippi-core/src/core/cache_cleanup.rs`：共享清理到期判定 `cleanup_marker_for_interval` / `cache_cleanup_due` / `retention_cleanup_due` / `transfer_cleanup_due`，gpui 与 NSH 共用。
+- `crates/clippi-core/src/platform/clipboard.rs`：`take_thumbnail_ready` 提升为公开，供 NSH 轮询消费缩略图就绪信号重绘卡片。
 - `crates/clippi-core/src/platform/system_font.rs`：新增 Windows GDI `system_font_families()` 枚举系统字体族（含单测）。
 
 ## H. 阶段二 / 三已落（持续更新）
@@ -123,6 +124,7 @@
 - **快速粘贴窗口**：独立非激活 Popup 小窗（无边框、不占任务栏）在光标附近弹出，复用核心键盘钩子转发 ↑↓/翻页/数字槽位/Alt+1–9/搜索字符/Enter/Shift+Enter/Ctrl+Enter/Esc；底部提示条展示高级粘贴动作并按条目类型切换（位图/路径/OCR/RGB/HEX/收藏/删除），类型筛选条带 Alt 角标；设置页提供「打开快速窗口」入口便于手动验证。
 - **悬停预览与连接线**：卡片悬停按设置延迟显示右侧紧凑预览浮窗（离开 180ms 宽限、进入面板保持，含「放大查看」），主窗口 Canvas 绘制卡片锚点到面板的贝塞尔连接线与端点；几何计算有 2 条单测，真实鼠标悬停需实机复核。
 - **搜索防抖**：主搜索框输入即时回显，过滤按 150ms 尾部防抖调度（空查询立即生效），Enter/粘贴前强制落定待处理查询；无头流程覆盖防抖窗口前后行为。
+- **卡片视觉**：图片卡片显示缩略图（缺失时后台生成）、链接显示缓存 favicon、来源应用显示缓存图标；运行时消费缩略图/favicon/文件状态就绪信号触发重绘。真实桌面视觉需实机复核。
 - **预览增强**：Markdown 渲染/原文双标签、HTML 可见文本、RTF 转纯文本、图片缩放（按钮/滚轮/重置）与拖拽平移、图片缺失提示；卡片增加稳定测试 id。
 - **版本更新**：版本页按更新阶段切换状态/按钮（检查、下载、验证、安装、立即重启），下载进度条，更新说明与当前说明切换；运行时轮询后台线程相位、托盘检查更新与红点联动，24h 自动检查。
 - **数据页**：数据库位置更改（选择文件 → 两步时停确认 → checkpoint/复制/切换/重启）、备份/恢复内容选择与后台执行、恢复两步时停确认、立即清理（孤儿缓存/过期 tombstone/保留期/失效条目）并更新清理标记。
