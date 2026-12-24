@@ -42,7 +42,7 @@
 
 单测（18 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名；Emoji 分类键覆盖三种标签、最近使用与 Unicode 分组拆分、搜索跨分类与符号「常用」排序、上下导航按最近使用行落位；传输站多选哈希切换；配置同步错误映射到已登记 i18n 文案；HTML 往返缓存与文本段回填、无缓存切入 HTML 保留缓冲、Markdown 预览行解析、HTML 可见文本预览；窗口定位（居中/跟随鼠标/记住位置/副屏负坐标/边缘钳制）。
 
-根 workspace 另增：`platform::system_font` 系统字体枚举单测（Segoe UI 存在、无竖排 `@` 字体），`cargo test i18n` 通过（新增 `FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered`）；`cargo test --lib backup` 8 条通过（备份/恢复归档校验、选择性恢复、平台校验）；`cargo test --lib services::update::` 29 条通过（渠道选择/OSS 清单/资产校验/定时检查）；`core::emoji::tests` 6 条通过（含共享 `vertical_selection` 上下导航 2 条，gpui 与 NSH 共用同一实现）；`cargo test --lib services::config_sync::` 6 条通过（上传/下载/缺失/超限/无效快照/错误透传）。
+根 workspace 另增：`platform::system_font` 系统字体枚举单测（Segoe UI 存在、无竖排 `@` 字体），`cargo test i18n` 通过（新增 `FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered`）；`cargo test --lib backup` 8 条通过（备份/恢复归档校验、选择性恢复、平台校验）；`cargo test --lib services::update::` 29 条通过（渠道选择/OSS 清单/资产校验/定时检查）；`core::emoji::tests` 6 条通过（含共享 `vertical_selection` 上下导航 2 条，gpui 与 NSH 共用同一实现）；`cargo test --lib services::config_sync::` 6 条通过（上传/下载/缺失/超限/无效快照/错误透传）；`cargo test --lib cache_cleanup` 26 条通过（含共享清理到期判定 3 条：周清理/保留期/传输站过期，gpui 与 NSH 共用）。
 
 核心 i18n 新增 `ConfirmDeleteTagStep2Title`（删除标签第二步标题）、`TransferUploading`、`TransferSelectAll`、`TransferSelectNone`，`cargo test i18n` 通过。
 

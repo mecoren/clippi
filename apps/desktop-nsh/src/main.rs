@@ -9,7 +9,7 @@ fn main() -> impl std::process::Termination {
     if !clippi_nsh::boot::prepare_process() {
         return std::process::ExitCode::SUCCESS;
     }
-    platform::run_app(
+    let code = platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<clippi_nsh::App>()),
         platform::AppOptions {
             title: "Clippi".to_owned(),
@@ -17,5 +17,7 @@ fn main() -> impl std::process::Termination {
             size: (480, 720),
             ..Default::default()
         },
-    )
+    );
+    clippi_core::services::usage_touch::flush();
+    code
 }

@@ -33,6 +33,42 @@ const EDITOR_MIRROR_MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 
 // ── Configuration types ────────────────────────────────────────────────
 
+/// Marker stored in settings for the current periodic cleanup interval.
+pub fn cleanup_marker_for_interval(interval: &str, today: chrono::NaiveDate) -> String {
+    match interval {
+        "weekly" => {
+            use chrono::Datelike;
+            let week = today.iso_week();
+            format!("{}-W{:02}", week.year(), week.week())
+        }
+        _ => today.format("%Y-%m-%d").to_string(),
+    }
+}
+
+/// Whether the cache/tombstone cleanup period has not been recorded yet.
+pub fn cache_cleanup_due(interval: &str, last_marker: &str, today: chrono::NaiveDate) -> bool {
+    interval != "never" && cleanup_marker_for_interval(interval, today) != last_marker
+}
+
+/// Whether retention cleanup is enabled and has not run today.
+pub fn retention_cleanup_due(
+    retention_days: u32,
+    last_date: &str,
+    today: chrono::NaiveDate,
+) -> bool {
+    retention_days > 0 && today.format("%Y-%m-%d").to_string() != last_date
+}
+
+/// Whether transfer-station expiry cleanup should run today.
+pub fn transfer_cleanup_due(
+    transfer_available: bool,
+    retention_days: u32,
+    last_date: &str,
+    today: chrono::NaiveDate,
+) -> bool {
+    transfer_available && retention_cleanup_due(retention_days, last_date, today)
+}
+
 /// Options controlling which phases a cleanup pass should execute.
 #[derive(Debug, Clone)]
 pub struct CleanupOptions {
@@ -2018,5 +2054,42 @@ mod tests {
         let db_path = dir.join("clippi-test.db");
         let db = Database::open(&db_path.to_string_lossy()).unwrap();
         (db_path, db)
+    }
+}
+
+#[cfg(test)]
+mod cleanup_schedule_tests {
+    use super::{
+        cache_cleanup_due, cleanup_marker_for_interval, retention_cleanup_due, transfer_cleanup_due,
+    };
+    use chrono::NaiveDate;
+
+    #[test]
+    fn weekly_cache_marker_does_not_drive_daily_retention_marker() {
+        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
+        let weekly_marker = cleanup_marker_for_interval("weekly", today);
+
+        assert_eq!(weekly_marker, "2026-W30");
+        assert!(!cache_cleanup_due("weekly", &weekly_marker, today));
+        assert!(retention_cleanup_due(7, &weekly_marker, today));
+        assert!(!retention_cleanup_due(7, "2026-07-20", today));
+    }
+
+    #[test]
+    fn never_cache_interval_still_allows_retention_cleanup() {
+        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
+
+        assert!(!cache_cleanup_due("never", "", today));
+        assert!(retention_cleanup_due(1, "", today));
+    }
+
+    #[test]
+    fn transfer_cleanup_runs_daily_when_the_backend_is_available() {
+        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
+
+        assert!(transfer_cleanup_due(true, 3, "", today));
+        assert!(!transfer_cleanup_due(true, 3, "2026-07-20", today));
+        assert!(!transfer_cleanup_due(false, 3, "", today));
+        assert!(!transfer_cleanup_due(true, 0, "", today));
     }
 }

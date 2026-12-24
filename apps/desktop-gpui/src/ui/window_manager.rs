@@ -24,6 +24,9 @@ use crate::ui::quick_paste::QUICK_WINDOW_CORNER_RADIUS;
 use crate::ui::quick_paste::{
     quick_window_height, QuickPasteEvent, QuickPasteView, QUICK_WINDOW_WIDTH,
 };
+use clippi_core::core::cache_cleanup::{
+    cache_cleanup_due, cleanup_marker_for_interval, retention_cleanup_due, transfer_cleanup_due,
+};
 use clippi_core::core::data_operation::{DataOperationGuard, DataOperationState};
 use clippi_core::core::frontend::{
     clamp_to_work_area, PositionMode, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, PANEL_OFFSET_X,
@@ -542,33 +545,6 @@ pub enum WindowManagerEvent {
 enum UpdateCheckMode {
     Manual,
     Scheduled,
-}
-
-fn cleanup_marker_for_interval(interval: &str, today: chrono::NaiveDate) -> String {
-    match interval {
-        "weekly" => {
-            let wk = today.iso_week();
-            format!("{}-W{:02}", wk.year(), wk.week())
-        }
-        _ => today.format("%Y-%m-%d").to_string(),
-    }
-}
-
-fn cache_cleanup_due(interval: &str, last_marker: &str, today: chrono::NaiveDate) -> bool {
-    interval != "never" && cleanup_marker_for_interval(interval, today) != last_marker
-}
-
-fn retention_cleanup_due(retention_days: u32, last_date: &str, today: chrono::NaiveDate) -> bool {
-    retention_days > 0 && today.format("%Y-%m-%d").to_string() != last_date
-}
-
-fn transfer_cleanup_due(
-    transfer_available: bool,
-    retention_days: u32,
-    last_date: &str,
-    today: chrono::NaiveDate,
-) -> bool {
-    transfer_available && retention_cleanup_due(retention_days, last_date, today)
 }
 
 /// Non-persistent runtime status for the Win+V takeover feature (Windows only).
@@ -8043,43 +8019,6 @@ mod geometry_persistence_tests {
     fn geometry_retry_delay_is_exponential_and_capped() {
         let delays: Vec<_> = (1..=7).map(geometry_retry_delay).collect();
         assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30].map(Duration::from_secs));
-    }
-}
-
-#[cfg(test)]
-mod cleanup_schedule_tests {
-    use super::{
-        cache_cleanup_due, cleanup_marker_for_interval, retention_cleanup_due, transfer_cleanup_due,
-    };
-    use chrono::NaiveDate;
-
-    #[test]
-    fn weekly_cache_marker_does_not_drive_daily_retention_marker() {
-        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
-        let weekly_marker = cleanup_marker_for_interval("weekly", today);
-
-        assert_eq!(weekly_marker, "2026-W30");
-        assert!(!cache_cleanup_due("weekly", &weekly_marker, today));
-        assert!(retention_cleanup_due(7, &weekly_marker, today));
-        assert!(!retention_cleanup_due(7, "2026-07-20", today));
-    }
-
-    #[test]
-    fn never_cache_interval_still_allows_retention_cleanup() {
-        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
-
-        assert!(!cache_cleanup_due("never", "", today));
-        assert!(retention_cleanup_due(1, "", today));
-    }
-
-    #[test]
-    fn transfer_cleanup_runs_daily_when_the_backend_is_available() {
-        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
-
-        assert!(transfer_cleanup_due(true, 3, "", today));
-        assert!(!transfer_cleanup_due(true, 3, "2026-07-20", today));
-        assert!(!transfer_cleanup_due(false, 3, "", today));
-        assert!(!transfer_cleanup_due(true, 0, "", today));
     }
 }
 

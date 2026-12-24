@@ -277,6 +277,19 @@ enum DataOpResult {
 }
 
 static DATA_RESULT: std::sync::Mutex<Option<DataOpResult>> = std::sync::Mutex::new(None);
+static MAINTENANCE_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static MAINTENANCE_RETRY_AFTER: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+static MAINTENANCE_RESULT: std::sync::Mutex<Option<PeriodicMaintenanceResult>> =
+    std::sync::Mutex::new(None);
+
+struct PeriodicMaintenanceResult {
+    stats: Option<clippi_core::core::cache_cleanup::CleanupStats>,
+    cache_marker: Option<String>,
+    retention_marker: Option<String>,
+    error: Option<String>,
+}
 static UPDATE_PHASE: std::sync::Mutex<Option<clippi_core::services::update::UpdatePhase>> =
     std::sync::Mutex::new(None);
 static UPDATE_INFO: std::sync::Mutex<Option<clippi_core::services::update::UpdateInfo>> =
@@ -3593,6 +3606,176 @@ pub fn cleanup_now() {
     } else {
         show_toast_info(clippi_core::core::i18n_keys::I18nKey::ToastCleanupDone.text());
     }
+}
+
+// ── 周期性维护 ────────────────────────────────────────────────────────────
+
+/// 周期性维护：按设置到期检查并后台执行缓存/保留期清理与传输站过期清理。
+/// 返回 true 表示界面状态发生变化，需要重绘。
+pub fn poll_periodic_maintenance() -> bool {
+    use clippi_core::core::cache_cleanup::{
+        CleanupOptions, CleanupSyncScope, cache_cleanup_due, cleanup_marker_for_interval,
+        retention_cleanup_due, run_cleanup_with_options, transfer_cleanup_due,
+    };
+    const RETRY_BACKOFF: Duration = Duration::from_secs(3600);
+
+    let result = MAINTENANCE_RESULT
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some(result) = result {
+        MAINTENANCE_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        return apply_periodic_maintenance_result(result, RETRY_BACKOFF);
+    }
+    if MAINTENANCE_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    if let Ok(retry) = MAINTENANCE_RETRY_AFTER.lock()
+        && let Some(when) = *retry
+        && std::time::Instant::now() < when
+    {
+        return false;
+    }
+    let today = chrono::Local::now().date_naive();
+    let (cache_needed, retention_needed, transfer_needed) = with_app(|app| {
+        let settings = &app.settings;
+        (
+            cache_cleanup_due(
+                settings.cleanup_interval.as_str(),
+                &settings.cleanup_last_date,
+                today,
+            ),
+            retention_cleanup_due(
+                settings.retention_days,
+                &settings.retention_cleanup_last_date,
+                today,
+            ),
+            transfer_cleanup_due(
+                app.transfer_available(),
+                settings.transfer_retention_days,
+                &settings.transfer_cleanup_last_date,
+                today,
+            ),
+        )
+    })
+    .unwrap_or((false, false, false));
+    if !cache_needed && !retention_needed && !transfer_needed {
+        return false;
+    }
+    let daily_marker = today.format("%Y-%m-%d").to_string();
+    if transfer_needed {
+        app_update(|app| {
+            app.queue_daily_transfer_cleanup();
+            app.settings.transfer_cleanup_last_date = daily_marker.clone();
+            app.settings.save();
+        });
+    }
+    if !cache_needed && !retention_needed {
+        return true;
+    }
+    let settings = with_settings(|settings| settings.clone());
+    let options = CleanupOptions {
+        clean_orphan_cache: cache_needed,
+        clean_expired_tombstones: cache_needed,
+        retention_days: (retention_needed && settings.retention_days > 0)
+            .then_some(settings.retention_days),
+        clean_stale_items: settings.cleanup_stale_items && cache_needed,
+    };
+    let scope = CleanupSyncScope {
+        include_images: settings.sync_include_images,
+        favorites_only: settings.sync_favorites_only,
+        device_name: clippi_core::services::backends::local_folder::hostname(),
+    };
+    let db_path = settings.resolve_db_path();
+    let cache_marker = cache_needed
+        .then(|| cleanup_marker_for_interval(settings.cleanup_interval.as_str(), today));
+    let retention_marker = retention_needed.then(|| daily_marker.clone());
+    MAINTENANCE_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let result = match clippi_core::core::db::Database::open_for_job(&db_path.to_string_lossy())
+        {
+            Ok(db) => PeriodicMaintenanceResult {
+                stats: Some(run_cleanup_with_options(&db, &options, Some(&scope))),
+                cache_marker,
+                retention_marker,
+                error: None,
+            },
+            Err(error) => PeriodicMaintenanceResult {
+                stats: None,
+                cache_marker,
+                retention_marker,
+                error: Some(error.to_string()),
+            },
+        };
+        if let Ok(mut slot) = MAINTENANCE_RESULT.lock() {
+            *slot = Some(result);
+        }
+    });
+    false
+}
+
+fn apply_periodic_maintenance_result(
+    result: PeriodicMaintenanceResult,
+    retry_backoff: Duration,
+) -> bool {
+    let Some(stats) = result.stats else {
+        log::error!(
+            "periodic cleanup failed: {}",
+            result.error.unwrap_or_default()
+        );
+        if let Ok(mut slot) = MAINTENANCE_RETRY_AFTER.lock() {
+            *slot = Some(std::time::Instant::now() + retry_backoff);
+        }
+        return false;
+    };
+    let cache_ok = stats.scan_complete && stats.cache_remove_failed == 0;
+    let retention_ok = !stats.retention_failed;
+    let need_retry = (result.cache_marker.is_some() && !cache_ok)
+        || (result.retention_marker.is_some() && !retention_ok);
+    if let Ok(mut slot) = MAINTENANCE_RETRY_AFTER.lock() {
+        *slot = need_retry.then(|| std::time::Instant::now() + retry_backoff);
+    }
+    for id in &stats.deleted_hotkey_item_ids {
+        crate::runtime::unregister_item_hotkey(*id);
+    }
+    let items_changed = stats.expired_items > 0 || stats.stale_items > 0;
+    let sync_dirty = stats.sync_dirty;
+    let deleted_files = stats.deleted_file_paths.clone();
+    app_update(|app| {
+        if sync_dirty {
+            app.sync_dirty
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if !deleted_files.is_empty() {
+            app.clear_deleted_file_transfer_associations(deleted_files);
+        }
+        if cache_ok && let Some(marker) = result.cache_marker.clone() {
+            app.settings.cleanup_last_date = marker;
+        }
+        if retention_ok && let Some(marker) = result.retention_marker.clone() {
+            app.settings.retention_cleanup_last_date = marker;
+        }
+        app.settings.save();
+        if items_changed {
+            app.reload_items();
+        }
+    });
+    if items_changed {
+        update(|rt| rt.sync_selection());
+    }
+    if !stats.is_empty() || need_retry {
+        log::info!(
+            "periodic cleanup: {} orphan images, {} unreferenced icons, {} expired tombstones, {} expired items, {} stale items ({} removal failures; complete: {})",
+            stats.orphan_images,
+            stats.unreferenced_icons,
+            stats.expired_tombstones,
+            stats.expired_items,
+            stats.stale_items,
+            stats.cache_remove_failed,
+            stats.scan_complete,
+        );
+    }
+    items_changed || !stats.is_empty() || need_retry
 }
 
 // ── 更新检查 / 下载 / 安装 ────────────────────────────────────────────────

@@ -95,7 +95,7 @@
 |---|---|---|---|---|
 | F01 | 全局热键：主/快速/纯文本/条目/最近项；回退链/冲突校验/录制 | 启动注册与设置变更同步；主/快速/纯文本/条目/最近项全部接录制与冲突提示，设置页录制 UI 与最近十项已接；回退链由 core listener 提供 | C, M, T | ✅（真实桌面录制需实机复核） |
 | F02 | 剪贴板采集规则：去重、上限、HTML/RTF/文件/图片/颜色/密钥、压缩、提示音 | 复用 `GpuiClipboardService::poll_state` | M | ✅ |
-| F03 | 200ms 轮询：剪贴板、同步、传输站、更新、用量、缓存维护、配置同步 | 剪贴板/同步/传输站/系统外观/托盘/热键/外部编辑器回写/更新/配置同步（`ConfigSyncService` 结果收集 + 忙碌状态）已接；用量、缓存维护待接 | C, M | 🟡 |
+| F03 | 200ms 轮询：剪贴板、同步、传输站、更新、用量、缓存维护、配置同步 | 剪贴板/同步/传输站/系统外观/托盘/热键/外部编辑器回写/更新/配置同步（`ConfigSyncService` 结果收集 + 忙碌状态）/周期性维护（缓存、保留期、传输站过期清理到期判定，后台线程执行 + 1h 重试退避，完成回写标记/重载列表/注销已删条目热键）已接；用量触摸由核心后台队列持久化，进程退出前 `usage_touch::flush()` | C, T | ✅ |
 | F04 | 托盘：显示/设置/检查更新/重启/退出、语言刷新 | `runtime.rs` | C, M | ✅ |
 | F05 | 单实例（按渠道端口）与第二次启动唤起主窗口 | `main.rs` + `runtime::request_show` | C, M | ✅ |
 | F06 | Win+V 接管、开机自启、任务栏/停靠图标设置 | Win+V 接管/目标已同步热键监听器；开机自启调用 core `set_auto_start` 并处理降级提示；任务栏图标即时应用；系统注册实际效果需真实桌面复核 | C | ✅ |
@@ -106,6 +106,7 @@
 
 - `crates/clippi-core/src/core/i18n_keys.rs`：新增 `CtxClose`、`EditCharCount`、`ConfirmDeleteTagStep2Title`、`FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered`、`TransferUploading`、`TransferSelectAll`、`TransferSelectNone` 等 key。
 - `crates/clippi-core/src/core/emoji.rs`：共享 `vertical_selection`（上下网格导航，含不满一行的最近使用行），gpui 与 NSH 共用。
+- `crates/clippi-core/src/core/cache_cleanup.rs`：共享清理到期判定 `cleanup_marker_for_interval` / `cache_cleanup_due` / `retention_cleanup_due` / `transfer_cleanup_due`，gpui 与 NSH 共用。
 - `crates/clippi-core/src/platform/system_font.rs`：新增 Windows GDI `system_font_families()` 枚举系统字体族（含单测）。
 
 ## H. 阶段二 / 三已落（持续更新）
@@ -116,6 +117,7 @@
 - **Emoji 分类与键盘导航**：分类条按 `emoji/kaomoji/symbols` 分类过滤（符号「常用」按固定顺序前置），搜索跨分类；选中高亮、↑↓/←→ 移动与列表滚动跟随（输入框聚焦时 ↑↓ 同样生效）、Enter 粘贴所选、Esc 返回。
 - **传输站**：同步页可开关中转站、设置自动过期天数并选择中转后端（未配置后端/任务进行中有 toast 提示），切换后即时重载传输服务；主卡片文件上传中显示「上传中」；传输站支持多选/全选、下载中状态与批量删除确认，后台清单刷新后自动清除失效选择。
 - **配置同步**：同步页新增配置同步分组（后端选择、上传/应用按钮，无后端或任务进行中禁用）；上传覆盖确认与应用云端配置（重启）确认走根级浮层，支持取消、关闭与 Esc；运行时 200ms 轮询 `ConfigSyncService` 结果并映射错误提示，应用时先备份当前配置再合并白名单字段并重启。
+- **周期性维护**：运行时 200ms 轮询按清理间隔/保留期/传输站过期到期判定调度维护：传输站清理入队，缓存与保留期清理在后台线程执行并带回标记、同步脏标记与失效条目信息，完成后回写设置、重载列表、注销已删条目热键；失败后 1 小时退避重试；退出前刷写后台用量队列。
 - **预览增强**：Markdown 渲染/原文双标签、HTML 可见文本、RTF 转纯文本、图片缩放（按钮/滚轮/重置）与拖拽平移、图片缺失提示；卡片增加稳定测试 id。
 - **版本更新**：版本页按更新阶段切换状态/按钮（检查、下载、验证、安装、立即重启），下载进度条，更新说明与当前说明切换；运行时轮询后台线程相位、托盘检查更新与红点联动，24h 自动检查。
 - **数据页**：数据库位置更改（选择文件 → 两步时停确认 → checkpoint/复制/切换/重启）、备份/恢复内容选择与后台执行、恢复两步时停确认、立即清理（孤儿缓存/过期 tombstone/保留期/失效条目）并更新清理标记。
