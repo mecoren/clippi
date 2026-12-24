@@ -440,6 +440,7 @@ ORDER BY pinned DESC, updated_at DESC LIMIT 128 OFFSET ?;
 | 8 读路径 | `PRAGMA mmap_size = 256MB`：关键字扫描 65–112 ms → 18 ms，不增加 SQLite 页缓存堆 | `0885cde` |
 | 3 列表页载荷 | v13 新增 `list_preview` / `list_preview_len`（写时预览 + 字节长度戳）：列表页 31.5 ms → 8.0 ms；旧行自动回退、无启动回填 | 本次 |
 | 6 每帧渲染（P3） | 卡片派生（`rich_data`/`file_data`/类型/二维码/富文本预览）按内容指纹缓存、胶囊文本宽度整形缓存、列表项改存 `Rc<ClipboardItem>`（行内不再深拷贝载荷）、状态分类改借用（去掉每卡 5 次 `String` clone）、富文本行改用借用渲染 | 本次 |
+| 5 筛选排序（P4 ⑫） | v15 新增 `idx_source_pinned_updated` / `idx_source_pinned_created` / `idx_fav_created`：来源应用筛选与「收藏 + 创建时间排序」由复合索引直接按序取页，不再为每页建临时 B 树（`filtered_list_orders_are_index_served` 执行计划回归测试） | 本次 |
 | 防止回退 | 新增执行计划测试（聚合必须走索引）+ 预览一致性/过期回退/写路径刷新测试 | `0885cde` + 本次 |
 
 按本次实测，2 万条历史下「每次复制」的主线程成本从 **120–220 ms 降到约 10–20 ms**，「每次唤出」从 70–90 ms 降到约 20–30 ms（其中 13–16 ms 仍是列表页载荷，见下）。

@@ -147,6 +147,12 @@ const DB_MIGRATIONS: &[DbMigration] = &[
         // notes, favorites, tags or hotkeys.
         sql: "",
     },
+    DbMigration {
+        version: 15,
+        description: "Add composite filter+order indexes for source-app and created-at favorites",
+        // Also kept in [`ensure_filter_sort_indexes`] for the repair path.
+        sql: "",
+    },
 ];
 
 /// Run all pending database migrations, updating `PRAGMA user_version`.
@@ -197,6 +203,9 @@ pub fn run_db_migrations(conn: &Connection) -> rusqlite::Result<()> {
             }
             if migration.version == 14 {
                 dedupe_content_hashes(conn)?;
+            }
+            if migration.version == 15 {
+                ensure_filter_sort_indexes(conn)?;
             }
             conn.pragma_update(None, "user_version", migration.version)?;
         }
@@ -341,6 +350,7 @@ fn repair_db_schema(conn: &Connection) -> rusqlite::Result<()> {
         backfill_sync_pending(conn, &images_prefix())?;
     }
     ensure_perf_indexes(conn)?;
+    ensure_filter_sort_indexes(conn)?;
     ensure_list_preview_columns(conn)?;
     Ok(())
 }
@@ -415,6 +425,32 @@ pub(crate) fn ensure_perf_indexes(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// Indexes that serve the filtered list's `ORDER BY pinned DESC, <time> DESC`
+/// without a temporary B-tree sort.
+///
+/// - `idx_source_pinned_updated` / `idx_source_pinned_created`: the source-app
+///   filter is a single equality, so a composite index returns the page in
+///   order and `LIMIT` stops early instead of sorting every row of the app.
+/// - `idx_fav_created`: `idx_fav_sort` only covers the default `updated_at`
+///   order; `sort_by_created` + favorites-only needs its own sorted partial
+///   index.
+///
+/// Kept idempotent so the v15 migration and the schema repair both guarantee
+/// them on every open.
+pub(crate) fn ensure_filter_sort_indexes(conn: &Connection) -> rusqlite::Result<()> {
+    if !perf_index_columns_present(conn)? {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_source_pinned_updated
+             ON clipboard_items(source_app_name, pinned DESC, updated_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_source_pinned_created
+             ON clipboard_items(source_app_name, pinned DESC, created_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_fav_created
+             ON clipboard_items(pinned DESC, created_at DESC) WHERE is_favorite = 1;",
+    )
+}
+
 /// Whether `clipboard_items` has every column the perf-index predicates use.
 fn perf_index_columns_present(conn: &Connection) -> rusqlite::Result<bool> {
     let mut stmt = conn.prepare("PRAGMA table_info(clipboard_items)")?;
@@ -429,6 +465,7 @@ fn perf_index_columns_present(conn: &Connection) -> rusqlite::Result<bool> {
         "note",
         "custom_hotkey",
         "pinned",
+        "source_app_name",
     ]
     .iter()
     .all(|required| columns.iter().any(|column| column == required)))
@@ -1087,6 +1124,37 @@ mod tests {
                     "list order ({order_col}) must be index-served, plan was {plan:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn v15_creates_filter_sort_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clippi.db");
+        drop(crate::core::db::Database::open(path.to_str().unwrap()).unwrap());
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, DB_VERSION);
+
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .unwrap();
+        let names: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        for index in [
+            "idx_source_pinned_updated",
+            "idx_source_pinned_created",
+            "idx_fav_created",
+        ] {
+            assert!(
+                names.iter().any(|name| name == index),
+                "missing {index}: {names:?}"
+            );
         }
     }
 

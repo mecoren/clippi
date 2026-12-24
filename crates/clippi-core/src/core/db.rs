@@ -4620,6 +4620,79 @@ mod tests {
         }
     }
 
+    /// 筛选后的列表页（来源应用 / 收藏 + 两种时间排序）必须走复合索引，
+    /// 不能把命中行塞进临时 B 树排序。审计实测 2 万条时来源筛选一页 14.7 ms，
+    /// 主要成本就是每次翻页都重排整个筛选集。
+    #[test]
+    fn filtered_list_orders_are_index_served() {
+        let db = Database::open(":memory:").unwrap();
+        for i in 0..2_000u64 {
+            insert_item(&db, i, "row", "2026-01-01T00:00:00Z");
+        }
+        // Widen rows and spread values so the planner sees realistic
+        // selectivity (see `capture_aggregates_are_index_served`).
+        db.conn
+            .execute(
+                "UPDATE clipboard_items SET
+                     full_text = ?1,
+                     source_app_icon = ?2,
+                     source_app_name = 'App' || (id % 8),
+                     is_favorite = (id % 5 = 0)",
+                rusqlite::params!["x".repeat(2_048), "A".repeat(2_400)],
+            )
+            .unwrap();
+        let cases: [(&str, String, &[&str]); 3] = [
+            (
+                "source app + updated_at",
+                "SELECT id FROM clipboard_items WHERE source_app_name = 'App3' \
+                 ORDER BY pinned DESC, updated_at DESC LIMIT 200"
+                    .to_string(),
+                &["idx_source_pinned_updated"],
+            ),
+            (
+                "source app + created_at",
+                "SELECT id FROM clipboard_items WHERE source_app_name = 'App3' \
+                 ORDER BY pinned DESC, created_at DESC LIMIT 200"
+                    .to_string(),
+                &["idx_source_pinned_created"],
+            ),
+            (
+                "favorites + created_at",
+                "SELECT id FROM clipboard_items WHERE is_favorite = 1 \
+                 ORDER BY pinned DESC, created_at DESC LIMIT 200"
+                    .to_string(),
+                &["idx_fav_created"],
+            ),
+        ];
+        for (name, sql, expected_indexes) in cases {
+            let mut stmt = db
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let plan: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(3))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect();
+            assert!(
+                !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+                "{name} sorts in memory: {plan:?}"
+            );
+            assert!(
+                !plan
+                    .iter()
+                    .any(|step| step.starts_with("SCAN clipboard_items") && !step.contains("USING")),
+                "{name} scans the whole table: {plan:?}"
+            );
+            assert!(
+                expected_indexes
+                    .iter()
+                    .any(|index| plan.iter().any(|step| step.contains(index))),
+                "{name} must be served by one of {expected_indexes:?}: {plan:?}"
+            );
+        }
+    }
+
     /// 列表预览在写入时算好；预览里的每个字段都被截到与 SQL 投影相同的上限，
     /// 戳是「源 payload 的字节长度」。
     #[test]
