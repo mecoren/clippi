@@ -918,20 +918,23 @@ fn bottom_bar(p: Palette, s: f32) -> impl IntoElement {
         )
 }
 
-/// 全局浮层（Toast / 预览 / 确认弹窗）：由根组件的动态区域渲染，跨页面可见。
-pub fn overlays_root() -> impl IntoElement {
+/// 全局浮层（Toast / 预览 / 确认弹窗）：作为根布局的直接子元素铺满窗口。
+pub fn overlays_root() -> Vec<AnyElement> {
     let p = store::current_palette();
     let s = store::current_font_scale();
-    overlays(p, s)
-}
-
-fn overlays(p: Palette, s: f32) -> impl IntoElement {
     let (preview_id, confirm, toast) =
         store::read(|rt| (rt.preview_id, rt.confirm.clone(), store::toast_message()));
-    view()
-        .children(toast.map(|(message, warning)| toast_view(p, s, message, warning)))
-        .children(preview_id.map(|id| crate::views::preview::overlay(p, s, id)))
-        .children(confirm.map(|confirm| confirm_dialog(p, s, confirm)))
+    let mut out: Vec<AnyElement> = Vec::new();
+    if let Some((message, warning)) = toast {
+        out.push(toast_view(p, s, message, warning).into_element());
+    }
+    if let Some(id) = preview_id {
+        out.push(crate::views::preview::overlay(p, s, id));
+    }
+    if let Some(confirm) = confirm {
+        out.push(confirm_dialog(p, s, confirm).into_element());
+    }
+    out
 }
 
 fn toast_view(p: Palette, s: f32, message: String, warning: bool) -> impl IntoElement {
@@ -1002,15 +1005,15 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
-        .right(px(0.0))
-        .bottom(px(0.0))
+        .w(relative(1.0))
+        .h(relative(1.0))
         .items_center()
         .justify_center()
         .bg(rgba(0x00000066))
         .child(
             view()
-                .w(px(360.0 * s))
-                .max_w(relative(0.9))
+                .w(relative(0.9))
+                .max_w(px(360.0 * s))
                 .flex()
                 .flex_col()
                 .gap(px(space::MD * s))

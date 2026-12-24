@@ -606,18 +606,6 @@ pub fn paste_clean(id: i64, transform_id: &'static str) {
 
 const HOLD_SECONDS: u64 = 5;
 
-fn arm_hold(token: u64) {
-    set_timeout(Duration::from_secs(HOLD_SECONDS), move || {
-        update(|rt| {
-            if rt.confirm_token == token
-                && let Some(confirm) = rt.confirm.as_mut()
-            {
-                confirm.ready = true;
-            }
-        });
-    });
-}
-
 pub fn request_delete(id: i64) {
     if with_settings(|settings| settings.confirm_delete) {
         update(|rt| {
@@ -663,7 +651,6 @@ pub fn request_clear_data() {
             token,
             hold_until: Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS)),
         });
-        arm_hold(token);
     });
 }
 
@@ -716,7 +703,6 @@ pub fn confirm_proceed() {
                         confirm.hold_until =
                             Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS));
                     }
-                    arm_hold(token);
                 });
             } else {
                 app_update(|app| app.clear_items());

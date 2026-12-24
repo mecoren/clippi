@@ -21,7 +21,9 @@ fn start() -> (
     unsafe {
         std::env::set_var("CLIPPI_NSH_HEADLESS", "1");
     }
-    let app = Headless::start(EngineConfig::new(Root::of::<clippi_nsh::App>())).unwrap();
+    let mut config = EngineConfig::new(Root::of::<clippi_nsh::App>());
+    config.clock = nsh_core::time::Clock::manual(std::time::UNIX_EPOCH).with_frames();
+    let app = Headless::start(config).unwrap();
     (app, dir, guard)
 }
 
@@ -105,4 +107,25 @@ fn edits_an_existing_item_and_saves_it() {
     app.press("保存").unwrap();
     app.wait_for("draft text updated").unwrap();
     assert!(app.screen().shows("draft text updated"));
+}
+
+#[test]
+fn clear_data_dialog_opens_and_cancel_keeps_items() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "clear me please");
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("数据").unwrap();
+    app.wait_for("危险操作").unwrap();
+    app.press("text:清空数据 >> nth=1").unwrap();
+    app.wait_for("清空剪贴板数据？（第 1 步 / 共 2 步）")
+        .unwrap();
+    assert!(app.screen().shows("包含收藏项"));
+    assert!(app.screen().shows("包含标签项"));
+    app.press("取消").unwrap();
+    app.wait_for("危险操作").unwrap();
+    app.press("←").unwrap();
+    app.wait_for("clear me please").unwrap();
+    assert!(app.screen().shows("clear me please"));
 }
