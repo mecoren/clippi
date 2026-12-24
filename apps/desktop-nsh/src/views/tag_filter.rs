@@ -9,7 +9,7 @@ use crate::store::{self, ReorderDrag};
 use crate::theme::{Palette, radius, space};
 use crate::ui;
 
-fn parse_color(hex: &str, fallback: Rgba) -> Rgba {
+pub(crate) fn parse_color(hex: &str, fallback: Rgba) -> Rgba {
     let hex = hex.trim().trim_start_matches('#');
     if hex.len() == 6
         && let Ok(value) = u32::from_str_radix(hex, 16)
@@ -138,6 +138,16 @@ pub fn panel_overlay(p: Palette, s: f32) -> AnyElement {
                                     .text_color(if active { p.accent } else { p.ink })
                                     .number_of_lines(1),
                             ),
+                    )
+                    .child(
+                        text("⚲")
+                            .text_size(px(10.5 * s))
+                            .text_color(if pinned { p.accent } else { p.ink_3 })
+                            .px(px(3.0 * s))
+                            .py(px(2.0 * s))
+                            .rounded(px(radius::SM * s))
+                            .test_id(&format!("tag-filter-pin-{tag_id}"))
+                            .on_press(move || store::toggle_pinned_tag(tag_id)),
                     )
                     .child(
                         text("✎")

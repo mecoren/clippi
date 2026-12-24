@@ -799,3 +799,33 @@ fn search_debounces_before_filtering() {
         .unwrap();
     assert!(app.screen().shows("alpha debounce"));
 }
+
+#[test]
+fn tag_sidebar_lists_pinned_tags_and_toggles_pin() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "sidebar item");
+    app.press("id:tag-filter-toggle").unwrap();
+    app.wait_for("标签筛选").unwrap();
+    app.type_text("text:搜索或创建标签", "sidebar").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("#sidebar").unwrap();
+    app.press("id:tag-filter-pin-1").unwrap();
+    app.settle();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("标签筛选", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.wait_for("id:tag-sidebar").unwrap();
+    assert!(app.screen().shows("sidebar"));
+    app.press("id:sidebar-tag-1").unwrap();
+    app.settle();
+    app.press("id:tag-filter-toggle").unwrap();
+    app.wait_for("标签筛选").unwrap();
+    app.press("id:tag-filter-pin-1").unwrap();
+    app.settle();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:tag-sidebar").unwrap();
+    app.press("id:sidebar-tag-1").unwrap();
+    app.wait_for_gone("id:tag-sidebar", std::time::Duration::from_secs(3))
+        .unwrap();
+}

@@ -3,7 +3,7 @@
 use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::i18n_keys::text_transform_label;
 use clippi_core::core::text_transform::TextTransform;
-use clippi_core::core::types::{ClipboardItem, DisplayKind, FileData, HotkeyPasteFormat};
+use clippi_core::core::types::{ClipboardItem, DisplayKind, FileData, HotkeyPasteFormat, TagInfo};
 use nsh_base::input;
 use nsh_core::desktop::{WindowControl, WindowMode};
 use nsh_core::element::desktop::{MenuItem, current_window, popup_menu_at};
@@ -51,26 +51,107 @@ fn main_body() -> impl IntoElement {
     let p = store::current_palette();
     let s = store::current_font_scale();
     let load_error = store::read(|rt| rt.load_error.clone());
-    view()
+    let sidebar_tags: Vec<TagInfo> = store::tags()
+        .into_iter()
+        .filter(|tag| store::tag_pinned(tag.id) || store::tag_filter_active(tag.id))
+        .collect();
+    let mut body = view()
         .relative()
         .flex_1()
         .w_full()
         .min_h(px(0.0))
         .flex()
-        .flex_col()
-        .child(
+        .flex_row();
+    if !sidebar_tags.is_empty() {
+        body = body.child(
             view()
                 .flex_none()
+                .h_full()
+                .w(px(64.0 * s))
+                .flex()
                 .flex_col()
-                .gap(px(space::SM * s))
-                .px(px(space::MD * s))
-                .pt(px(space::SM * s))
-                .pb(px(space::SM * s))
-                .child(filter_row(p, s))
-                .child(batch_or_source_row(p, s)),
+                .gap(px(2.0 * s))
+                .py(px(space::SM * s))
+                .border_r_1()
+                .border_color(p.stroke)
+                .bg(p.layer)
+                .test_id("tag-sidebar")
+                .children(sidebar_tags.into_iter().map(|tag| sidebar_tag(p, s, tag))),
+        );
+    }
+    body.child(
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .child(
+                view()
+                    .flex_none()
+                    .flex_col()
+                    .gap(px(space::SM * s))
+                    .px(px(space::MD * s))
+                    .pt(px(space::SM * s))
+                    .pb(px(space::SM * s))
+                    .child(filter_row(p, s))
+                    .child(batch_or_source_row(p, s)),
+            )
+            .child(list_area(p, s, load_error))
+            .child(bottom_bar(p, s)),
+    )
+}
+
+fn sidebar_tag(p: Palette, s: f32, tag: TagInfo) -> impl IntoElement {
+    let id = tag.id;
+    let active = store::tag_filter_active(id);
+    let pinned = store::tag_pinned(id);
+    let dot = crate::views::tag_filter::parse_color(&tag.color, p.accent);
+    view()
+        .mx(px(4.0 * s))
+        .h(px(24.0 * s))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0 * s))
+        .px(px(5.0 * s))
+        .rounded(px(radius::SM * s))
+        .bg(if active {
+            p.accent_soft
+        } else {
+            p.layer.opacity(0.0)
+        })
+        .hover(move |style| style.bg(p.hover))
+        .test_id(&format!("sidebar-tag-{id}"))
+        .on_press(move || store::toggle_tag_filter(id))
+        .on_context_menu(move |_: &ContextMenuEvent| store::toggle_pinned_tag(id))
+        .child(
+            view()
+                .w(px(7.0 * s))
+                .h(px(7.0 * s))
+                .flex_none()
+                .rounded(px(radius::PILL))
+                .bg(dot),
         )
-        .child(list_area(p, s, load_error))
-        .child(bottom_bar(p, s))
+        .child(
+            text(tag.name.clone())
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(10.5 * s))
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    p.accent
+                } else if pinned {
+                    p.ink
+                } else {
+                    p.ink_3
+                })
+                .number_of_lines(1),
+        )
 }
 
 fn titlebar(p: Palette, s: f32) -> impl IntoElement {

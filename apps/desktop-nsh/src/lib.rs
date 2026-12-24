@@ -28,6 +28,21 @@ pub fn App() -> impl IntoElement {
     if !boot::prepare_process() {
         quit();
     }
+    if let Some(error) = store::read(|rt| rt.load_error.clone()) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static FATAL_SHOWN: AtomicBool = AtomicBool::new(false);
+        if !FATAL_SHOWN.swap(true, Ordering::SeqCst) {
+            let db_path =
+                store::with_settings(|settings| settings.resolve_db_path().display().to_string());
+            let body =
+                clippi_core::core::i18n_keys::I18nKey::ErrDatabaseOpenBody.fmt(&[&db_path, &error]);
+            clippi_core::platform::error_dialog::show_fatal(
+                clippi_core::core::i18n_keys::I18nKey::ErrDatabaseOpenTitle.text(),
+                &body,
+            );
+            quit();
+        }
+    }
     let route = signal(store::Route::Main);
     store::init_route_signal(route);
     bind_keys();

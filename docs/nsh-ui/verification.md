@@ -8,7 +8,7 @@
 | Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
 | `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
 | `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
-| `apps/desktop-nsh`: `cargo test` | 通过：28 条 Headless 流程 + 23 条单测（见下） |
+| `apps/desktop-nsh`: `cargo test` | 通过：29 条 Headless 流程 + 23 条单测（见下） |
 | 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
 | `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
 
@@ -42,6 +42,7 @@
 26. `preview_overlay_expands_into_a_standalone_window` — 桌面无头环境（`start_desktop`，Windows 桌面 idiom）下预览浮层「放大查看」打开独立 `preview` 窗口、展示条目内容、点击窗口关闭钮收起。
 27. `quick_window_opens_from_settings_and_hides_again` — 桌面无头环境下设置页「打开快速窗口」打开独立 `quick` 窗口、展示条目与底部提示、点击类型筛选、再次点击隐藏（键盘钩子/粘贴路径不在无头环境触发，需真实桌面复核）。
 28. `search_debounces_before_filtering` — 主搜索输入后 60ms 内列表仍保留未命中条目，时钟推进到 150ms 后过滤生效（验证 150ms 尾部防抖）。
+29. `tag_sidebar_lists_pinned_tags_and_toggles_pin` — 标签面板新建标签并固定后左侧出现标签侧栏，点击侧栏标签切换筛选，取消固定并取消筛选后侧栏收起。
 
 单测（23 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名；Emoji 分类键覆盖三种标签、最近使用与 Unicode 分组拆分、搜索跨分类与符号「常用」排序、上下导航按最近使用行落位；传输站多选哈希切换；配置同步错误映射到已登记 i18n 文案；快速窗口高级模式随条目类型与默认模式、选中/翻页窗口钳制；悬停预览面板停靠与连接线锚点（常规/顶部/窄窗口）；HTML 往返缓存与文本段回填、无缓存切入 HTML 保留缓冲、Markdown 预览行解析、HTML 可见文本预览；窗口定位（居中/跟随鼠标/记住位置/副屏负坐标/边缘钳制/快速窗口光标定位翻转与钳制）。
 
