@@ -12,7 +12,7 @@
 | A02 | 隐藏到托盘 / 托盘与热键重新显示 / 单实例唤起 | `main.rs` 端口单实例、`runtime.rs` 托盘与热键、关闭钮 `hide()` | C, M | ✅ |
 | A03 | 失焦自动隐藏（`auto_hide`） | 主窗口 `on_focus_change` 失焦后延迟 140ms 检查仍失焦再隐藏；原生菜单打开后 1.2s 内、确认弹窗/非主路由时不隐藏 | C | ✅（真实桌面失焦需实机复核） |
 | A04 | 窗口位置记忆 / 跟随光标 | 设置页支持居中/跟随鼠标/记住位置；`on_bounds_change` 持久化位置与尺寸，显示时按模式恢复并钳制到显示器工作区（`window_position.rs` 纯逻辑 + 单测） | C, T | ✅（真实窗口定位需实机复核） |
-| A05 | 任务栏图标显隐 / 屏蔽系统窗口行为 | 任务栏图标经 `WindowAttributes.taskbar` 即时切换；屏蔽系统窗口行为设为禁用最大化（Aero Snap 子类拦截未接） | C | 🟡（Aero Snap 未拦截） |
+| A05 | 任务栏图标显隐 / 屏蔽系统窗口行为 | 任务栏图标经 `WindowAttributes.taskbar` 即时切换；屏蔽系统窗口行为经核心 `platform::window_frame::set_block_system_behaviors`：移除 `WS_MAXIMIZEBOX` 并安装子类拦截标题栏双击最大化与移动中的 `WM_WINDOWPOSCHANGING`（`SWP_NOSIZE` 阻止 Aero Snap），保留手动缩放；设置变更即时应用 | C | ✅（真实桌面 Snap/双击需实机复核） |
 | A06 | 标签内嵌条 / 标签侧栏 | 主界面左侧内嵌标签侧栏（宽 64px）：显示已固定或激活的标签，左键切换筛选、右键切换固定；标签筛选面板新增固定按钮（`tag-filter-pin-*`）；固定/激活标签为空时不占空间 | T, C | ✅ |
 | A07 | 快速粘贴窗口（独立非激活小窗、光标定位） | `views/quick.rs` + NSH `open_window`（`WindowKind::Popup`，`focusable/activate=false`、无边框/不占任务栏、不抢焦点），`hide/show` 复用；光标附近弹出（`window_position::quick_position`，越界翻转并钳制，含单测）；设置页「打开快速窗口」按钮可手动开关；快速热键与 Win+V 快速目标经 `HotkeyEvent::Quick` 切换 | T, C | ✅（真实桌面弹出/键盘需实机复核） |
 | A08 | 快速窗口键盘钩子（↑↓/翻页/数字槽位/Alt+1–9） | 复用 `clippi_core::platform::keyboard_hook`：显示时安装/刷新并启用，隐藏时关闭；200ms 轮询 `take_events` 分发 ↑↓、←→ 翻页、1–5 槽位（Shift 纯文本）、Alt+1–9 类型筛选、Tab 搜索态、字符/退格查询、Esc 清空/关闭、Enter/Shift+Enter/Ctrl+Enter；钩子不可用时回退 `HotkeyEvent::QuickAction` 全局热键 | C, T | ✅（真实桌面钩子需实机复核） |
@@ -109,6 +109,7 @@
 - `crates/clippi-core/src/core/cache_cleanup.rs`：共享清理到期判定 `cleanup_marker_for_interval` / `cache_cleanup_due` / `retention_cleanup_due` / `transfer_cleanup_due`，gpui 与 NSH 共用。
 - `crates/clippi-core/src/platform/clipboard.rs`：`take_thumbnail_ready` 提升为公开，供 NSH 轮询消费缩略图就绪信号重绘卡片。
 - `crates/clippi-core/src/platform/drag_out.rs`：新增 `find_window_by_title`（Windows 枚举当前进程可见顶层窗口），供无原生句柄的壳安装拖出子类。
+- `crates/clippi-core/src/platform/window_frame.rs`：新增 `set_block_system_behaviors`（Windows 子类拦截标题栏双击最大化与 Aero Snap，NSH 使用）。
 - `crates/clippi-core/src/platform/system_font.rs`：新增 Windows GDI `system_font_families()` 枚举系统字体族（含单测）。
 
 ## H. 阶段二 / 三已落（持续更新）
@@ -128,6 +129,7 @@
 - **卡片视觉**：图片卡片显示缩略图（缺失时后台生成）、链接显示缓存 favicon、来源应用显示缓存图标；运行时消费缩略图/favicon/文件状态就绪信号触发重绘。真实桌面视觉需实机复核。
 - **标签侧栏与启动错误框**：主界面左侧内嵌标签侧栏只显示固定或激活的标签，左键切换筛选、右键切换固定；标签面板增加固定按钮。数据库打开失败时弹出原生致命错误框（含路径与错误）后退出。
 - **拖出到外部应用**：卡片按下移动 10px 触发核心剪贴板写入与 OLE 拖出请求；主窗口启动后查找句柄并安装拖出子类。手势判定有单测，真实拖出需实机复核。
+- **屏蔽系统窗口行为**：移除最大化框并子类拦截标题栏双击最大化与拖动时的窗口尺寸变化（阻止 Aero Snap），保留手动缩放；真实桌面行为需实机复核。
 - **预览增强**：Markdown 渲染/原文双标签、HTML 可见文本、RTF 转纯文本、图片缩放（按钮/滚轮/重置）与拖拽平移、图片缺失提示；卡片增加稳定测试 id。
 - **版本更新**：版本页按更新阶段切换状态/按钮（检查、下载、验证、安装、立即重启），下载进度条，更新说明与当前说明切换；运行时轮询后台线程相位、托盘检查更新与红点联动，24h 自动检查。
 - **数据页**：数据库位置更改（选择文件 → 两步时停确认 → checkpoint/复制/切换/重启）、备份/恢复内容选择与后台执行、恢复两步时停确认、立即清理（孤儿缓存/过期 tombstone/保留期/失效条目）并更新清理标记。

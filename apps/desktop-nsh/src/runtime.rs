@@ -63,6 +63,11 @@ pub fn apply_window_preferences() {
     attributes.taskbar = Some(!hide_taskbar);
     attributes.maximizable = Some(!block_system);
     window.set(attributes);
+    if !headless()
+        && let Some(hwnd) = install_drag_out()
+    {
+        clippi_core::platform::window_frame::set_block_system_behaviors(hwnd, block_system);
+    }
 }
 
 fn display_area_at(x: f32, y: f32) -> Option<WorkArea> {
@@ -255,27 +260,25 @@ fn position_quick_window(window: &WindowRef) {
 }
 
 thread_local! {
-    static DRAG_HWND: Cell<Option<isize>> = const { Cell::new(None) };
+    static MAIN_HWND: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
-/// 安装拖出子类（主窗口句柄按标题查找一次并缓存）。
-fn install_drag_out() {
-    if !clippi_core::platform::drag_out::is_supported() {
-        return;
+/// 查找并缓存主窗口句柄，同时安装拖出子类与屏蔽系统窗口行为设置。
+fn install_drag_out() -> Option<isize> {
+    if let Some(hwnd) = MAIN_HWND.with(|cell| cell.get()) {
+        return Some(hwnd);
     }
-    if DRAG_HWND.with(|cell| cell.get()).is_some() {
-        return;
-    }
-    if let Some(hwnd) = clippi_core::platform::drag_out::find_window_by_title("Clippi") {
-        clippi_core::platform::drag_out::install(hwnd);
-        DRAG_HWND.with(|cell| cell.set(Some(hwnd)));
-    }
+    let hwnd = clippi_core::platform::drag_out::find_window_by_title("Clippi")?;
+    clippi_core::platform::drag_out::install(hwnd);
+    MAIN_HWND.with(|cell| cell.set(Some(hwnd)));
+    let block = store::with_settings(|settings| settings.block_system_window_behaviors);
+    clippi_core::platform::window_frame::set_block_system_behaviors(hwnd, block);
+    Some(hwnd)
 }
 
 /// 投递一次拖出请求：主窗口消息循环里执行 OLE DoDragDrop。
 pub fn request_drag_out() -> bool {
-    install_drag_out();
-    let Some(hwnd) = DRAG_HWND.with(|cell| cell.get()) else {
+    let Some(hwnd) = install_drag_out() else {
         return false;
     };
     clippi_core::platform::drag_out::request_drag_out(hwnd)
