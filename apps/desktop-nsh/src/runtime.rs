@@ -16,6 +16,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
+static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+/// 托盘是否可用；不可用时关闭主窗口应直接退出，避免窗口隐藏后无法唤回。
+pub fn tray_available() -> bool {
+    TRAY_AVAILABLE.load(Ordering::SeqCst)
+}
 
 pub fn request_show() {
     SHOW_REQUESTED.store(true, Ordering::SeqCst);
@@ -82,6 +88,7 @@ pub fn start() {
     let tray = std::panic::catch_unwind(TrayManager::new)
         .map_err(|_| log::warn!("tray manager unavailable"))
         .ok();
+    TRAY_AVAILABLE.store(tray.is_some(), Ordering::SeqCst);
     // GpuiSyncService 无法构造时退化为空同步服务：用 disabled 设置创建。
     let sync = sync.unwrap_or_else(|| {
         let mut disabled = settings.clone();

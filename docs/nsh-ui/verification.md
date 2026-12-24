@@ -1,0 +1,52 @@
+# NSH 壳验证记录（2026-12-24）
+
+## 工具链与门禁
+
+| 项 | 结果 |
+|---|---|
+| NSH CLI | `nsh 0.11.0 (b57d470 nightly 2026-12-23)`（官方 nightly 最新；已从旧 `a6ab419` 升级） |
+| Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
+| `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
+| `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
+| `apps/desktop-nsh`: `cargo test` | 通过：7 条 Headless 流程 + 0 单测（见下） |
+| 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
+| `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
+
+无头流程（真实 NSH 引擎 + 临时数据目录 + `CLIPPI_NSH_HEADLESS=1`，合成文本）：
+
+1. `main_window_renders_shell_and_empty_state` — 首屏标题、新建按钮与空态。
+2. `creates_an_item_from_the_new_entry_panel` — 新建面板输入 → 保存 → 列表出现。
+3. `search_filters_items_and_keeps_typing_working` — 连续输入搜索不被刷新打断，列表过滤正确。
+4. `edits_an_existing_item_and_saves_it` — 选中卡片 → 编辑 → 追加文本 → 保存。
+5. `settings_route_opens_and_returns` — 设置页进入与返回。
+6. `language_switch_refreshes_the_whole_ui_immediately` — 切 English 后设置与主界面即时刷新。
+7. `clear_data_dialog_opens_and_cancel_keeps_items` — 清空数据弹窗第 1 步出现、显示包含选项、取消后数据保留。
+
+## 真实窗口冒烟
+
+- dev 构建（`/c/wt/debug/clippi-nsh.exe`）：无 panic 启动；自绘标题栏与自绘窗口按钮正常；用合成文本验证
+  200ms 轮询可采集剪贴板并按时间倒序入列；卡片悬停/选中工具栏、本地时区时间正常（截图仅存 `.out/`，不入库）。
+- 打包产物（`nsh package --target windows`，`Clippi NSH.exe`）：启动成功，窗口标题 `Clippi`、响应正常；
+  隔离数据目录（`CLIPPI_NSH_DATA_DIR`）下成功建库并渲染主窗口。
+- 二次启动打包产物：4 秒内退出，原实例保持 1 个（端口 19877 通知显示主窗口，单实例生效）。
+- 会话处于锁屏时托盘创建可能 `Access denied`：`TrayManager::new` 由 `catch_unwind` 捕获并降级为无托盘；
+  此时关闭按钮直接退出应用（`runtime::tray_available()`），避免隐藏后无法唤回。正常解锁桌面应可创建托盘。
+- 启动日志：`cargo run` 由 `boot::init_logging` 写入 `clippi.log`；打包 runner 已由 NSH 设置全局 logger，
+  本壳的 `log` 调用交给宿主 logger（`clippi.log` 文件为空不代表未启动，数据库/窗口/单实例均已验证）。
+
+## 性能抽样（空库，锁屏会话，非正式基准）
+
+| 场景 | 进程可见耗时 | 工作集 | 5 秒空闲 CPU |
+|---|---|---|---|
+| dev 构建 `cargo build`（debug + opt-level 2） | 3184 ms | 73.9 → 82.7 MB | 1.56% |
+| 打包产物 `nsh package --target windows` | 430 ms | 67.6 MB | 0.94% |
+
+说明：以上为受限会话下空库实测；1k/10k/50k 合成夹具的滚动帧时间、搜索延迟与快速窗口延迟尚未建立探针与读数，
+不得当作「已达标」证据（性能阶段目标与阈值见计划）。优化已落：路由/输入细粒度信号、卡片悬停局部信号、
+Toast 3 秒自动清除、空闲时不因轮询强制重绘。
+
+## 未完成项
+
+逐项见 [`feature-parity.md`](feature-parity.md)：右键菜单仅单条子集、无标签管理面板、无快速粘贴独立窗、
+无悬停预览浮窗/连接线/独立预览窗口、无编辑查找替换与分屏预览、设置页部分字段与对话框、Win+V/自启注册、
+完整更新下载安装、窗口位置/失焦隐藏、资源释放，以及 10k/50k 性能与 DPI 矩阵验证。

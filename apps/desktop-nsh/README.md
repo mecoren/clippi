@@ -61,6 +61,9 @@ apps/desktop-nsh/
   再次启动进程（单实例端口会通知已运行实例）可重新显示。
 - 关闭按钮旁的系统 Alt+F4 由 NSH 窗口处理；`application.quitMode = "explicit"` 让进程在窗口隐藏/关闭后保持
   托盘与热键常驻，退出走托盘「退出应用」。
+- 进程准备（便携/迁移/日志/单实例端口）集中在 `src/boot.rs`：`src/main.rs`（`cargo run`）与 NSH 打包
+  runner 的 `App` 根都会调用，打包版同样具备单实例保护。托盘不可用（如受限会话）时关闭按钮直接退出，
+  避免窗口隐藏后无法唤回。
 - 测试通过 `paths::set_data_dir_override` 与 `CLIPPI_NSH_HEADLESS=1` 使用临时数据库，不触碰真实剪贴板历史，
   也不启动托盘/热键监听。`CLIPPI_NSH_DATA_DIR` 仅用于本地调试隔离数据目录。
 
