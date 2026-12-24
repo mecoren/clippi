@@ -610,3 +610,178 @@ pub fn data_dialog_overlay(p: Palette, s: f32) -> AnyElement {
         )
         .into_element()
 }
+
+/// 配置同步确认对话框：上传覆盖确认与应用云端配置（重启）确认。
+pub fn config_sync_overlays(p: Palette, s: f32) -> Vec<AnyElement> {
+    let (upload_id, snapshot) = store::read(|rt| {
+        (
+            rt.config_sync_upload_confirm.clone(),
+            rt.config_sync_pending_snapshot.clone(),
+        )
+    });
+    let mut out = Vec::new();
+    if let Some(id) = upload_id {
+        let backend_name = store::with_settings(|settings| {
+            settings
+                .sync_backends
+                .iter()
+                .find(|backend| backend.id == id)
+                .map(|backend| backend.name.clone())
+                .unwrap_or_default()
+        });
+        let message = I18nKey::ConfigSyncConfirmUploadMsg.fmt(&[&backend_name]);
+        out.push(config_sync_dialog(
+            p,
+            s,
+            ConfigSyncDialog {
+                test_id: "config-sync-upload-dialog",
+                title: I18nKey::ConfigSyncConfirmUploadTitle.text(),
+                message,
+                confirm_label: I18nKey::BtnApply.text(),
+                close_id: "config-sync-upload-close",
+                cancel_id: "config-sync-upload-cancel",
+                confirm_id: "config-sync-upload-confirm",
+                on_cancel: store::config_sync_cancel_upload,
+                on_confirm: store::config_sync_confirm_upload,
+            },
+        ));
+    }
+    if let Some(snapshot) = snapshot {
+        let uploaded = format_config_sync_time(&snapshot.uploaded_at);
+        let message = I18nKey::ConfigSyncConfirmApplyMsg.fmt(&[
+            &uploaded,
+            &snapshot.source.platform,
+            &snapshot.source.app_version,
+        ]);
+        out.push(config_sync_dialog(
+            p,
+            s,
+            ConfigSyncDialog {
+                test_id: "config-sync-apply-dialog",
+                title: I18nKey::ConfigSyncConfirmApplyTitle.text(),
+                message,
+                confirm_label: I18nKey::BtnRestartNow.text(),
+                close_id: "config-sync-apply-close",
+                cancel_id: "config-sync-apply-cancel",
+                confirm_id: "config-sync-apply-confirm",
+                on_cancel: store::config_sync_cancel_apply,
+                on_confirm: store::config_sync_confirm_apply,
+            },
+        ));
+    }
+    out
+}
+
+fn format_config_sync_time(rfc3339: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(rfc3339)
+        .map(|dt| {
+            dt.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| rfc3339.to_owned())
+}
+
+struct ConfigSyncDialog {
+    test_id: &'static str,
+    title: &'static str,
+    message: String,
+    confirm_label: &'static str,
+    close_id: &'static str,
+    cancel_id: &'static str,
+    confirm_id: &'static str,
+    on_cancel: fn(),
+    on_confirm: fn(),
+}
+
+fn config_sync_dialog(p: Palette, s: f32, spec: ConfigSyncDialog) -> AnyElement {
+    let ConfigSyncDialog {
+        test_id,
+        title,
+        message,
+        confirm_label,
+        close_id,
+        cancel_id,
+        confirm_id,
+        on_cancel,
+        on_confirm,
+    } = spec;
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .w(relative(1.0))
+        .h(relative(1.0))
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x00000040))
+        .child(
+            view()
+                .w(relative(0.9))
+                .max_w(px(360.0 * s))
+                .flex()
+                .flex_col()
+                .gap(px(space::SM * s))
+                .p(px(space::MD * s))
+                .rounded(px(radius::LG * s))
+                .bg(p.flyout)
+                .border_1()
+                .border_color(p.stroke)
+                .test_id(test_id)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::SM * s))
+                        .child(
+                            text(title.to_owned())
+                                .text_size(px(13.0 * s))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.ink),
+                        )
+                        .child(view().flex_1())
+                        .child(ui::icon_button(p, s, "✕", close_id, false, on_cancel)),
+                )
+                .child(ui::hairline(&p))
+                .child(
+                    text(message)
+                        .text_size(px(11.5 * s))
+                        .text_color(p.ink_2)
+                        .number_of_lines(8),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(space::SM * s))
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            cancel_id,
+                            I18nKey::BtnCancel.text().to_owned(),
+                            false,
+                            on_cancel,
+                        ))
+                        .child(
+                            view()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .px(px(space::MD * s))
+                                .h(px(30.0 * s))
+                                .rounded(px(radius::SM * s))
+                                .bg(p.accent)
+                                .test_id(confirm_id)
+                                .on_press(on_confirm)
+                                .child(
+                                    text(confirm_label.to_owned())
+                                        .text_size(px(12.0 * s))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.on_accent),
+                                ),
+                        ),
+                ),
+        )
+        .into_element()
+}

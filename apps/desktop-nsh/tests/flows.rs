@@ -649,3 +649,58 @@ fn sync_tab_transfer_station_toggle_and_transfer_view() {
     app.press("←").unwrap();
     app.wait_for("＋ 新建条目").unwrap();
 }
+
+#[test]
+fn sync_tab_config_sync_controls_and_upload_dialog() {
+    let (mut app, dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("同步").unwrap();
+    app.wait_for("同步设置").unwrap();
+    app.wait_for("配置同步").unwrap();
+    assert!(app.screen().shows("请先添加同步后端"));
+    app.press("id:backend-add").unwrap();
+    app.wait_for("id:backend-editor").unwrap();
+    app.press("id:backend-type-local").unwrap();
+    app.wait_for("id:backend-name-input").unwrap();
+    app.type_text("id:backend-name-input", "config backend")
+        .unwrap();
+    let folder = dir.path().join("nsh-config-folder");
+    app.type_text("id:backend-folder-input", &folder.to_string_lossy())
+        .unwrap();
+    app.press("id:backend-save").unwrap();
+    app.wait_for_gone("id:backend-editor", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.wait_for("id:config-sync-backend-0").unwrap();
+    app.press("id:config-sync-upload").unwrap();
+    app.wait_for("id:config-sync-upload-dialog").unwrap();
+    assert!(app.screen().shows("确认上传配置"));
+    assert!(
+        app.screen()
+            .shows("将覆盖 config backend 上现有的云端配置。")
+    );
+    app.press("id:config-sync-upload-cancel").unwrap();
+    app.wait_for_gone(
+        "id:config-sync-upload-dialog",
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap();
+    app.press("id:config-sync-upload").unwrap();
+    app.wait_for("id:config-sync-upload-dialog").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(
+        "id:config-sync-upload-dialog",
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap();
+    assert!(app.screen().shows("同步设置"));
+    app.press("id:config-sync-upload").unwrap();
+    app.wait_for("id:config-sync-upload-dialog").unwrap();
+    app.press("id:config-sync-upload-confirm").unwrap();
+    app.wait_for_gone(
+        "id:config-sync-upload-dialog",
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap();
+}

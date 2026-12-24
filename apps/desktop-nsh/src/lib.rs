@@ -250,6 +250,10 @@ fn bind_keys() {
             store::Route::Transfer => store::close_transfer(),
             store::Route::Settings => {
                 let has_confirm = store::read(|rt| rt.confirm.is_some());
+                let has_config_sync = store::read(|rt| {
+                    rt.config_sync_upload_confirm.is_some()
+                        || rt.config_sync_pending_snapshot.is_some()
+                });
                 let has_data_dialog = store::read(|rt| rt.data_dialog.is_some());
                 let has_recording = store::read(|rt| rt.settings_hotkey_record.is_some());
                 let has_backend_editor = store::read(|rt| rt.backend_editor.is_some());
@@ -258,6 +262,8 @@ fn bind_keys() {
                 let has_blacklist = store::read(|rt| rt.app_list_dialog.is_some());
                 if has_confirm {
                     store::confirm_cancel();
+                } else if has_config_sync {
+                    store::config_sync_cancel_dialogs();
                 } else if has_data_dialog {
                     store::close_data_dialog();
                 } else if has_recording {

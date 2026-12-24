@@ -1411,6 +1411,16 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
     let transfer_enabled = store::with_settings(|settings| settings.transfer_station_enabled);
     let transfer_retention = store::with_settings(|settings| settings.transfer_retention_days);
     let transfer_backend = store::with_settings(|settings| settings.transfer_backend_id.clone());
+    let config_backends: Vec<(String, String)> = backends
+        .iter()
+        .filter(|backend| {
+            backend.backend_type == "local_folder" || backend.backend_type == "webdav"
+        })
+        .map(|backend| (backend.id.clone(), backend.name.clone()))
+        .collect();
+    let config_selected = store::config_sync_selected_backend();
+    let config_busy = store::read(|rt| rt.config_sync_busy);
+    let config_disabled = config_backends.is_empty() || config_busy;
     let has_enabled_backend = backends.iter().any(|backend| backend.enabled);
     let transfer_selected_id = backends
         .iter()
@@ -1671,6 +1681,76 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
             .into_element(),
         );
     }
+    let mut config_rows: Vec<AnyElement> = Vec::new();
+    config_rows.push(
+        row(
+            p,
+            s,
+            I18nKey::ConfigSyncTitle.text(),
+            Some(I18nKey::ConfigSyncDesc.text()),
+            if config_backends.is_empty() {
+                text(I18nKey::ConfigSyncNoBackend.text())
+                    .text_size(px(11.0 * s))
+                    .text_color(p.ink_3)
+                    .into_element()
+            } else {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(4.0 * s))
+                    .children(
+                        config_backends
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (id, name))| {
+                                let selected = config_selected.as_deref() == Some(id.as_str());
+                                let id_click = id.clone();
+                                ui::chip_with_id(
+                                    p,
+                                    s,
+                                    &format!("config-sync-backend-{index}"),
+                                    name.clone(),
+                                    selected,
+                                    move || store::config_sync_select_backend(&id_click),
+                                )
+                                .into_element()
+                            }),
+                    )
+                    .into_element()
+            },
+        )
+        .into_element(),
+    );
+    config_rows.push(
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(space::SM * s))
+            .px(px(space::LG * s))
+            .py(px(space::MD * s))
+            .child(config_sync_button(
+                p,
+                s,
+                "config-sync-upload",
+                I18nKey::ConfigSyncUpload.text(),
+                true,
+                !config_disabled,
+                store::config_sync_request_upload,
+            ))
+            .child(config_sync_button(
+                p,
+                s,
+                "config-sync-download",
+                I18nKey::ConfigSyncApply.text(),
+                false,
+                !config_disabled,
+                store::config_sync_request_download,
+            ))
+            .into_element(),
+    );
     view()
         .flex()
         .flex_col()
@@ -1757,12 +1837,44 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
             ],
         ))
         .child(group(p, s, I18nKey::GroupTransfer.text(), transfer_rows))
+        .child(group(p, s, I18nKey::GroupConfigSync.text(), config_rows))
         .child(group(
             p,
             s,
             I18nKey::GroupBackends.text(),
             backend_group_rows,
         ))
+}
+
+fn config_sync_button(
+    p: Palette,
+    s: f32,
+    id: &str,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_1()
+        .h(px(30.0 * s))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::SM * s))
+        .bg(if primary { p.accent } else { p.hover })
+        .opacity(if enabled { 1.0 } else { 0.45 })
+        .test_id(id)
+        .on_press(move || {
+            if enabled {
+                on_press();
+            }
+        })
+        .child(
+            text(label.to_owned())
+                .text_size(px(12.0 * s))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if primary { p.on_accent } else { p.ink }),
+        )
 }
 
 fn version_tab(p: Palette, s: f32) -> impl IntoElement {

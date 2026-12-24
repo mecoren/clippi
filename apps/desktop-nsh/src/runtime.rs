@@ -7,6 +7,8 @@ use clippi_core::platform::hotkey::{
     HotkeyEvent, HotkeyListener, HotkeyRecordingPress, create_hotkey_listener,
 };
 use clippi_core::platform::tray::{TrayAction, TrayManager};
+use clippi_core::services::backends::ConfigSnapshotBackend;
+use clippi_core::services::config_sync::ConfigSyncService;
 use clippi_core::services::gpui_clipboard::GpuiClipboardService;
 use clippi_core::services::gpui_sync::GpuiSyncService;
 use clippi_core::services::transfer_station::GpuiTransferService;
@@ -17,6 +19,7 @@ use crate::store::{self, SettingsHotkeyTarget};
 use crate::window_position::{self, WorkArea};
 use nsh_core::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -174,6 +177,7 @@ struct Services {
     clipboard: GpuiClipboardService,
     sync: GpuiSyncService,
     transfer: GpuiTransferService,
+    config_sync: ConfigSyncService,
     hotkey: Option<Box<dyn HotkeyListener>>,
     tray: Option<TrayManager>,
     last_system: (bool, Option<(u8, u8, u8)>),
@@ -283,6 +287,7 @@ pub fn start() {
     );
     let sync = sync_dirty.map(|dirty| GpuiSyncService::new(&settings, dirty));
     let transfer = GpuiTransferService::new(&settings);
+    let config_sync = ConfigSyncService::new();
     let mut hotkey = create_hotkey_listener(
         &settings.hotkey,
         if settings.quick_hotkey_enabled {
@@ -340,6 +345,7 @@ pub fn start() {
             clipboard,
             sync,
             transfer,
+            config_sync,
             hotkey,
             tray,
             last_system: (
@@ -412,6 +418,51 @@ pub fn reload_transfer_service() {
             services.transfer.reload_from_settings(&settings);
         }
     });
+}
+
+/// 开始上传本地配置快照；服务未启动或正忙时返回 false。
+pub fn start_config_sync_upload(backend: Arc<dyn ConfigSnapshotBackend>) -> bool {
+    let settings = store::with_settings(|settings| settings.clone());
+    SERVICES.with(|cell| {
+        let guard = cell.borrow();
+        guard
+            .as_ref()
+            .is_some_and(|services| services.config_sync.start_upload(settings, backend))
+    })
+}
+
+/// 开始下载远端配置快照；服务未启动或正忙时返回 false。
+pub fn start_config_sync_download(backend: Arc<dyn ConfigSnapshotBackend>) -> bool {
+    SERVICES.with(|cell| {
+        let guard = cell.borrow();
+        guard
+            .as_ref()
+            .is_some_and(|services| services.config_sync.start_download(backend))
+    })
+}
+
+/// 收集配置同步后台结果并同步忙碌状态。
+fn poll_config_sync() -> bool {
+    let (result, busy) = SERVICES.with(|cell| {
+        let guard = cell.borrow();
+        let Some(services) = guard.as_ref() else {
+            return (None, false);
+        };
+        (
+            services.config_sync.take_result(),
+            services.config_sync.is_busy(),
+        )
+    });
+    let mut changed = false;
+    if let Some(result) = result {
+        store::apply_config_sync_result(result);
+        changed = true;
+    }
+    if store::read(|rt| rt.config_sync_busy) != busy {
+        store::update(|rt| rt.config_sync_busy = busy);
+        changed = true;
+    }
+    changed
 }
 
 /// 立即同步单个或全部已启用后端；服务未启动时返回 false。
@@ -831,6 +882,9 @@ fn tick() {
     store::poll_backend_test();
     store::poll_data_ops();
     store::poll_update();
+    if poll_config_sync() {
+        dirty = true;
+    }
     let alt_enabled = store::with_settings(|settings| settings.alt_shortcuts_enabled);
     let alt_down = alt_enabled && clippi_core::platform::hotkey::alt_is_down();
     if store::read(|rt| rt.alt_pressed) != alt_down {

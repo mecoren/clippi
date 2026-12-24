@@ -335,6 +335,10 @@ pub struct Runtime {
     pub preview_markdown_source: bool,
     pub alt_pressed: bool,
     pub transfer_selected: Vec<String>,
+    pub config_sync_backend: Option<String>,
+    pub config_sync_upload_confirm: Option<String>,
+    pub config_sync_pending_snapshot: Option<clippi_core::core::config_sync::ConfigSnapshot>,
+    pub config_sync_busy: bool,
 }
 
 impl Default for Runtime {
@@ -380,6 +384,10 @@ impl Default for Runtime {
             preview_markdown_source: false,
             alt_pressed: false,
             transfer_selected: Vec::new(),
+            config_sync_backend: None,
+            config_sync_upload_confirm: None,
+            config_sync_pending_snapshot: None,
+            config_sync_busy: false,
         };
         ensure_app();
         runtime.load_error = LOAD_ERROR.with(|error| error.borrow().clone());
@@ -754,6 +762,8 @@ pub fn set_route(route: Route) {
         rt.emoji_selected = 0;
         rt.emoji_keyboard_nav = false;
         rt.transfer_selected.clear();
+        rt.config_sync_upload_confirm = None;
+        rt.config_sync_pending_snapshot = None;
         if route == Route::Emoji {
             rt.refresh_emoji();
         }
@@ -777,6 +787,8 @@ pub fn open_settings(tab: usize) {
         rt.font_picker_open = false;
         rt.backend_editor = None;
         rt.data_dialog = None;
+        rt.config_sync_upload_confirm = None;
+        rt.config_sync_pending_snapshot = None;
     });
     sync_route(Route::Settings);
 }
@@ -2912,6 +2924,173 @@ pub fn save_sync_settings<F: FnOnce(&mut AppSettings)>(change: F) {
     notify();
 }
 
+// ── 配置同步 ──────────────────────────────────────────────────────────────
+
+fn config_sync_backend_config(backend: &clippi_core::core::settings::BackendConfig) -> bool {
+    matches!(backend.backend_type.as_str(), "local_folder" | "webdav")
+}
+
+pub fn config_sync_selected_backend() -> Option<String> {
+    let selected = read(|rt| rt.config_sync_backend.clone());
+    with_settings(|settings| {
+        if let Some(id) = selected.as_deref()
+            && settings
+                .sync_backends
+                .iter()
+                .any(|backend| config_sync_backend_config(backend) && backend.id == id)
+        {
+            return Some(id.to_owned());
+        }
+        settings
+            .sync_backends
+            .iter()
+            .find(|backend| config_sync_backend_config(backend))
+            .map(|backend| backend.id.clone())
+    })
+}
+
+pub fn config_sync_select_backend(id: &str) {
+    update(|rt| rt.config_sync_backend = Some(id.to_owned()));
+}
+
+fn snapshot_backend(
+    id: &str,
+) -> Option<std::sync::Arc<dyn clippi_core::services::backends::ConfigSnapshotBackend>> {
+    let config = with_settings(|settings| {
+        settings
+            .sync_backends
+            .iter()
+            .find(|backend| config_sync_backend_config(backend) && backend.id == id)
+            .cloned()
+    })?;
+    clippi_core::services::backends::create_config_snapshot_backend(&config)
+}
+
+pub fn config_sync_request_upload() {
+    let Some(id) = config_sync_selected_backend() else {
+        return;
+    };
+    update(|rt| rt.config_sync_upload_confirm = Some(id));
+}
+
+pub fn config_sync_cancel_upload() {
+    update(|rt| rt.config_sync_upload_confirm = None);
+}
+
+pub fn config_sync_cancel_apply() {
+    update(|rt| rt.config_sync_pending_snapshot = None);
+}
+
+pub fn config_sync_cancel_dialogs() {
+    update(|rt| {
+        rt.config_sync_upload_confirm = None;
+        rt.config_sync_pending_snapshot = None;
+    });
+}
+
+pub fn config_sync_confirm_upload() {
+    let Some(id) = read(|rt| rt.config_sync_upload_confirm.clone()) else {
+        return;
+    };
+    update(|rt| rt.config_sync_upload_confirm = None);
+    let Some(backend) = snapshot_backend(&id) else {
+        return;
+    };
+    if crate::runtime::start_config_sync_upload(backend) {
+        update(|rt| rt.config_sync_busy = true);
+    }
+}
+
+pub fn config_sync_request_download() {
+    let Some(id) = config_sync_selected_backend() else {
+        return;
+    };
+    let Some(backend) = snapshot_backend(&id) else {
+        return;
+    };
+    if crate::runtime::start_config_sync_download(backend) {
+        update(|rt| rt.config_sync_busy = true);
+    }
+}
+
+pub(crate) fn config_sync_error_text(
+    error: &clippi_core::core::config_sync::ConfigSyncError,
+) -> String {
+    use clippi_core::core::config_sync::ConfigSyncError;
+    match error {
+        ConfigSyncError::RemoteNotFound => I18nKey::ConfigSyncToastNotFound.text().to_string(),
+        ConfigSyncError::Transport(detail) => I18nKey::ConfigSyncToastTransport.fmt(&[detail]),
+        ConfigSyncError::TooLarge => I18nKey::ConfigSyncToastTooLarge.text().to_string(),
+        ConfigSyncError::InvalidSnapshot(detail)
+        | ConfigSyncError::InvalidTimestamp(detail)
+        | ConfigSyncError::InvalidFieldValue(detail) => {
+            I18nKey::ConfigSyncToastInvalidSnapshot.fmt(&[detail])
+        }
+        ConfigSyncError::UnsupportedVersion(version) => {
+            I18nKey::ConfigSyncToastUnsupportedVersion.fmt(&[&version.to_string()])
+        }
+        other => format!("{other}"),
+    }
+}
+
+pub fn apply_config_sync_result(result: clippi_core::services::config_sync::ConfigSyncResult) {
+    use clippi_core::services::config_sync::ConfigSyncResult;
+    match result {
+        ConfigSyncResult::Uploaded => {
+            app_update(|app| app.show_toast(I18nKey::ConfigSyncToastUploaded.text()));
+        }
+        ConfigSyncResult::Downloaded(snapshot) => {
+            update(|rt| rt.config_sync_pending_snapshot = Some(*snapshot));
+        }
+        ConfigSyncResult::Error(error) => {
+            log::warn!("config sync error: {error}");
+            let message = config_sync_error_text(&error);
+            app_update(|app| app.show_warning_toast(&message));
+        }
+    }
+}
+
+pub fn config_sync_confirm_apply() {
+    let snapshot = update(|rt| rt.config_sync_pending_snapshot.take());
+    let Some(snapshot) = snapshot else {
+        show_warning_toast(I18nKey::ConfigSyncToastInvalidSnapshot.text());
+        return;
+    };
+    let current = with_settings(|settings| settings.clone());
+    let merged = snapshot.settings.apply_to(&current);
+    let config_path = clippi_core::core::paths::config_path();
+    let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let backup_path =
+        config_path.with_file_name(format!("clippi.toml.before-cloud-apply.{now}.bak"));
+    if let Err(error) = std::fs::copy(&config_path, &backup_path) {
+        log::error!(
+            "create config backup {} failed: {error}; aborting apply",
+            backup_path.display()
+        );
+        show_warning_toast(I18nKey::ConfigSyncToastSaveFailed.text());
+        return;
+    }
+    if let Err(error) = merged.save_atomic_to(&config_path) {
+        log::error!("save merged config failed: {error}");
+        show_warning_toast(I18nKey::ConfigSyncToastSaveFailed.text());
+        return;
+    }
+    app_update(|app| app.settings = merged.clone());
+    match clippi_core::core::settings::spawn_new_process() {
+        Ok(()) => {
+            update(|rt| {
+                rt.config_sync_upload_confirm = None;
+                rt.config_sync_pending_snapshot = None;
+            });
+            nsh_core::element::desktop::quit();
+        }
+        Err(error) => {
+            log::error!("restart after config apply failed: {error}");
+            show_warning_toast(I18nKey::ConfigSyncToastRestartFailed.text());
+        }
+    }
+}
+
 // ── 数据页：备份/恢复、迁移与清理 ────────────────────────────────────────
 
 fn begin_hold_confirm(kind: ConfirmKind) {
@@ -3981,5 +4160,26 @@ mod tests {
         assert_eq!(selected, vec!["a".to_owned(), "b".to_owned()]);
         toggle_transfer_hash(&mut selected, "a");
         assert_eq!(selected, vec!["b".to_owned()]);
+    }
+
+    #[test]
+    fn config_sync_errors_map_to_registered_messages() {
+        use clippi_core::core::config_sync::ConfigSyncError;
+        assert_eq!(
+            config_sync_error_text(&ConfigSyncError::RemoteNotFound),
+            I18nKey::ConfigSyncToastNotFound.text()
+        );
+        assert_eq!(
+            config_sync_error_text(&ConfigSyncError::Transport("boom".into())),
+            I18nKey::ConfigSyncToastTransport.fmt(&["boom"])
+        );
+        assert_eq!(
+            config_sync_error_text(&ConfigSyncError::UnsupportedVersion(9)),
+            I18nKey::ConfigSyncToastUnsupportedVersion.fmt(&["9"])
+        );
+        assert_eq!(
+            config_sync_error_text(&ConfigSyncError::InvalidSnapshot("bad".into())),
+            I18nKey::ConfigSyncToastInvalidSnapshot.fmt(&["bad"])
+        );
     }
 }

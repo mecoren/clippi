@@ -1504,6 +1504,7 @@ pub fn overlays_root() -> Vec<AnyElement> {
     out.push(crate::views::dialogs::font_picker_overlay(p, s));
     out.push(crate::views::backend_editor::overlay(p, s));
     out.push(crate::views::dialogs::data_dialog_overlay(p, s));
+    out.extend(crate::views::dialogs::config_sync_overlays(p, s));
     if let Some(confirm) = confirm {
         out.push(confirm_dialog(p, s, confirm).into_element());
     }
