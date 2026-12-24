@@ -695,8 +695,13 @@ impl Render for SettingsPanel {
                                 div()
                                     .id("settings-scroll-area")
                                     .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.scroll_handle)
+                                    // 版本页自己管理「固定更新卡 + 说明区滚动」，不再套外层滚动条。
+                                    .when(!changelog_open && active == 5, |el| {
+                                        el.flex().flex_col().overflow_hidden()
+                                    })
+                                    .when(changelog_open || active != 5, |el| {
+                                        el.overflow_y_scroll().track_scroll(&self.scroll_handle)
+                                    })
                                     .child({
                                         let content: AnyElement = if changelog_open {
                                             self.render_changelog(window, cx).into_any_element()
@@ -728,6 +733,9 @@ impl Render for SettingsPanel {
                                             .flex()
                                             .flex_col()
                                             .px(px(8.))
+                                            .when(!changelog_open && active == 5, |el| {
+                                                el.flex_1().min_h(px(0.))
+                                            })
                                             // 页脚固定悬浮（44 高），留白 = 24+24+8：
                                             // 最后一行停在页脚之上，且全为 4pt 档位。
                                             .when(active != 5 || changelog_open, |el| {
@@ -744,18 +752,20 @@ impl Render for SettingsPanel {
                                             ))
                                     }),
                             )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(4.))
-                                    .right(px(0.))
-                                    .bottom(px(10.))
-                                    .w(px(16.))
-                                    .child(
-                                        Scrollbar::vertical(&self.scroll_handle)
-                                            .mode(ScrollbarMode::Scrolling),
-                                    ),
-                            ),
+                            .when(active != 5 || changelog_open, |content| {
+                                content.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(4.))
+                                        .right(px(0.))
+                                        .bottom(px(10.))
+                                        .w(px(16.))
+                                        .child(
+                                            Scrollbar::vertical(&self.scroll_handle)
+                                                .mode(ScrollbarMode::Scrolling),
+                                        ),
+                                )
+                            }),
                     ),
             )
     }
@@ -835,6 +845,7 @@ impl SettingsPanel {
     /// blacklist / shortcut / latest-hotkey entries so they share one shape.
     pub(crate) fn setting_row_opener(
         &self,
+        id: &'static str,
         label: &str,
         desc: &str,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -843,6 +854,7 @@ impl SettingsPanel {
         let on_click = Rc::new(on_click);
         let control: SharedString = format!("settings-opener:{label}").into();
         self.row_shell()
+            .id(id)
             .relative()
             .cursor(CursorStyle::PointingHand)
             .hover(move |style| style.bg(p.hover))

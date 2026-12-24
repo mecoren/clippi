@@ -1039,6 +1039,8 @@ pub fn enter(
         .w_full()
         .flex()
         .flex_col()
+        .flex_1()
+        .min_h(px(0.))
         .opacity(progress)
         .when(progress < 1., |element| match axis {
             EntranceAxis::Horizontal => element.ml(px(shift)),
