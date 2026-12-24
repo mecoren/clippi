@@ -341,6 +341,24 @@ fn data_tab_backup_dialog_and_cleanup_now() {
 }
 
 #[test]
+fn version_tab_shows_update_card_and_changelog() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("版本").unwrap();
+    app.wait_for("检查更新").unwrap();
+    for text in [
+        "✓ 已是最新版本",
+        "自动检查更新",
+        "当前版本更新内容",
+        "更新日志",
+    ] {
+        assert!(app.screen().shows(text), "missing version text: {text}");
+    }
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();

@@ -1674,57 +1674,186 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
 }
 
 fn version_tab(p: Palette, s: f32) -> impl IntoElement {
+    use clippi_core::services::update::UpdatePhase;
     let versions = changelog::versions();
     let current = changelog::version(env!("CLIPPI_APP_VERSION"));
     let auto_check = store::with_settings(|settings| settings.auto_check_updates);
+    let (phase, available) =
+        store::read(|rt| (rt.update_phase.clone(), rt.update_available.clone()));
+    let (status, action_label, enabled, progress, action_id, is_error) = match &phase {
+        UpdatePhase::Idle | UpdatePhase::UpToDate => (
+            format!("✓ {}", I18nKey::VersionUpToDate.text()),
+            I18nKey::VersionCheckNow.text().to_owned(),
+            true,
+            None,
+            "check",
+            false,
+        ),
+        UpdatePhase::Checking => (
+            I18nKey::VersionChecking.text().to_owned(),
+            I18nKey::VersionChecking.text().to_owned(),
+            false,
+            None,
+            "",
+            false,
+        ),
+        UpdatePhase::UpdateAvailable => {
+            let latest = available
+                .as_ref()
+                .map(|info| info.latest_version.clone())
+                .unwrap_or_default();
+            (
+                format!("● {} v{}", I18nKey::VersionFound.text(), latest),
+                I18nKey::VersionDownload.text().to_owned(),
+                true,
+                None,
+                "download",
+                false,
+            )
+        }
+        UpdatePhase::Downloading { progress } => (
+            I18nKey::VersionDownloading.fmt(&[&progress.to_string()]),
+            format!("{progress}%"),
+            false,
+            Some(*progress),
+            "",
+            false,
+        ),
+        UpdatePhase::Verifying => (
+            I18nKey::VersionVerifying.text().to_owned(),
+            I18nKey::VersionVerifying.text().to_owned(),
+            false,
+            None,
+            "",
+            false,
+        ),
+        UpdatePhase::Installing => (
+            I18nKey::VersionInstalling.text().to_owned(),
+            I18nKey::VersionInstalling.text().to_owned(),
+            false,
+            None,
+            "",
+            false,
+        ),
+        UpdatePhase::ReadyToRestart => (
+            I18nKey::VersionReady.text().to_owned(),
+            I18nKey::BtnRestartNow.text().to_owned(),
+            true,
+            None,
+            "restart",
+            false,
+        ),
+        UpdatePhase::Error(message) => (
+            message.clone(),
+            I18nKey::VersionCheckNow.text().to_owned(),
+            true,
+            None,
+            "check",
+            true,
+        ),
+    };
+    let on_action = move || match action_id {
+        "check" => store::check_update_manual(),
+        "download" => store::start_update_download(),
+        "restart" => store::restart_to_update(),
+        _ => {}
+    };
+    let show_update_notes = available.as_ref().filter(|info| {
+        !info.release_notes.trim().is_empty()
+            && !matches!(
+                phase,
+                UpdatePhase::Idle | UpdatePhase::Checking | UpdatePhase::UpToDate
+            )
+    });
+    let (notes_title, notes_body) = match show_update_notes {
+        Some(info) => (
+            format!(
+                "{} · v{}",
+                I18nKey::VersionReleaseNotes.text(),
+                info.latest_version
+            ),
+            info.release_notes.clone(),
+        ),
+        None => (
+            I18nKey::VersionCurrentReleaseNotes.text().to_owned(),
+            current
+                .map(|entry| entry.body.to_owned())
+                .unwrap_or_else(|| I18nKey::PreviewEmpty.text().to_owned()),
+        ),
+    };
+    let mut update_rows = vec![
+        row(
+            p,
+            s,
+            &format!(
+                "{} v{}",
+                clippi_core::core::channel::display_name(),
+                env!("CLIPPI_APP_VERSION")
+            ),
+            None,
+            ui::action_button(p, s, action_label, true, false, enabled, on_action),
+        )
+        .into_element(),
+        view()
+            .w_full()
+            .px(px(space::LG * s))
+            .pb(px(space::MD * s))
+            .child(
+                text(status)
+                    .text_size(px(10.5 * s))
+                    .text_color(if is_error { p.danger } else { p.accent })
+                    .number_of_lines(3),
+            )
+            .into_element(),
+    ];
+    if let Some(progress) = progress {
+        update_rows.push(
+            view()
+                .w_full()
+                .px(px(space::LG * s))
+                .pb(px(space::MD * s))
+                .child(
+                    view()
+                        .w_full()
+                        .h(px(4.0 * s))
+                        .rounded(px(radius::SM * s))
+                        .bg(p.stroke)
+                        .overflow_hidden()
+                        .child(
+                            view()
+                                .h_full()
+                                .w(relative(progress as f32 / 100.0))
+                                .rounded(px(radius::SM * s))
+                                .bg(p.accent),
+                        ),
+                )
+                .into_element(),
+        );
+    }
+    update_rows.push(
+        toggle_row(
+            p,
+            s,
+            I18nKey::SettingAutoCheckUpdate.text(),
+            None,
+            auto_check,
+            move || {
+                store::save_settings(|settings| {
+                    settings.auto_check_updates = !auto_check;
+                });
+            },
+        )
+        .into_element(),
+    );
     view()
         .flex()
         .flex_col()
         .gap(px(space::MD * s))
+        .child(group(p, s, I18nKey::GroupUpdate.text(), update_rows))
         .child(group(
             p,
             s,
-            I18nKey::GroupUpdate.text(),
-            vec![
-                row(
-                    p,
-                    s,
-                    &format!(
-                        "{} v{}",
-                        clippi_core::core::channel::display_name(),
-                        env!("CLIPPI_APP_VERSION")
-                    ),
-                    None,
-                    ui::action_button(
-                        p,
-                        s,
-                        I18nKey::VersionCheckNow.text(),
-                        true,
-                        false,
-                        true,
-                        store::recheck_update,
-                    ),
-                )
-                .into_element(),
-                toggle_row(
-                    p,
-                    s,
-                    I18nKey::SettingAutoCheckUpdate.text(),
-                    None,
-                    auto_check,
-                    move || {
-                        store::save_settings(|settings| {
-                            settings.auto_check_updates = !auto_check;
-                        });
-                    },
-                )
-                .into_element(),
-            ],
-        ))
-        .child(group(
-            p,
-            s,
-            I18nKey::VersionCurrentReleaseNotes.text(),
+            notes_title,
             vec![
                 view()
                     .flex()
@@ -1732,15 +1861,7 @@ fn version_tab(p: Palette, s: f32) -> impl IntoElement {
                     .gap(px(4.0 * s))
                     .px(px(space::LG * s))
                     .py(px(space::MD * s))
-                    .child(
-                        text(
-                            current
-                                .map(|entry| entry.body.to_owned())
-                                .unwrap_or_else(|| I18nKey::PreviewEmpty.text().to_owned()),
-                        )
-                        .text_size(px(11.5 * s))
-                        .text_color(p.ink_2),
-                    )
+                    .child(text(notes_body).text_size(px(11.5 * s)).text_color(p.ink_2))
                     .into_element(),
             ],
         ))

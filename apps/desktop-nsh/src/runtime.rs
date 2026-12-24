@@ -381,6 +381,17 @@ fn toggle_main() {
     }
 }
 
+/// 托盘红点：有新版本可更新。
+pub fn set_tray_update_available(available: bool) {
+    SERVICES.with(|cell| {
+        if let Some(services) = cell.borrow_mut().as_mut()
+            && let Some(tray) = services.tray.as_mut()
+        {
+            tray.set_update_available(available);
+        }
+    });
+}
+
 /// 后端配置变化后重建同步服务的路由表（不触发同步）。
 pub fn reload_sync_service() {
     let settings = store::with_settings(|settings| settings.clone());
@@ -808,6 +819,7 @@ fn tick() {
     }
     store::poll_backend_test();
     store::poll_data_ops();
+    store::poll_update();
     let alt_enabled = store::with_settings(|settings| settings.alt_shortcuts_enabled);
     let alt_down = alt_enabled && clippi_core::platform::hotkey::alt_is_down();
     if store::read(|rt| rt.alt_pressed) != alt_down {
@@ -930,7 +942,7 @@ fn tick() {
                 }
                 TrayAction::CheckUpdate => {
                     store::open_settings(5);
-                    store::app_update(|app| app.show_toast(I18nKey::VersionChecking.text()));
+                    store::check_update_manual();
                     show_main();
                     dirty = true;
                 }

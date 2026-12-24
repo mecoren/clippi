@@ -275,6 +275,14 @@ enum DataOpResult {
 }
 
 static DATA_RESULT: std::sync::Mutex<Option<DataOpResult>> = std::sync::Mutex::new(None);
+static UPDATE_PHASE: std::sync::Mutex<Option<clippi_core::services::update::UpdatePhase>> =
+    std::sync::Mutex::new(None);
+static UPDATE_INFO: std::sync::Mutex<Option<clippi_core::services::update::UpdateInfo>> =
+    std::sync::Mutex::new(None);
+static UPDATE_CHECK_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static UPDATE_RESTART_RESULT: std::sync::Mutex<Option<Result<(), String>>> =
+    std::sync::Mutex::new(None);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BlacklistKind {
@@ -313,6 +321,8 @@ pub struct Runtime {
     pub font_picker_open: bool,
     pub backend_editor: Option<BackendEditor>,
     pub data_dialog: Option<DataDialogState>,
+    pub update_phase: clippi_core::services::update::UpdatePhase,
+    pub update_available: Option<clippi_core::services::update::UpdateInfo>,
     pub alt_pressed: bool,
 }
 
@@ -347,6 +357,8 @@ impl Default for Runtime {
             font_picker_open: false,
             backend_editor: None,
             data_dialog: None,
+            update_phase: clippi_core::services::update::UpdatePhase::Idle,
+            update_available: None,
             alt_pressed: false,
         };
         ensure_app();
@@ -2254,11 +2266,6 @@ pub fn clear_toast() {
     notify();
 }
 
-pub fn recheck_update() {
-    app_update(|app| app.show_toast("Update check is handled by the background runtime."));
-    notify();
-}
-
 /// 保存主窗口几何（设置页「记住位置」使用）。
 pub fn save_window_geometry(x: f32, y: f32, width: f32, height: f32) {
     if width <= 0.0 || height <= 0.0 || !x.is_finite() || !y.is_finite() {
@@ -3155,6 +3162,204 @@ pub fn cleanup_now() {
     } else {
         show_toast_info(clippi_core::core::i18n_keys::I18nKey::ToastCleanupDone.text());
     }
+}
+
+// ── 更新检查 / 下载 / 安装 ────────────────────────────────────────────────
+
+fn update_phase_busy(phase: &clippi_core::services::update::UpdatePhase) -> bool {
+    use clippi_core::services::update::UpdatePhase;
+    matches!(
+        phase,
+        UpdatePhase::Checking
+            | UpdatePhase::UpdateAvailable
+            | UpdatePhase::Downloading { .. }
+            | UpdatePhase::Verifying
+            | UpdatePhase::Installing
+            | UpdatePhase::ReadyToRestart
+    )
+}
+
+fn spawn_update_check(manual: bool) {
+    use clippi_core::services::update::{UpdateChannel, UpdateChecker, UpdatePhase, repo_slug};
+    use std::sync::atomic::Ordering;
+    if UPDATE_CHECK_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let channel = with_settings(|settings| UpdateChannel::from_setting(&settings.update_channel));
+    let _ = app_update(|app| {
+        app.settings.update_last_check_at = chrono::Utc::now().to_rfc3339();
+        app.settings.save();
+    });
+    if manual {
+        update(|rt| rt.update_phase = UpdatePhase::Checking);
+    }
+    std::thread::spawn(move || {
+        let Some((owner, repo)) = repo_slug() else {
+            if let Ok(mut slot) = UPDATE_PHASE.lock() {
+                *slot = Some(UpdatePhase::UpToDate);
+            }
+            UPDATE_CHECK_RUNNING.store(false, Ordering::Release);
+            return;
+        };
+        let checker = UpdateChecker::new(env!("CLIPPI_APP_VERSION"), owner, repo);
+        match checker.check_full(channel) {
+            Ok(Some(info)) => {
+                if let Ok(mut slot) = UPDATE_INFO.lock() {
+                    *slot = Some(info);
+                }
+                if let Ok(mut slot) = UPDATE_PHASE.lock() {
+                    *slot = Some(UpdatePhase::UpdateAvailable);
+                }
+            }
+            Ok(None) => {
+                if let Ok(mut slot) = UPDATE_PHASE.lock() {
+                    *slot = Some(UpdatePhase::UpToDate);
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "update check failed ({:?}): {}",
+                    error.kind(),
+                    error.detail()
+                );
+                if (manual || !error.is_network_failure())
+                    && let Ok(mut slot) = UPDATE_PHASE.lock()
+                {
+                    *slot = Some(UpdatePhase::Error(error.user_message()));
+                }
+            }
+        }
+        UPDATE_CHECK_RUNNING.store(false, Ordering::Release);
+    });
+}
+
+pub fn check_update_manual() {
+    if let Some(phase) = read(|rt| Some(rt.update_phase.clone()))
+        && (update_phase_busy(&phase)
+            || UPDATE_CHECK_RUNNING.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return;
+    }
+    spawn_update_check(true);
+}
+
+/// 每 24 小时后台检查一次；自动检查开关关闭或正在更新时不触发。
+pub fn maybe_scheduled_update_check() {
+    use std::sync::atomic::Ordering;
+    let due = with_settings(|settings| {
+        settings.auto_check_updates
+            && clippi_core::services::update::scheduled_update_check_due(
+                &settings.update_last_check_at,
+                chrono::Utc::now(),
+            )
+    });
+    if !due || UPDATE_CHECK_RUNNING.load(Ordering::Acquire) {
+        return;
+    }
+    let phase = read(|rt| rt.update_phase.clone());
+    if update_phase_busy(&phase) {
+        return;
+    }
+    spawn_update_check(false);
+}
+
+pub fn start_update_download() {
+    use clippi_core::services::update::{UpdateChannel, UpdatePhase};
+    let phase = read(|rt| rt.update_phase.clone());
+    if update_phase_busy(&phase) || read(|rt| rt.update_available.is_none()) {
+        return;
+    }
+    let channel = with_settings(|settings| UpdateChannel::from_setting(&settings.update_channel));
+    update(|rt| rt.update_phase = UpdatePhase::Checking);
+    std::thread::spawn(move || {
+        let result = clippi_core::services::updater::download_latest_and_prepare(
+            channel,
+            |phase| {
+                if let Ok(mut slot) = UPDATE_PHASE.lock() {
+                    *slot = Some(phase);
+                }
+            },
+            |info| {
+                if let Ok(mut slot) = UPDATE_INFO.lock() {
+                    *slot = Some(info);
+                }
+            },
+        );
+        if let Err(error) = result {
+            log::error!("update download/prepare failed: {error}");
+            if let Ok(mut slot) = UPDATE_PHASE.lock() {
+                *slot = Some(UpdatePhase::Error(
+                    clippi_core::services::update::summarize_update_error(&error),
+                ));
+            }
+        }
+    });
+}
+
+pub fn restart_to_update() {
+    use clippi_core::services::update::UpdatePhase;
+    let Some(info) = read(|rt| rt.update_available.clone()) else {
+        return;
+    };
+    update(|rt| rt.update_phase = UpdatePhase::Installing);
+    std::thread::spawn(move || {
+        let result = clippi_core::services::updater::launch_prepared_update(&info, 0);
+        if let Ok(mut slot) = UPDATE_RESTART_RESULT.lock() {
+            *slot = Some(result);
+        }
+    });
+}
+
+pub fn open_update_releases_page() {
+    if let Some(url) = clippi_core::services::update::releases_page_url() {
+        std::thread::spawn(move || {
+            clippi_core::services::update::open_releases_page(&url);
+        });
+    }
+}
+
+pub fn poll_update() {
+    use clippi_core::services::update::{UpdateErrorKind, UpdatePhase};
+    let info = UPDATE_INFO.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(info) = info {
+        update(|rt| rt.update_available = Some(info));
+        crate::runtime::set_tray_update_available(true);
+    }
+    let phase = UPDATE_PHASE.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(phase) = phase {
+        if phase == UpdatePhase::UpToDate {
+            update(|rt| rt.update_available = None);
+            crate::runtime::set_tray_update_available(false);
+        }
+        update(|rt| rt.update_phase = phase);
+    }
+    let installing = read(|rt| rt.update_phase == UpdatePhase::Installing);
+    let restart = if installing {
+        UPDATE_RESTART_RESULT
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    } else {
+        None
+    };
+    if let Some(result) = restart {
+        match result {
+            Ok(()) => {
+                log::info!("update installer launched; quitting");
+                nsh_core::element::desktop::quit();
+            }
+            Err(error) => {
+                log::error!("failed to launch prepared update: {error}");
+                let message =
+                    clippi_core::services::update::user_message_for_kind(UpdateErrorKind::Launch);
+                update(|rt| rt.update_phase = UpdatePhase::Error(message));
+            }
+        }
+    }
+    maybe_scheduled_update_check();
 }
 
 // ── 传输站 ────────────────────────────────────────────────────────────────
