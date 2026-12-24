@@ -262,6 +262,8 @@ fn position_quick_window(window: &WindowRef) {
 
 thread_local! {
     static MAIN_HWND: Cell<Option<isize>> = const { Cell::new(None) };
+    /// 在 SERVICES 已被借用时（热键事件回调中）暂存快速动作回退开关，下一拍应用。
+    static QUICK_FALLBACK_ACTIONS: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// 查找并缓存主窗口句柄，同时安装拖出子类与屏蔽系统窗口行为设置。
@@ -356,14 +358,22 @@ pub fn configure_quick_hook(active: bool) {
         }
     }
     let hook_available = !headless() && keyboard_hook::is_available();
-    SERVICES.with(|cell| {
-        let mut guard = cell.borrow_mut();
+    let wanted = active && !hook_available;
+    let applied = SERVICES.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return false;
+        };
         if let Some(services) = guard.as_mut()
             && let Some(hotkey) = services.hotkey.as_mut()
         {
-            hotkey.set_quick_actions_enabled(active && !hook_available);
+            hotkey.set_quick_actions_enabled(wanted);
+            return true;
         }
+        false
     });
+    if !applied {
+        QUICK_FALLBACK_ACTIONS.with(|slot| slot.set(Some(wanted)));
+    }
 }
 
 /// 同步搜索态（是否可输入、查询是否为空）到键盘钩子。
@@ -1221,6 +1231,11 @@ fn tick() {
                     }
                 }
             }
+        }
+        if let Some(enabled) = QUICK_FALLBACK_ACTIONS.with(|slot| slot.take())
+            && let Some(hotkey) = services.hotkey.as_mut()
+        {
+            hotkey.set_quick_actions_enabled(enabled);
         }
         // 快捷键黑名单：前台应用命中时注销全局热键，离开后恢复。
         if store::read(|rt| rt.hotkey_record.is_none()) {
