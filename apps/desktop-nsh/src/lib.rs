@@ -2,6 +2,7 @@
 //!
 //! 业务逻辑全部复用 `clippi-core`；本 crate 只负责 NSH 窗口、页面与交互。
 
+pub mod boot;
 pub mod runtime;
 pub mod store;
 mod theme;
@@ -9,7 +10,7 @@ pub mod ui;
 mod views;
 
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
-use nsh_core::element::desktop::{current_window, window as app_window};
+use nsh_core::element::desktop::{current_window, quit, window as app_window};
 use nsh_core::prelude::*;
 use std::time::Duration;
 
@@ -22,6 +23,9 @@ fn native(registry: &mut Registry) {
 /// 应用根：声明主窗口、注册快捷键与后台轮询，并挂载主界面。
 #[component]
 pub fn App() -> impl IntoElement {
+    if !boot::prepare_process() {
+        quit();
+    }
     let route = signal(store::Route::Main);
     store::init_route_signal(route);
     bind_keys();
