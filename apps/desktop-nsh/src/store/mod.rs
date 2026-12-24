@@ -20,6 +20,19 @@ thread_local! {
     static LOAD_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     static ROUTE_SIGNAL: RefCell<Option<Signal<Route>>> = const { RefCell::new(None) };
     static SEARCH_REF: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
+    static EDIT_FIND: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+}
+
+pub fn editor_find_state() -> (String, String) {
+    EDIT_FIND.with(|state| state.borrow().clone())
+}
+
+pub fn set_editor_find_state(query: String, replace: String) {
+    EDIT_FIND.with(|state| *state.borrow_mut() = (query, replace));
+}
+
+fn clear_editor_find_state() {
+    EDIT_FIND.with(|state| *state.borrow_mut() = (String::new(), String::new()));
 }
 
 /// 登记搜索框的 ElementRef，供 Ctrl+F 聚焦。
@@ -89,6 +102,7 @@ pub struct EditorState {
     pub id: Option<i64>,
     pub text: String,
     pub kind: String,
+    pub html_cache: Option<crate::editor::HtmlCache>,
 }
 
 #[derive(Clone)]
@@ -173,6 +187,7 @@ pub struct Runtime {
     pub tag_panel_open: bool,
     pub tag_edit: Option<TagEditState>,
     pub type_config_open: bool,
+    pub editor_find_open: bool,
     pub alt_pressed: bool,
 }
 
@@ -200,6 +215,7 @@ impl Default for Runtime {
             tag_panel_open: false,
             tag_edit: None,
             type_config_open: false,
+            editor_find_open: false,
             alt_pressed: false,
         };
         ensure_app();
@@ -1232,6 +1248,11 @@ pub fn show_warning_toast(message: &str) {
     notify();
 }
 
+pub fn show_toast_info(message: &str) {
+    app_update(|app| app.show_toast(message));
+    notify();
+}
+
 // ── 标签选择器 ────────────────────────────────────────────────────────────
 
 pub fn open_tag_picker_for_item(id: i64) {
@@ -1563,13 +1584,16 @@ pub fn open_edit(id: i64) {
             id: Some(id),
             text: item.full_text.clone(),
             kind: editor_kind_of(&item).to_owned(),
+            html_cache: None,
         });
         rt.route = Route::Edit;
         rt.preview_id = None;
         rt.tag_panel_open = false;
         rt.tag_edit = None;
         rt.type_config_open = false;
+        rt.editor_find_open = false;
     });
+    clear_editor_find_state();
     sync_route(Route::Edit);
 }
 
@@ -1579,13 +1603,16 @@ pub fn open_new_item() {
             id: None,
             text: String::new(),
             kind: "plain_text".to_owned(),
+            html_cache: None,
         });
         rt.route = Route::Edit;
         rt.preview_id = None;
         rt.tag_panel_open = false;
         rt.tag_edit = None;
         rt.type_config_open = false;
+        rt.editor_find_open = false;
     });
+    clear_editor_find_state();
     sync_route(Route::Edit);
 }
 
@@ -1597,12 +1624,95 @@ pub fn editor_set_text(text: String) {
     });
 }
 
-pub fn editor_set_kind(kind: &str) {
+/// 切换编辑类型并应用 HTML↔文本往返；返回需要写回输入框的新内容。
+pub fn editor_switch_kind(new_kind: &str, current_text: &str) -> Option<String> {
+    let mut result = None;
     update(|rt| {
         if let Some(editor) = rt.editor.as_mut() {
-            editor.kind = kind.to_owned();
+            let old = editor.kind.clone();
+            if old == new_kind {
+                editor.text = current_text.to_owned();
+                return;
+            }
+            let switched =
+                crate::editor::type_switch(&old, new_kind, current_text, editor.html_cache.take());
+            editor.kind = new_kind.to_owned();
+            editor.html_cache = switched.cache;
+            if let Some(value) = switched.value {
+                editor.text = value.clone();
+                result = Some(value);
+            } else {
+                editor.text = current_text.to_owned();
+            }
         }
     });
+    result
+}
+
+pub fn editor_apply_content_and_kind(text: String, kind: &str) {
+    update(|rt| {
+        if let Some(editor) = rt.editor.as_mut() {
+            editor.text = text;
+            editor.kind = kind.to_owned();
+            editor.html_cache = None;
+        }
+    });
+}
+
+pub fn editor_toggle_find() {
+    update(|rt| rt.editor_find_open = !rt.editor_find_open);
+}
+
+pub fn editor_close_find() {
+    update(|rt| rt.editor_find_open = false);
+}
+
+pub fn editor_replace_all(current: &str, query: &str, replacement: &str) -> Option<String> {
+    if query.is_empty() {
+        return None;
+    }
+    let (updated, count, first) =
+        clippi_core::core::find_replace::replace_all(current, query, replacement);
+    let first = first?;
+    let _ = first;
+    if count == 0 {
+        return None;
+    }
+    app_update(|app| {
+        app.show_toast(
+            clippi_core::core::i18n_keys::I18nKey::EditReplaceDone.fmt(&[&count.to_string()]),
+        );
+    });
+    update(|rt| {
+        if let Some(editor) = rt.editor.as_mut() {
+            editor.text = updated.clone();
+        }
+    });
+    Some(updated)
+}
+
+/// 保存当前编辑内容后用系统默认编辑器打开该条目。
+pub fn editor_open_external(text: String, kind: String) -> bool {
+    let Some(editor) = read(|rt| rt.editor.clone()) else {
+        return false;
+    };
+    let Some(id) = editor.id else {
+        return false;
+    };
+    let saved = app_update(|app| app.save_edited_item(id, &text, &kind)).unwrap_or(false);
+    if !saved {
+        return false;
+    }
+    update(|rt| {
+        rt.editor = None;
+        rt.editor_find_open = false;
+        rt.route = Route::Main;
+        rt.sync_selection();
+    });
+    clear_editor_find_state();
+    sync_route(Route::Main);
+    app_update(|app| app.open_item_in_editor(id));
+    true
 }
 
 pub fn editor_save() {
@@ -1621,11 +1731,13 @@ pub fn editor_save() {
     update(|rt| {
         if saved {
             rt.editor = None;
+            rt.editor_find_open = false;
             rt.route = Route::Main;
             rt.sync_selection();
         }
     });
     if saved {
+        clear_editor_find_state();
         sync_route(Route::Main);
     }
 }
@@ -1644,8 +1756,10 @@ pub fn editor_cancel() {
     app_update(|app| app.cancel_edit_item());
     update(|rt| {
         rt.editor = None;
+        rt.editor_find_open = false;
         rt.route = Route::Main;
     });
+    clear_editor_find_state();
     sync_route(Route::Main);
 }
 

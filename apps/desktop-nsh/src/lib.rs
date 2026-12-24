@@ -3,6 +3,7 @@
 //! 业务逻辑全部复用 `clippi-core`；本 crate 只负责 NSH 窗口、页面与交互。
 
 pub mod boot;
+mod editor;
 pub mod runtime;
 pub mod store;
 mod theme;
@@ -151,50 +152,59 @@ fn bind_keys() {
             store::clean_paste_selected_last();
         }
     });
-    on_key("escape", |_| match store::read(|rt| rt.route) {
-        store::Route::Main => {
-            let has_confirm = store::read(|rt| rt.confirm.is_some());
-            let has_tag_edit = store::read(|rt| rt.tag_edit.is_some());
-            let has_tag_panel = store::read(|rt| rt.tag_panel_open);
-            let has_type_config = store::read(|rt| rt.type_config_open);
-            let has_hotkey = store::read(|rt| rt.hotkey_record.is_some());
-            let has_note = store::read(|rt| rt.note_edit.is_some());
-            let has_tag_picker = store::read(|rt| rt.tag_picker.is_some());
-            let has_preview = store::read(|rt| rt.preview_id.is_some());
-            if has_confirm {
-                store::confirm_cancel();
-            } else if has_tag_edit {
-                store::cancel_tag_edit();
-            } else if has_tag_panel {
-                store::close_tag_panel();
-            } else if has_type_config {
-                store::close_type_config_panel();
-            } else if has_hotkey {
-                store::cancel_hotkey_recording();
-            } else if has_note {
-                store::cancel_note_edit();
-            } else if has_tag_picker {
-                store::close_tag_picker();
-            } else if has_preview {
-                store::close_preview();
-            } else if !store::read(|rt| rt.search.is_empty()) {
-                store::set_search(String::new());
-            } else if store::read(|rt| !rt.selected.is_empty()) {
-                store::select_none();
-            } else {
-                crate::runtime::hide_main();
+    on_key_with(
+        "escape",
+        KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..KeyOptions::default()
+        },
+        |_| match store::read(|rt| rt.route) {
+            store::Route::Main => {
+                let has_confirm = store::read(|rt| rt.confirm.is_some());
+                let has_tag_edit = store::read(|rt| rt.tag_edit.is_some());
+                let has_tag_panel = store::read(|rt| rt.tag_panel_open);
+                let has_type_config = store::read(|rt| rt.type_config_open);
+                let has_hotkey = store::read(|rt| rt.hotkey_record.is_some());
+                let has_note = store::read(|rt| rt.note_edit.is_some());
+                let has_tag_picker = store::read(|rt| rt.tag_picker.is_some());
+                let has_preview = store::read(|rt| rt.preview_id.is_some());
+                if has_confirm {
+                    store::confirm_cancel();
+                } else if has_tag_edit {
+                    store::cancel_tag_edit();
+                } else if has_tag_panel {
+                    store::close_tag_panel();
+                } else if has_type_config {
+                    store::close_type_config_panel();
+                } else if has_hotkey {
+                    store::cancel_hotkey_recording();
+                } else if has_note {
+                    store::cancel_note_edit();
+                } else if has_tag_picker {
+                    store::close_tag_picker();
+                } else if has_preview {
+                    store::close_preview();
+                } else if !store::read(|rt| rt.search.is_empty()) {
+                    store::set_search(String::new());
+                } else if store::read(|rt| !rt.selected.is_empty()) {
+                    store::select_none();
+                } else {
+                    crate::runtime::hide_main();
+                }
             }
-        }
-        store::Route::Edit => {
-            if store::with_settings(|settings| settings.edit_auto_save) {
-                store::editor_save();
-            } else {
-                store::editor_cancel();
+            store::Route::Edit => {
+                if store::read(|rt| rt.editor_find_open) {
+                    store::editor_close_find();
+                } else if store::with_settings(|settings| settings.edit_auto_save) {
+                    store::editor_save();
+                } else {
+                    store::editor_cancel();
+                }
             }
-        }
-        store::Route::Transfer => store::close_transfer(),
-        store::Route::Settings | store::Route::Emoji => store::set_route(store::Route::Main),
-    });
+            store::Route::Transfer => store::close_transfer(),
+            store::Route::Settings | store::Route::Emoji => store::set_route(store::Route::Main),
+        },
+    );
     on_key("delete", |_| {
         if main_ready() {
             store::request_delete_selected();
@@ -238,10 +248,10 @@ fn bind_keys() {
             store::open_tag_picker_for_selection();
         }
     });
-    on_key("mod+f", |_| {
-        if store::read(|rt| rt.route) == store::Route::Main {
-            store::focus_search();
-        }
+    on_key("mod+f", |_| match store::read(|rt| rt.route) {
+        store::Route::Main => store::focus_search(),
+        store::Route::Edit => store::editor_toggle_find(),
+        _ => {}
     });
     on_key("mod+p", |_| {
         if main_ready() {

@@ -111,6 +111,73 @@ fn edits_an_existing_item_and_saves_it() {
 }
 
 #[test]
+fn edit_panel_replaces_all_and_previews_markdown() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "alpha beta alpha");
+    app.press("alpha beta alpha").unwrap();
+    app.press("✎").unwrap();
+    app.wait_for("编辑").unwrap();
+    assert!(app.screen().shows("打开文本"));
+    app.press("id:edit-find-toggle").unwrap();
+    app.wait_for("id:edit-find-query").unwrap();
+    app.type_text("id:edit-find-query", "alpha").unwrap();
+    app.type_text("id:edit-replace-query", "gamma").unwrap();
+    app.press("id:edit-replace-all").unwrap();
+    app.wait_for("已替换 2 处").unwrap();
+    app.settle();
+    assert_eq!(
+        app.screen().input_text("id:edit-content").unwrap(),
+        Some("gamma beta gamma")
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:edit-find-query", std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(app.screen().shows("保存"));
+    app.press("id:edit-type-markdown").unwrap();
+    app.type_text(
+        "id:edit-content",
+        "
+# Heading
+- bullet",
+    )
+    .unwrap();
+    app.wait_for("Heading").unwrap();
+    app.wait_for("bullet").unwrap();
+    app.press("id:edit-type-plain_text").unwrap();
+    app.wait_for_gone("Heading", std::time::Duration::from_secs(3))
+        .unwrap();
+}
+
+#[test]
+fn edit_panel_html_roundtrip_keeps_text_edits() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("＋ 新建条目").unwrap();
+    app.wait_for("新建条目").unwrap();
+    app.press("id:edit-type-html").unwrap();
+    app.type_text("id:edit-content", "<p>hello</p><p>world</p>")
+        .unwrap();
+    app.press("id:edit-type-plain_text").unwrap();
+    app.settle();
+    assert_eq!(
+        app.screen().input_text("id:edit-content").unwrap(),
+        Some(
+            "hello
+world"
+        )
+    );
+    app.type_text("id:edit-content", " again").unwrap();
+    app.press("id:edit-type-html").unwrap();
+    app.settle();
+    assert_eq!(
+        app.screen().input_text("id:edit-content").unwrap(),
+        Some("<p>hello</p><p>world again</p>")
+    );
+    app.wait_for("world again").unwrap();
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();
