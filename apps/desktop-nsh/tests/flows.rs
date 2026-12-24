@@ -78,3 +78,31 @@ fn settings_route_opens_and_returns() {
     app.wait_for("＋ 新建条目").unwrap();
     assert!(app.screen().shows("＋ 新建条目"));
 }
+
+#[test]
+fn language_switch_refreshes_the_whole_ui_immediately() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("English").unwrap();
+    app.wait_for("Appearance").unwrap();
+    assert!(app.screen().shows("Appearance"));
+    app.press("←").unwrap();
+    app.wait_for("＋ New entry").unwrap();
+    assert!(app.screen().shows("＋ New entry"));
+}
+
+#[test]
+fn edits_an_existing_item_and_saves_it() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "draft text");
+    app.press("draft text").unwrap();
+    app.press("✎").unwrap();
+    app.wait_for("编辑").unwrap();
+    app.type_text("text:draft text", " updated").unwrap();
+    app.press("保存").unwrap();
+    app.wait_for("draft text updated").unwrap();
+    assert!(app.screen().shows("draft text updated"));
+}

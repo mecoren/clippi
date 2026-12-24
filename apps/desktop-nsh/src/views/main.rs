@@ -1,10 +1,12 @@
 //! 主窗口：标题栏、搜索与筛选、虚拟化卡片列表、批量条、底部状态与浮层。
 
 use clippi_core::core::i18n_keys::I18nKey;
+use clippi_core::core::i18n_keys::text_transform_label;
+use clippi_core::core::text_transform::TextTransform;
 use clippi_core::core::types::{ClipboardItem, DisplayKind, FileData};
 use nsh_base::input;
 use nsh_core::desktop::{WindowControl, WindowMode};
-use nsh_core::element::desktop::current_window;
+use nsh_core::element::desktop::{MenuItem, current_window, popup_menu_at};
 use nsh_core::prelude::*;
 
 use crate::store::{self, ConfirmKind, Route};
@@ -321,6 +323,29 @@ fn filter_row(p: Palette, s: f32) -> impl IntoElement {
             })
             .into_element()
         }))
+        .children(store::tags().into_iter().map(|tag| {
+            let active = store::tag_filter_active(tag.id);
+            ui::chip(p, s, format!("#{}", tag.name), active, move || {
+                store::toggle_tag_filter(tag.id)
+            })
+            .into_element()
+        }))
+        .when(!store::tags().is_empty(), |row| {
+            row.child(
+                ui::chip(
+                    p,
+                    s,
+                    if store::tag_match_all() {
+                        "AND".to_owned()
+                    } else {
+                        "OR".to_owned()
+                    },
+                    store::tag_match_all(),
+                    store::toggle_tag_match_mode,
+                )
+                .into_element(),
+            )
+        })
         .child(
             ui::chip(
                 p,
@@ -331,7 +356,7 @@ fn filter_row(p: Palette, s: f32) -> impl IntoElement {
             )
             .into_element(),
         )
-        .when(has_search || fav, |row| {
+        .when(has_search || store::has_active_filters(), |row| {
             row.child(
                 ui::chip(
                     p,
@@ -471,11 +496,7 @@ fn list_area(p: Palette, s: f32, load_error: Option<String>) -> impl IntoElement
             .into_element();
     }
     if count == 0 {
-        let has_filters = store::read(|rt| !rt.search.is_empty())
-            || store::favorites_only()
-            || store::visible_type_keys()
-                .iter()
-                .any(|key| store::type_filter_active(key));
+        let has_filters = store::read(|rt| !rt.search.is_empty()) || store::has_active_filters();
         return view()
             .flex_1()
             .w_full()
@@ -521,18 +542,12 @@ fn list_area(p: Palette, s: f32, load_error: Option<String>) -> impl IntoElement
             )
             .into_element();
     }
-    scroll()
+    list(store::item_count, card_row)
+        .keys(|| store::read(|rt| rt.item_ids()))
+        .estimated_item_size(px(116.0 * s))
         .flex_1()
         .w_full()
         .min_h(px(0.0))
-        .child(
-            list(store::item_count, card_row)
-                .keys(|| store::read(|rt| rt.item_ids()))
-                .estimated_item_size(px(108.0 * s))
-                .w_full()
-                .px(px(space::MD * s))
-                .pb(px(space::MD * s)),
-        )
         .into_element()
 }
 
@@ -603,7 +618,11 @@ fn card_row(at: Position) -> impl IntoElement {
     let bg = if selected { p.selected } else { p.layer };
     let preview = content_preview(&item);
     let badge = type_badge(&item);
-    let time = item.updated_at.format("%m-%d %H:%M").to_string();
+    let time = item
+        .updated_at
+        .with_timezone(&chrono::Local)
+        .format("%m-%d %H:%M")
+        .to_string();
     let edge_color = if item.pinned {
         Some(p.pin)
     } else if item.is_favorite {
@@ -630,6 +649,10 @@ fn card_row(at: Position) -> impl IntoElement {
         .border_color(if selected { p.accent } else { p.stroke })
         .overflow_hidden()
         .hover(move |style| style.bg(if selected { p.selected } else { p.hover }))
+        .on_context_menu(move |event: &ContextMenuEvent| {
+            store::select_item(id, false, false);
+            open_card_menu(id, event.page_position, pinned, favorite);
+        })
         .on_press(move |event: &PressEvent| {
             let ctrl = event.modifiers.ctrl || event.modifiers.cmd;
             let shift = event.modifiers.shift;
@@ -731,7 +754,7 @@ fn card_row(at: Position) -> impl IntoElement {
     meta = meta
         .child(view().flex_1())
         .child(
-            text("复制")
+            text(I18nKey::CtxCopy.text())
                 .text_size(px(10.5 * s))
                 .text_color(p.ink_2)
                 .px(px(6.0 * s))
@@ -804,7 +827,57 @@ fn card_row(at: Position) -> impl IntoElement {
         let _ = item_for_link;
     }
     body = body.child(meta);
-    card.child(body).into_element()
+    view()
+        .w_full()
+        .px(px(space::MD * s))
+        .pb(px(space::SM * s))
+        .child(card.child(body))
+        .into_element()
+}
+
+fn open_card_menu(id: i64, at: nsh_core::Point<nsh_core::Points>, pinned: bool, favorite: bool) {
+    let label = |key: I18nKey| key.text().to_owned();
+    let mut items = vec![
+        MenuItem::new(label(I18nKey::CtxCopy)).on_select(move || store::copy_item(id)),
+        MenuItem::new(label(I18nKey::CtxPaste)).on_select(move || store::paste_item(id, false)),
+        MenuItem::new(label(I18nKey::CtxPastePlain)).on_select(move || store::paste_item(id, true)),
+        MenuItem::new(label(I18nKey::CtxPreview)).on_select(move || store::open_preview(id)),
+        MenuItem::new(label(I18nKey::CtxEdit)).on_select(move || store::open_edit(id)),
+        MenuItem::separator(),
+        MenuItem::new(label(if favorite {
+            I18nKey::CtxUnfav
+        } else {
+            I18nKey::CtxFav
+        }))
+        .on_select(move || store::toggle_favorite(id)),
+        MenuItem::new(label(if pinned {
+            I18nKey::CtxUnpin
+        } else {
+            I18nKey::CtxPin
+        }))
+        .on_select(move || store::toggle_pin(id)),
+        MenuItem::separator(),
+        MenuItem::new(label(I18nKey::CtxOpenFolder))
+            .on_select(move || store::open_item_location(id)),
+        MenuItem::new(label(I18nKey::ExtractLinks)).on_select(move || store::extract_links(id)),
+    ];
+    let clean_items: Vec<MenuItem> = TextTransform::ALL
+        .into_iter()
+        .map(|transform| {
+            let transform_id = transform.id();
+            MenuItem::new(text_transform_label(transform).to_owned())
+                .on_select(move || store::paste_clean(id, transform_id))
+        })
+        .collect();
+    items.push(MenuItem::submenu(
+        label(I18nKey::CtxCleanPaste),
+        clean_items,
+    ));
+    items.push(MenuItem::separator());
+    items.push(
+        MenuItem::new(label(I18nKey::CtxDelete)).on_select(move || store::request_delete(id)),
+    );
+    drop(popup_menu_at(items, at));
 }
 
 fn bottom_bar(p: Palette, s: f32) -> impl IntoElement {

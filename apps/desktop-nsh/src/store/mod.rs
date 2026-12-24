@@ -409,6 +409,10 @@ pub fn clear_filters() {
     });
 }
 
+pub fn has_active_filters() -> bool {
+    with_app(|app| app.filters.has_active_filters()).unwrap_or(false)
+}
+
 pub fn type_filter_active(key: &str) -> bool {
     with_app(|app| app.filters.is_type_active(key)).unwrap_or(false)
 }
@@ -564,6 +568,38 @@ pub fn batch_toggle_pin() {
 pub fn merge_selected() {
     app_update(|app| app.merge_selected_items());
     update(|rt| rt.sync_selection());
+}
+
+pub fn tags() -> Vec<clippi_core::core::types::TagInfo> {
+    with_app(|app| app.tags.clone()).unwrap_or_default()
+}
+
+pub fn tag_filter_active(id: i64) -> bool {
+    with_app(|app| app.filters.tag_ids.contains(&id)).unwrap_or(false)
+}
+
+pub fn toggle_tag_filter(id: i64) {
+    app_update(|app| app.toggle_tag_filter(id));
+    update(|rt| {
+        rt.preview_id = None;
+        rt.sync_selection();
+    });
+}
+
+pub fn toggle_tag_match_mode() {
+    app_update(|app| app.toggle_tag_match_mode());
+    update(|rt| rt.sync_selection());
+}
+
+pub fn tag_match_all() -> bool {
+    with_app(|app| app.filters.is_tag_match_all()).unwrap_or(false)
+}
+
+pub fn paste_clean(id: i64, transform_id: &'static str) {
+    use clippi_core::core::text_transform::TextTransform;
+    if let Some(transform) = TextTransform::from_id(transform_id) {
+        app_update(|app| app.paste_item_transformed(id, transform));
+    }
 }
 
 // ── 确认与时停 ────────────────────────────────────────────────────────────
