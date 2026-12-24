@@ -604,3 +604,48 @@ fn emoji_panel_categories_tabs_and_search() {
     app.press_key("escape").unwrap();
     app.wait_for("＋ 新建条目").unwrap();
 }
+
+#[test]
+fn sync_tab_transfer_station_toggle_and_transfer_view() {
+    let (mut app, dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("同步").unwrap();
+    app.wait_for("同步设置").unwrap();
+    assert!(app.screen().shows("中转站"));
+    app.press("id:transfer-station-toggle").unwrap();
+    app.wait_for("请先配置并启用后端").unwrap();
+    app.press("id:backend-add").unwrap();
+    app.wait_for("id:backend-editor").unwrap();
+    app.press("id:backend-type-local").unwrap();
+    app.wait_for("id:backend-name-input").unwrap();
+    app.type_text("id:backend-name-input", "transfer backend")
+        .unwrap();
+    let folder = dir.path().join("nsh-transfer-folder");
+    app.type_text("id:backend-folder-input", &folder.to_string_lossy())
+        .unwrap();
+    app.press("id:backend-save").unwrap();
+    app.wait_for_gone("id:backend-editor", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.wait_for("transfer backend").unwrap();
+    assert!(app.screen().shows("请先开启文件中转站"));
+    app.press("id:transfer-station-toggle").unwrap();
+    app.wait_for("自动过期").unwrap();
+    app.wait_for("当前中转后端").unwrap();
+    assert!(app.screen().shows("永久"));
+    assert!(app.screen().shows("30天"));
+    app.press("id:transfer-retention-7").unwrap();
+    app.settle();
+    app.press_key("escape").unwrap();
+    app.wait_for("＋ 新建条目").unwrap();
+    app.wait_for("id:Transfer").unwrap();
+    app.press("id:Transfer").unwrap();
+    app.wait_for("文件中转站").unwrap();
+    assert!(
+        app.screen().shows("在设备之间临时传输文件")
+            || app.screen().shows("Move files between devices")
+    );
+    app.press("←").unwrap();
+    app.wait_for("＋ 新建条目").unwrap();
+}

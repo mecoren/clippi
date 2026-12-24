@@ -138,12 +138,35 @@ pub fn toggle_chip(
     on: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    toggle_chip_inner(p, scale, None, label, on, on_press)
+}
+
+pub fn toggle_chip_with_id(
+    p: Palette,
+    scale: f32,
+    id: &str,
+    label: String,
+    on: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    toggle_chip_inner(p, scale, Some(id), label, on, on_press)
+}
+
+fn toggle_chip_inner(
+    p: Palette,
+    scale: f32,
+    id: Option<&str>,
+    label: String,
+    on: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
     let bg = if on { p.accent } else { p.stroke };
     let fg = if on { p.on_accent } else { p.ink_2 };
     view()
         .flex_row()
         .items_center()
         .gap(px(6.0 * scale))
+        .when_some(id, |el, id| el.test_id(id))
         .on_press(on_press)
         .child(
             view()

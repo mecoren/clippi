@@ -722,6 +722,14 @@ fn card_row(at: Position) -> impl IntoElement {
             .cloned()
     });
     let context = store::item_context(&item);
+    let uploading = context.is_file
+        && store::with_app(|app| {
+            FileData::from_json(&item.file_data)
+                .files
+                .iter()
+                .any(|file| app.pending_transfer_uploads.contains(&file.path))
+        })
+        .unwrap_or(false);
     let bg = if selected { p.selected } else { p.layer };
     let preview = content_preview(&item);
     let badge = type_badge(&item);
@@ -861,6 +869,17 @@ fn card_row(at: Position) -> impl IntoElement {
                 .py(px(1.0 * s))
                 .rounded(px(radius::SM * s))
                 .bg(p.tag_bg),
+        );
+    }
+    if uploading {
+        meta = meta.child(
+            text(I18nKey::TransferUploading.text())
+                .text_size(px(10.0 * s))
+                .text_color(p.accent)
+                .px(px(5.0 * s))
+                .py(px(1.0 * s))
+                .rounded(px(radius::SM * s))
+                .bg(p.accent_soft),
         );
     }
     meta = meta.child(view().flex_1());
@@ -1516,8 +1535,8 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
     let title: String;
     let message: String;
     let mut action_label: String;
-    let (ready, step, kind) = (confirm.ready, confirm.step, confirm.kind);
-    match kind {
+    let (ready, step, kind) = (confirm.ready, confirm.step, confirm.kind.clone());
+    match &kind {
         ConfirmKind::DeleteItem(_) => {
             title = I18nKey::ConfirmDeleteSingleTitle.text().to_owned();
             message = I18nKey::ConfirmDeleteSingleMsg.text().to_owned();
@@ -1584,7 +1603,7 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
         ConfirmKind::DeleteTag(id) => {
             let name = store::tags()
                 .into_iter()
-                .find(|tag| tag.id == id)
+                .find(|tag| tag.id == *id)
                 .map(|tag| tag.name)
                 .unwrap_or_default();
             title = if step == 1 {
@@ -1600,13 +1619,18 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
             message = I18nKey::ConfirmDeleteSingleMsg.text().to_owned();
             action_label = I18nKey::ConfirmDeleteLabel.text().to_owned();
         }
+        ConfirmKind::DeleteTransferBatch(hashes) => {
+            title = I18nKey::ConfirmBatchTitle.text().to_owned();
+            message = I18nKey::ConfirmBatchMsg.fmt(&[&hashes.len().to_string()]);
+            action_label = I18nKey::ConfirmDeleteLabel.text().to_owned();
+        }
     }
     let hold = confirm_hold_seconds(&confirm);
     if hold > 0 {
         action_label = I18nKey::DialogHoldLabel.fmt(&[&action_label, &hold.to_string()]);
     }
     let needs_hold = matches!(
-        kind,
+        &kind,
         ConfirmKind::ClearData
             | ConfirmKind::DeleteTag(_)
             | ConfirmKind::RestoreBackup
@@ -1701,9 +1725,10 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
                             action_label,
                             true,
                             matches!(
-                                kind,
+                                &kind,
                                 ConfirmKind::DeleteItem(_)
                                     | ConfirmKind::DeleteTransfer(_)
+                                    | ConfirmKind::DeleteTransferBatch(_)
                                     | ConfirmKind::DeleteTag(_)
                                     | ConfirmKind::RestoreBackup
                             ),
@@ -1753,7 +1778,7 @@ fn with_clear_options() -> (bool, bool, bool) {
 fn confirm_hold_seconds(confirm: &store::ConfirmState) -> u64 {
     if confirm.ready
         || !matches!(
-            confirm.kind,
+            &confirm.kind,
             ConfirmKind::ClearData
                 | ConfirmKind::DeleteTag(_)
                 | ConfirmKind::RestoreBackup

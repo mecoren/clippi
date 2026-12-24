@@ -74,7 +74,7 @@
 | D04 | Emoji / 颜文字 / 符号：三标签、搜索、最近使用、虚拟网格、点击即粘贴 | `views/emoji.rs` | C, M | ✅ |
 | D05 | Emoji 分类条、键盘导航 | `views/emoji.rs`：分类条（最近使用 + Emoji 9 组 / 颜文字 24 类 / 符号 13 类，可横向滚动；搜索跨分类，最近使用一行预览）、`store::emoji_*`（分类/关键词重建、上下左右选中与滚动跟随、Enter 粘贴所选、输入框内 ↑↓ 导航）；共享 `clippi_core::core::emoji::vertical_selection` 与 gpui 复用 | T, C | ✅ |
 | D06 | 传输站：列表、下载、打开位置、固定、删除、2s 刷新 | `views/transfer.rs` + `runtime` 轮询；删除确认复用弹窗 | C | ✅ |
-| D07 | 传输站上传、批量删除、忙碌提示 | 未接（上传入口） | — | 🟡 |
+| D07 | 传输站上传、批量删除、忙碌提示 | 同步页新增中转站分组：开关（`store::toggle_transfer_station`，无启用后端提示 `TransferNoBackend`、运行中切换提示 `TransferBusy`）、自动过期分段（0/1/3/7/30 天）、后端「设为/当前中转后端」切换（忙碌时提示）并即时重载 `GpuiTransferService`；主列表文件条目「上传到中转站」入口 + 上传中标记；传输站列表多选/全选、下载中标签与批量删除确认（`ConfirmKind::DeleteTransferBatch`，清单变化自动裁剪失效选择） | T, C | ✅ |
 
 ## E. 设置
 
@@ -104,15 +104,17 @@
 
 ## G. 已知与 gpui 共享的核心改动
 
-- `crates/clippi-core/src/core/i18n_keys.rs`：新增 `CtxClose`、`EditCharCount`、`ConfirmDeleteTagStep2Title`、`FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered` 等 key。
+- `crates/clippi-core/src/core/i18n_keys.rs`：新增 `CtxClose`、`EditCharCount`、`ConfirmDeleteTagStep2Title`、`FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered`、`TransferUploading`、`TransferSelectAll`、`TransferSelectNone` 等 key。
+- `crates/clippi-core/src/core/emoji.rs`：共享 `vertical_selection`（上下网格导航，含不满一行的最近使用行），gpui 与 NSH 共用。
 - `crates/clippi-core/src/platform/system_font.rs`：新增 Windows GDI `system_font_families()` 枚举系统字体族（含单测）。
 
 ## H. 阶段二 / 三已落（持续更新）
 
 - **响应式粒度**：路由使用独立 `Signal<Route>`，页面只在路由切换时挂载；搜索/编辑/Emoji 输入用稳定静态壳 + 局部信号，避免输入焦点被数据刷新打断；卡片悬停工具栏用行内局部信号，不触发整页重算。
 - **空闲刷新**：Toast 3 秒自动清除，轮询期间不再每拍触发重绘。
-- **无头流程**：`tests/flows.rs` 23 条 + 16 条单测通过（首屏、新建、搜索过滤与连续输入、编辑已有条目、设置往返、语言实时切换、清空数据弹窗打开与取消保留数据、预览浮层开关、内联备注保存、标签选择器新建并分配标签、标签筛选面板创建/筛选/编辑/删除取消、标签拖拽排序、类型配置显隐切换与拖拽排序、编辑查找替换与 Markdown 分屏预览、HTML↔文本往返、设置页窗口/启动控件、字体/隐私/黑名单对话框开关与选择、快捷键录制控件与最近十项列表、同步后端新增/测试/编辑/启停/同步/删除、数据页备份内容对话框与立即清理、版本页更新卡片与更新日志、Markdown 预览双标签切换、Emoji 分类条/标签切换/最近使用空态/搜索与键盘导航）；弹窗浮层改为根布局直接子元素，修复了此前被零高包装层裁切、确认/取消按钮不可见的问题。
+- **无头流程**：`tests/flows.rs` 24 条 + 17 条单测通过（首屏、新建、搜索过滤与连续输入、编辑已有条目、设置往返、语言实时切换、清空数据弹窗打开与取消保留数据、预览浮层开关、内联备注保存、标签选择器新建并分配标签、标签筛选面板创建/筛选/编辑/删除取消、标签拖拽排序、类型配置显隐切换与拖拽排序、编辑查找替换与 Markdown 分屏预览、HTML↔文本往返、设置页窗口/启动控件、字体/隐私/黑名单对话框开关与选择、快捷键录制控件与最近十项列表、同步后端新增/测试/编辑/启停/同步/删除、数据页备份内容对话框与立即清理、版本页更新卡片与更新日志、Markdown 预览双标签切换、Emoji 分类条/标签切换/最近使用空态/搜索与键盘导航、同步页中转站开启/保留期/当前中转后端/传输站入口）；弹窗浮层改为根布局直接子元素，修复了此前被零高包装层裁切、确认/取消按钮不可见的问题。
 - **Emoji 分类与键盘导航**：分类条按 `emoji/kaomoji/symbols` 分类过滤（符号「常用」按固定顺序前置），搜索跨分类；选中高亮、↑↓/←→ 移动与列表滚动跟随（输入框聚焦时 ↑↓ 同样生效）、Enter 粘贴所选、Esc 返回。
+- **传输站**：同步页可开关中转站、设置自动过期天数并选择中转后端（未配置后端/任务进行中有 toast 提示），切换后即时重载传输服务；主卡片文件上传中显示「上传中」；传输站支持多选/全选、下载中状态与批量删除确认，后台清单刷新后自动清除失效选择。
 - **预览增强**：Markdown 渲染/原文双标签、HTML 可见文本、RTF 转纯文本、图片缩放（按钮/滚轮/重置）与拖拽平移、图片缺失提示；卡片增加稳定测试 id。
 - **版本更新**：版本页按更新阶段切换状态/按钮（检查、下载、验证、安装、立即重启），下载进度条，更新说明与当前说明切换；运行时轮询后台线程相位、托盘检查更新与红点联动，24h 自动检查。
 - **数据页**：数据库位置更改（选择文件 → 两步时停确认 → checkpoint/复制/切换/重启）、备份/恢复内容选择与后台执行、恢复两步时停确认、立即清理（孤儿缓存/过期 tombstone/保留期/失效条目）并更新清理标记。

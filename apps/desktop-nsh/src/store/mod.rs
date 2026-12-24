@@ -139,11 +139,12 @@ pub enum Route {
     Transfer,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ConfirmKind {
     DeleteItem(i64),
     ClearData,
     DeleteTransfer(u64),
+    DeleteTransferBatch(Vec<String>),
     DeleteTag(i64),
     RestoreBackup,
     MigrateDb,
@@ -333,6 +334,7 @@ pub struct Runtime {
     pub preview_pan_y: f32,
     pub preview_markdown_source: bool,
     pub alt_pressed: bool,
+    pub transfer_selected: Vec<String>,
 }
 
 impl Default for Runtime {
@@ -377,6 +379,7 @@ impl Default for Runtime {
             preview_pan_y: 0.0,
             preview_markdown_source: false,
             alt_pressed: false,
+            transfer_selected: Vec::new(),
         };
         ensure_app();
         runtime.load_error = LOAD_ERROR.with(|error| error.borrow().clone());
@@ -578,6 +581,14 @@ pub fn emoji_vertical_target(
     clippi_core::core::emoji::vertical_selection(selected, down, EMOJI_COLUMNS, recent, len)
 }
 
+fn toggle_transfer_hash(selected: &mut Vec<String>, hash: &str) {
+    if let Some(position) = selected.iter().position(|item| item == hash) {
+        selected.remove(position);
+    } else {
+        selected.push(hash.to_owned());
+    }
+}
+
 impl Runtime {
     pub fn item_ids(&self) -> Vec<i64> {
         with_app(|app| app.items.iter().map(|item| item.id).collect()).unwrap_or_default()
@@ -742,6 +753,7 @@ pub fn set_route(route: Route) {
         rt.data_dialog = None;
         rt.emoji_selected = 0;
         rt.emoji_keyboard_nav = false;
+        rt.transfer_selected.clear();
         if route == Route::Emoji {
             rt.refresh_emoji();
         }
@@ -1298,7 +1310,7 @@ pub fn confirm_proceed() {
     let (kind, step, ready) = match read(|rt| {
         rt.confirm
             .as_ref()
-            .map(|confirm| (confirm.kind, confirm.step, confirm.ready))
+            .map(|confirm| (confirm.kind.clone(), confirm.step, confirm.ready))
     }) {
         Some(value) => value,
         None => return,
@@ -1406,11 +1418,19 @@ pub fn confirm_proceed() {
                 rt.confirm_token += 1;
             });
         }
+        ConfirmKind::DeleteTransferBatch(hashes) => {
+            app_update(|app| app.delete_transfer_entries(&hashes));
+            update(|rt| {
+                rt.confirm = None;
+                rt.confirm_token += 1;
+                rt.transfer_selected.clear();
+            });
+        }
     }
 }
 
 pub fn confirm_cancel() {
-    let kind = read(|rt| rt.confirm.as_ref().map(|confirm| confirm.kind));
+    let kind = read(|rt| rt.confirm.as_ref().map(|confirm| confirm.kind.clone()));
     match kind {
         Some(ConfirmKind::RestoreBackup) => {
             PENDING_RESTORE_SELECTION.with(|slot| *slot.borrow_mut() = None);
@@ -3597,17 +3617,25 @@ pub fn poll_update() {
 // ── 传输站 ────────────────────────────────────────────────────────────────
 
 pub fn open_transfer() {
-    app_update(|app| {
-        if !app.transfer_filter_active {
-            app.toggle_transfer_filter();
+    let activated = app_update(|app| {
+        if app.transfer_filter_active {
+            true
+        } else {
+            app.toggle_transfer_filter()
         }
-    });
+    })
+    .unwrap_or(false);
+    if !activated {
+        notify();
+        return;
+    }
     update(|rt| {
         rt.route = Route::Transfer;
         rt.preview_id = None;
         rt.tag_panel_open = false;
         rt.tag_edit = None;
         rt.type_config_open = false;
+        rt.transfer_selected.clear();
     });
     sync_route(Route::Transfer);
 }
@@ -3618,8 +3646,156 @@ pub fn close_transfer() {
             app.toggle_transfer_filter();
         }
     });
-    update(|rt| rt.route = Route::Main);
+    update(|rt| {
+        rt.route = Route::Main;
+        rt.transfer_selected.clear();
+    });
     sync_route(Route::Main);
+}
+
+pub fn toggle_transfer_station() {
+    let mut changed = false;
+    app_update(|app| {
+        if app.settings.transfer_station_enabled && app.transfer_busy {
+            app.toast_message = Some(I18nKey::TransferBusy.text().into());
+            return;
+        }
+        if !app.settings.transfer_station_enabled
+            && !app
+                .settings
+                .sync_backends
+                .iter()
+                .any(|backend| backend.enabled)
+        {
+            app.toast_message = Some(I18nKey::TransferNoBackend.text().into());
+            return;
+        }
+        app.settings.transfer_station_enabled = !app.settings.transfer_station_enabled;
+        if app.settings.transfer_station_enabled
+            && !app
+                .settings
+                .sync_backends
+                .iter()
+                .any(|backend| backend.enabled && backend.id == app.settings.transfer_backend_id)
+        {
+            app.settings.transfer_backend_id = app
+                .settings
+                .sync_backends
+                .iter()
+                .find(|backend| backend.enabled)
+                .map(|backend| backend.id.clone())
+                .unwrap_or_default();
+        }
+        if !app.settings.transfer_station_enabled {
+            app.transfer_filter_active = false;
+            app.pending_transfer_commands.clear();
+            app.pending_transfer_downloads.clear();
+            app.pending_transfer_uploads.clear();
+        }
+        app.settings.save();
+        changed = true;
+    });
+    if changed {
+        crate::runtime::reload_transfer_service();
+        update(|rt| {
+            rt.transfer_selected.clear();
+            if rt.route == Route::Transfer {
+                rt.route = Route::Main;
+                sync_route(Route::Main);
+            }
+        });
+    }
+    notify();
+}
+
+pub fn set_transfer_retention_days(days: u32) {
+    app_update(|app| {
+        app.settings.transfer_retention_days = days;
+        app.settings.save();
+    });
+    notify();
+}
+
+pub fn set_transfer_backend(id: &str) {
+    let mut changed = false;
+    app_update(|app| {
+        if app.transfer_busy && app.settings.transfer_backend_id != id {
+            app.toast_message = Some(I18nKey::TransferBusy.text().into());
+            return;
+        }
+        if app
+            .settings
+            .sync_backends
+            .iter()
+            .any(|backend| backend.enabled && backend.id == id)
+        {
+            app.settings.transfer_backend_id = id.to_string();
+            app.transfer_entries.clear();
+            app.pending_transfer_downloads.clear();
+            app.pending_transfer_uploads.clear();
+            if app.transfer_filter_active {
+                app.pending_transfer_commands
+                    .push_back(clippi_core::services::transfer_station::TransferCommand::Refresh);
+            }
+            app.settings.save();
+            changed = true;
+        }
+    });
+    if changed {
+        crate::runtime::reload_transfer_service();
+        update(|rt| rt.transfer_selected.clear());
+    }
+    notify();
+}
+
+pub fn transfer_toggle_selected(hash: &str) {
+    update(|rt| toggle_transfer_hash(&mut rt.transfer_selected, hash));
+}
+
+pub fn transfer_select_all() {
+    let hashes: Vec<String> = with_app(|app| {
+        app.transfer_entries
+            .iter()
+            .map(|entry| entry.entry.hash.clone())
+            .collect()
+    })
+    .unwrap_or_default();
+    update(|rt| {
+        if !hashes.is_empty() && rt.transfer_selected.len() == hashes.len() {
+            rt.transfer_selected.clear();
+        } else {
+            rt.transfer_selected = hashes;
+        }
+    });
+}
+
+pub fn transfer_request_delete_selected() {
+    let hashes = read(|rt| rt.transfer_selected.clone());
+    if hashes.is_empty() {
+        return;
+    }
+    update(|rt| {
+        rt.confirm = Some(ConfirmState {
+            kind: ConfirmKind::DeleteTransferBatch(hashes),
+            step: 1,
+            ready: true,
+            token: 0,
+            hold_until: None,
+        });
+    });
+}
+
+pub fn prune_transfer_selection() {
+    let existing: std::collections::HashSet<String> = with_app(|app| {
+        app.transfer_entries
+            .iter()
+            .map(|entry| entry.entry.hash.clone())
+            .collect()
+    })
+    .unwrap_or_default();
+    update(|rt| {
+        rt.transfer_selected.retain(|hash| existing.contains(hash));
+    });
 }
 
 pub fn transfer_download(hash: &str) {
@@ -3795,5 +3971,15 @@ mod tests {
         assert_eq!(emoji_vertical_target(11, false, 0, 1, "", 3, 50), 3);
         assert_eq!(emoji_vertical_target(0, true, 0, 0, "", 3, 50), 8);
         assert_eq!(emoji_vertical_target(0, true, 0, 1, "joy", 3, 50), 8);
+    }
+
+    #[test]
+    fn transfer_selection_toggles_hashes() {
+        let mut selected = Vec::new();
+        toggle_transfer_hash(&mut selected, "a");
+        toggle_transfer_hash(&mut selected, "b");
+        assert_eq!(selected, vec!["a".to_owned(), "b".to_owned()]);
+        toggle_transfer_hash(&mut selected, "a");
+        assert_eq!(selected, vec!["b".to_owned()]);
     }
 }

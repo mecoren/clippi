@@ -1408,6 +1408,17 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
     let fav = store::with_settings(|settings| settings.sync_favorites_only);
     let images = store::with_settings(|settings| settings.sync_include_images);
     let backends = store::with_settings(|settings| settings.sync_backends.clone());
+    let transfer_enabled = store::with_settings(|settings| settings.transfer_station_enabled);
+    let transfer_retention = store::with_settings(|settings| settings.transfer_retention_days);
+    let transfer_backend = store::with_settings(|settings| settings.transfer_backend_id.clone());
+    let has_enabled_backend = backends.iter().any(|backend| backend.enabled);
+    let transfer_selected_id = backends
+        .iter()
+        .find(|backend| {
+            backend.enabled && !transfer_backend.is_empty() && backend.id == transfer_backend
+        })
+        .or_else(|| backends.iter().find(|backend| backend.enabled))
+        .map(|backend| backend.id.clone());
     let statuses = store::with_app(|app| app.sync.backends.clone()).unwrap_or_default();
     let mut backend_rows: Vec<AnyElement> = Vec::new();
     if backends.is_empty() {
@@ -1460,7 +1471,18 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
             let id_sync = backend.id.clone();
             let id_edit = backend.id.clone();
             let id_delete = backend.id.clone();
+            let id_transfer = backend.id.clone();
             let enabled_now = backend.enabled;
+            let transfer_selected =
+                transfer_enabled && transfer_selected_id.as_deref() == Some(backend.id.as_str());
+            let transfer_label = if !transfer_enabled {
+                I18nKey::BackendTooltipEnableTransfer
+            } else if transfer_selected {
+                I18nKey::BackendTooltipTransferActive
+            } else {
+                I18nKey::BackendTooltipSetTransfer
+            };
+            let can_set_transfer = transfer_enabled && enabled_now;
             backend_rows.push(
                 view()
                     .w_full()
@@ -1554,6 +1576,18 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
                             .child(ui::chip_with_id(
                                 p,
                                 s,
+                                &format!("backend-transfer-{index}"),
+                                transfer_label.text().to_owned(),
+                                transfer_selected,
+                                move || {
+                                    if can_set_transfer && !transfer_selected {
+                                        store::set_transfer_backend(&id_transfer);
+                                    }
+                                },
+                            ))
+                            .child(ui::chip_with_id(
+                                p,
+                                s,
                                 &format!("backend-delete-{index}"),
                                 I18nKey::BackendTooltipDelete.text().to_owned(),
                                 false,
@@ -1580,6 +1614,63 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
     );
     let mut backend_group_rows = vec![add_row.into_element()];
     backend_group_rows.extend(backend_rows);
+    let mut transfer_rows = vec![
+        row(
+            p,
+            s,
+            I18nKey::TransferStation.text(),
+            Some(if has_enabled_backend {
+                I18nKey::DescTransferStation.text()
+            } else {
+                I18nKey::TransferNoBackend.text()
+            }),
+            ui::toggle_chip_with_id(
+                p,
+                s,
+                "transfer-station-toggle",
+                if transfer_enabled {
+                    I18nKey::ToggleOn.text().to_owned()
+                } else {
+                    I18nKey::ToggleOff.text().to_owned()
+                },
+                transfer_enabled,
+                store::toggle_transfer_station,
+            ),
+        )
+        .into_element(),
+    ];
+    if transfer_enabled {
+        let days = [0u32, 1, 3, 7, 30];
+        transfer_rows.push(
+            row(
+                p,
+                s,
+                I18nKey::TransferRetention.text(),
+                Some(I18nKey::DescTransferRetention.text()),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0 * s))
+                    .children(days.iter().map(|days| {
+                        let retention = *days;
+                        ui::chip_with_id(
+                            p,
+                            s,
+                            &format!("transfer-retention-{retention}"),
+                            if retention == 0 {
+                                I18nKey::TransferKeepForever.text().to_owned()
+                            } else {
+                                I18nKey::TransferRetentionDays.fmt(&[&retention.to_string()])
+                            },
+                            transfer_retention == retention,
+                            move || store::set_transfer_retention_days(retention),
+                        )
+                        .into_element()
+                    })),
+            )
+            .into_element(),
+        );
+    }
     view()
         .flex()
         .flex_col()
@@ -1665,6 +1756,7 @@ fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
                 .into_element(),
             ],
         ))
+        .child(group(p, s, I18nKey::GroupTransfer.text(), transfer_rows))
         .child(group(
             p,
             s,

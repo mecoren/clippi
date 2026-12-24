@@ -403,6 +403,17 @@ pub fn reload_sync_service() {
     });
 }
 
+/// 重新加载中转站服务配置（开关、后端切换后立即生效）。
+pub fn reload_transfer_service() {
+    let settings = store::with_settings(|settings| settings.clone());
+    SERVICES.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(services) = guard.as_mut() {
+            services.transfer.reload_from_settings(&settings);
+        }
+    });
+}
+
 /// 立即同步单个或全部已启用后端；服务未启动时返回 false。
 pub fn trigger_sync(backend_id: Option<&str>) -> bool {
     SERVICES.with(|cell| {
@@ -860,6 +871,7 @@ fn tick() {
                 store::app_update(|app| {
                     app.reload_items();
                 });
+                store::prune_transfer_selection();
                 dirty = true;
             }
             dirty |= outcome.state_changed;

@@ -1,8 +1,9 @@
-//! 传输站视图：远端条目列表、下载、打开位置、固定与删除。
+//! 传输站视图：远端条目列表、下载、打开位置、固定、批量删除与忙碌状态。
 
 use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::transfer_types::ResolvedEntry;
 use nsh_core::prelude::*;
+use std::collections::HashSet;
 
 use crate::store;
 use crate::theme::{Palette, radius, space};
@@ -22,6 +23,16 @@ pub fn screen() -> impl IntoElement {
     let p = store::current_palette();
     let s = store::current_font_scale();
     let entries = store::with_app(|app| app.transfer_entries.clone()).unwrap_or_default();
+    let selected: HashSet<String> =
+        store::read(|rt| rt.transfer_selected.clone().into_iter().collect());
+    let selected_count = entries
+        .iter()
+        .filter(|entry| selected.contains(&entry.entry.hash))
+        .count();
+    let all_selected = !entries.is_empty() && selected_count == entries.len();
+    let downloading =
+        store::with_app(|app| app.pending_transfer_downloads.clone()).unwrap_or_default();
+    let busy = store::with_app(|app| app.transfer_busy).unwrap_or(false);
     view()
         .flex_1()
         .w_full()
@@ -56,6 +67,39 @@ pub fn screen() -> impl IntoElement {
                         .text_color(p.ink),
                 )
                 .child(view().flex_1())
+                .when(busy && !entries.is_empty(), |row| {
+                    row.child(
+                        text(I18nKey::TransferBusy.text())
+                            .text_size(px(10.0 * s))
+                            .text_color(p.ink_3)
+                            .number_of_lines(1),
+                    )
+                })
+                .when(!entries.is_empty(), |row| {
+                    row.child(ui::chip_with_id(
+                        p,
+                        s,
+                        "transfer-select-all",
+                        if all_selected {
+                            I18nKey::TransferSelectNone.text()
+                        } else {
+                            I18nKey::TransferSelectAll.text()
+                        }
+                        .to_owned(),
+                        all_selected,
+                        store::transfer_select_all,
+                    ))
+                    .when(selected_count > 0, |row| {
+                        row.child(ui::chip_with_id(
+                            p,
+                            s,
+                            "transfer-delete-selected",
+                            format!("{} ({selected_count})", I18nKey::CtxBatchDelete.text()),
+                            false,
+                            store::transfer_request_delete_selected,
+                        ))
+                    })
+                })
                 .child(
                     text(format!("{}", entries.len()))
                         .text_size(px(11.0 * s))
@@ -97,21 +141,28 @@ pub fn screen() -> impl IntoElement {
                         .flex_col()
                         .gap(px(space::SM * s))
                         .p(px(space::MD * s))
-                        .children(
-                            entries
-                                .into_iter()
-                                .enumerate()
-                                .map(move |(index, entry)| transfer_row(p, s, index, entry)),
-                        ),
+                        .children(entries.into_iter().enumerate().map(move |(index, entry)| {
+                            transfer_row(p, s, index, entry, selected.clone(), downloading.clone())
+                        })),
                 )
                 .into_element()
         })
 }
 
-fn transfer_row(p: Palette, s: f32, index: usize, entry: ResolvedEntry) -> impl IntoElement {
+fn transfer_row(
+    p: Palette,
+    s: f32,
+    index: usize,
+    entry: ResolvedEntry,
+    selected: HashSet<String>,
+    downloading: HashSet<String>,
+) -> impl IntoElement {
     let manifest = entry.entry;
     let hash = manifest.hash.clone();
     let hash_pin = hash.clone();
+    let hash_select = hash.clone();
+    let is_selected = selected.contains(&hash);
+    let is_downloading = downloading.contains(&hash);
     let pinned = manifest.pinned;
     let local_path = entry.local_path.clone();
     let size = format_size(manifest.size);
@@ -132,14 +183,22 @@ fn transfer_row(p: Palette, s: f32, index: usize, entry: ResolvedEntry) -> impl 
         .gap(px(6.0 * s))
         .p(px(space::MD * s))
         .rounded(px(radius::LG * s))
-        .bg(p.layer)
+        .bg(if is_selected { p.selected } else { p.layer })
         .border_1()
-        .border_color(p.stroke)
+        .border_color(if is_selected { p.accent } else { p.stroke })
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(space::SM * s))
+                .child(ui::chip_with_id(
+                    p,
+                    s,
+                    &format!("transfer-select-{index}"),
+                    if is_selected { "✓" } else { "○" }.to_owned(),
+                    is_selected,
+                    move || store::transfer_toggle_selected(&hash_select),
+                ))
                 .child(
                     text(manifest.name.clone())
                         .flex_1()
@@ -178,11 +237,17 @@ fn transfer_row(p: Palette, s: f32, index: usize, entry: ResolvedEntry) -> impl 
                 .flex_wrap()
                 .items_center()
                 .gap(px(6.0 * s))
-                .child(ui::chip(
+                .child(ui::chip_with_id(
                     p,
                     s,
-                    I18nKey::DownloadTransfer.text().to_owned(),
-                    false,
+                    &format!("transfer-download-{index}"),
+                    if is_downloading {
+                        I18nKey::TransferDownloading.text()
+                    } else {
+                        I18nKey::DownloadTransfer.text()
+                    }
+                    .to_owned(),
+                    is_downloading,
                     move || store::transfer_download(&hash),
                 ))
                 .when_some(local_path, |row, path| {
