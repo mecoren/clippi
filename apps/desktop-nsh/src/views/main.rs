@@ -888,6 +888,15 @@ fn card_row(at: Position) -> impl IntoElement {
         .border_color(if selected { p.accent } else { p.stroke })
         .overflow_hidden()
         .hover(move |style| style.bg(if selected { p.selected } else { p.hover }))
+        .on_press_down(move |event: &PressEvent| {
+            store::drag_candidate_begin(id, event.page_position.x.0, event.page_position.y.0);
+        })
+        .on_mouse_move(move |event: &MouseEvent| {
+            if event.pressed_button.is_some() {
+                store::drag_candidate_move(id, event.page_position.x.0, event.page_position.y.0);
+            }
+        })
+        .on_mouse_up(move |_: &MouseEvent| store::drag_candidate_end())
         .on_mouse_enter(move |event: &MouseEvent| {
             hovered.set(true);
             if let Some((token, delay)) =

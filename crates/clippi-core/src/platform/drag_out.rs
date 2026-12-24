@@ -57,6 +57,68 @@ pub fn request_drag_out(_hwnd: isize) -> bool {
     false
 }
 
+/// 按标题查找当前进程的可见顶层窗口句柄（Windows）。
+///
+/// NSH 壳没有暴露原生窗口句柄，这里仅用于把主窗口交给 [`install`] /
+/// [`request_drag_out`]，不依赖具体 UI 框架。
+#[cfg(target_os = "windows")]
+pub fn find_window_by_title(title: &str) -> Option<isize> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible,
+    };
+
+    struct Search<'a> {
+        title: &'a str,
+        pid: u32,
+        found: Option<isize>,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+        // SAFETY: lparam is the &mut Search passed below for this call.
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        if search.found.is_some() || unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != search.pid {
+            return 1;
+        }
+        let len = unsafe { GetWindowTextLengthW(hwnd) };
+        if len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if copied <= 0 {
+            return 1;
+        }
+        let text = String::from_utf16_lossy(&buf[..copied as usize]);
+        if text == search.title {
+            search.found = Some(hwnd as isize);
+            return 0;
+        }
+        1
+    }
+
+    let mut search = Search {
+        title,
+        pid: std::process::id(),
+        found: None,
+    };
+    // SAFETY: the callback only reads/writes the stack-allocated Search.
+    unsafe { EnumWindows(Some(enum_proc), &mut search as *mut _ as LPARAM) };
+    search.found
+}
+
+/// 非 Windows 平台不支持拖出。
+#[cfg(not(target_os = "windows"))]
+pub fn find_window_by_title(_title: &str) -> Option<isize> {
+    None
+}
+
 /// 判断某个条目是否值得提供拖出。
 ///
 /// 中转站的云端条目本地没有文件，拖出去的路径是空的，因此不参与拖出。

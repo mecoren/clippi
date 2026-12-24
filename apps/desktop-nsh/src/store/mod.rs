@@ -30,6 +30,8 @@ thread_local! {
     static PENDING_DB_PATH: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     static PENDING_RESTORE_SELECTION: RefCell<Option<clippi_core::core::backup::BackupContents>> =
         const { RefCell::new(None) };
+    static DRAG_CANDIDATE: RefCell<Option<(i64, f32, f32)>> = const { RefCell::new(None) };
+    static DRAG_DRAGGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 static BACKEND_TEST_RESULT: std::sync::Mutex<Option<Result<(), String>>> =
@@ -1595,6 +1597,48 @@ pub fn open_preview(id: i64) {
 }
 
 /// 悬停卡片延迟计时开始；返回 (token, delay_ms)，由视图用 set_timeout 到期提交。
+/// 拖出阈值：左键按下移动超过 10 逻辑像素才开始拖出。
+pub fn drag_threshold_exceeded(start_x: f32, start_y: f32, x: f32, y: f32) -> bool {
+    let dx = x - start_x;
+    let dy = y - start_y;
+    dx * dx + dy * dy >= 100.0
+}
+
+pub fn drag_candidate_begin(id: i64, x: f32, y: f32) {
+    DRAG_CANDIDATE.with(|slot| *slot.borrow_mut() = Some((id, x, y)));
+    DRAG_DRAGGING.with(|flag| flag.set(false));
+}
+
+pub fn drag_candidate_move(id: i64, x: f32, y: f32) {
+    if DRAG_DRAGGING.with(|flag| flag.get()) {
+        return;
+    }
+    let candidate = DRAG_CANDIDATE.with(|slot| *slot.borrow());
+    let Some((candidate_id, start_x, start_y)) = candidate else {
+        return;
+    };
+    if candidate_id != id || !drag_threshold_exceeded(start_x, start_y, x, y) {
+        return;
+    }
+    let Some(item) = item_by_id(id) else {
+        return;
+    };
+    if !clippi_core::platform::drag_out::item_can_drag_out(&item) {
+        return;
+    }
+    DRAG_CANDIDATE.with(|slot| *slot.borrow_mut() = None);
+    DRAG_DRAGGING.with(|flag| flag.set(true));
+    app_update(|app| {
+        app.write_item_for_drag_out(id);
+    });
+    crate::runtime::request_drag_out();
+}
+
+pub fn drag_candidate_end() {
+    DRAG_CANDIDATE.with(|slot| *slot.borrow_mut() = None);
+    DRAG_DRAGGING.with(|flag| flag.set(false));
+}
+
 pub fn hover_preview_enter(item_id: i64, x: f32, y: f32) -> Option<(u64, u64)> {
     if !with_settings(|settings| settings.preview_hover_enabled) {
         return None;
@@ -5076,6 +5120,13 @@ mod tests {
             config_sync_error_text(&ConfigSyncError::InvalidSnapshot("bad".into())),
             I18nKey::ConfigSyncToastInvalidSnapshot.fmt(&["bad"])
         );
+    }
+
+    #[test]
+    fn drag_threshold_requires_pointer_travel() {
+        assert!(!drag_threshold_exceeded(10.0, 10.0, 15.0, 14.0));
+        assert!(drag_threshold_exceeded(10.0, 10.0, 20.0, 10.0));
+        assert!(drag_threshold_exceeded(10.0, 10.0, 10.0, 0.0));
     }
 
     #[test]

@@ -254,6 +254,33 @@ fn position_quick_window(window: &WindowRef) {
     });
 }
 
+thread_local! {
+    static DRAG_HWND: Cell<Option<isize>> = const { Cell::new(None) };
+}
+
+/// 安装拖出子类（主窗口句柄按标题查找一次并缓存）。
+fn install_drag_out() {
+    if !clippi_core::platform::drag_out::is_supported() {
+        return;
+    }
+    if DRAG_HWND.with(|cell| cell.get()).is_some() {
+        return;
+    }
+    if let Some(hwnd) = clippi_core::platform::drag_out::find_window_by_title("Clippi") {
+        clippi_core::platform::drag_out::install(hwnd);
+        DRAG_HWND.with(|cell| cell.set(Some(hwnd)));
+    }
+}
+
+/// 投递一次拖出请求：主窗口消息循环里执行 OLE DoDragDrop。
+pub fn request_drag_out() -> bool {
+    install_drag_out();
+    let Some(hwnd) = DRAG_HWND.with(|cell| cell.get()) else {
+        return false;
+    };
+    clippi_core::platform::drag_out::request_drag_out(hwnd)
+}
+
 /// 显示（或重新定位）快速粘贴窗口；键盘输入由低层键盘钩子转发。
 pub fn show_quick_window() -> bool {
     if let Some(window) = QUICK_WINDOW.with(|cell| cell.borrow().clone()) {
@@ -462,6 +489,7 @@ pub fn bind_window(window: WindowRef) {
                     {
                         position_main_window(&window);
                     }
+                    install_drag_out();
                 });
             }
         }

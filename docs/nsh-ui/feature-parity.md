@@ -61,7 +61,7 @@
 | C11 | 标签选择器 / 标签筛选/编辑面板 / 类型配置面板 / 拖拽排序 | 标签选择器浮层；标签筛选面板（AND/OR、搜索与新建、编辑名称与 12 预设色、两步时停删除、置顶标记、拖拽排序）；类型配置面板（显隐切换、拖拽排序；按钮或右键筛选栏打开） | C, T | ✅ |
 | C12 | 粘贴变体（位图/图片路径/OCR/文件路径/RGB/HEX） | 单条菜单、更多菜单与 `Ctrl+Enter` 已接入 `store::paste_variant` | C, T | ✅ |
 | C13 | 清洗 5 变换 / 打开动作 / 链接提取 / 二维码动作 | 清洗子菜单 + 卡片清理按钮、链接/路径/文件/文本打开动作、提取链接（菜单 + 卡片按钮）、`qr_detect` 菜单项均已接线 | C, T | ✅ |
-| C14 | 拖出到外部应用 | 未接 | — | ⬜ |
+| C14 | 拖出到外部应用 | 卡片左键按下并移动超过 10px 触发：核心 `write_item_for_drag_out` 写入剪贴板（跳过自采集），再经 `platform::drag_out::request_drag_out` 投递 OLE 拖出；启动后按标题查找当前进程主窗口句柄并 `install` 子类（Windows；核心新增 `find_window_by_title`） | C, T | ✅（真实拖出需实机复核） |
 | C15 | 滚动平滑 / 接近底部翻页 | 原生滚动 + 列表 `on_load_more` 接近底部自动翻页（`load_more_threshold(3.0)` → `store::load_more_items`） | C, T | ✅ |
 
 ## D. 二级视图
@@ -108,6 +108,7 @@
 - `crates/clippi-core/src/core/emoji.rs`：共享 `vertical_selection`（上下网格导航，含不满一行的最近使用行），gpui 与 NSH 共用。
 - `crates/clippi-core/src/core/cache_cleanup.rs`：共享清理到期判定 `cleanup_marker_for_interval` / `cache_cleanup_due` / `retention_cleanup_due` / `transfer_cleanup_due`，gpui 与 NSH 共用。
 - `crates/clippi-core/src/platform/clipboard.rs`：`take_thumbnail_ready` 提升为公开，供 NSH 轮询消费缩略图就绪信号重绘卡片。
+- `crates/clippi-core/src/platform/drag_out.rs`：新增 `find_window_by_title`（Windows 枚举当前进程可见顶层窗口），供无原生句柄的壳安装拖出子类。
 - `crates/clippi-core/src/platform/system_font.rs`：新增 Windows GDI `system_font_families()` 枚举系统字体族（含单测）。
 
 ## H. 阶段二 / 三已落（持续更新）
@@ -126,6 +127,7 @@
 - **搜索防抖**：主搜索框输入即时回显，过滤按 150ms 尾部防抖调度（空查询立即生效），Enter/粘贴前强制落定待处理查询；无头流程覆盖防抖窗口前后行为。
 - **卡片视觉**：图片卡片显示缩略图（缺失时后台生成）、链接显示缓存 favicon、来源应用显示缓存图标；运行时消费缩略图/favicon/文件状态就绪信号触发重绘。真实桌面视觉需实机复核。
 - **标签侧栏与启动错误框**：主界面左侧内嵌标签侧栏只显示固定或激活的标签，左键切换筛选、右键切换固定；标签面板增加固定按钮。数据库打开失败时弹出原生致命错误框（含路径与错误）后退出。
+- **拖出到外部应用**：卡片按下移动 10px 触发核心剪贴板写入与 OLE 拖出请求；主窗口启动后查找句柄并安装拖出子类。手势判定有单测，真实拖出需实机复核。
 - **预览增强**：Markdown 渲染/原文双标签、HTML 可见文本、RTF 转纯文本、图片缩放（按钮/滚轮/重置）与拖拽平移、图片缺失提示；卡片增加稳定测试 id。
 - **版本更新**：版本页按更新阶段切换状态/按钮（检查、下载、验证、安装、立即重启），下载进度条，更新说明与当前说明切换；运行时轮询后台线程相位、托盘检查更新与红点联动，24h 自动检查。
 - **数据页**：数据库位置更改（选择文件 → 两步时停确认 → checkpoint/复制/切换/重启）、备份/恢复内容选择与后台执行、恢复两步时停确认、立即清理（孤儿缓存/过期 tombstone/保留期/失效条目）并更新清理标记。
