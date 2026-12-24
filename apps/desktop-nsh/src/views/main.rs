@@ -3,7 +3,7 @@
 use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::i18n_keys::text_transform_label;
 use clippi_core::core::text_transform::TextTransform;
-use clippi_core::core::types::{ClipboardItem, DisplayKind, FileData};
+use clippi_core::core::types::{ClipboardItem, DisplayKind, FileData, HotkeyPasteFormat};
 use nsh_base::input;
 use nsh_core::desktop::{WindowControl, WindowMode};
 use nsh_core::element::desktop::{MenuItem, current_window, popup_menu_at};
@@ -82,8 +82,10 @@ fn titlebar(p: Palette, s: f32) -> impl IntoElement {
             rt.emoji_tab,
             rt.confirm.is_some(),
             rt.preview_id.is_some(),
+            rt.alt_pressed,
         )
     });
+    let alt_hints = runtime.5 && store::with_settings(|settings| settings.alt_shortcuts_enabled);
     let fav_active = store::favorites_only();
     let emoji_enabled = store::with_settings(|settings| settings.emoji_panel_enabled);
     let transfer_enabled = store::with_app(|app| app.transfer_available()).unwrap_or(false);
@@ -143,32 +145,42 @@ fn titlebar(p: Palette, s: f32) -> impl IntoElement {
                 .gap(px(4.0 * s))
                 .window_drag(false)
                 .when(emoji_enabled, |row| {
-                    row.child(ui::icon_button(
+                    row.child(alt_hint_wrap(
                         p,
                         s,
-                        "☺",
-                        "Emoji",
-                        runtime.0 == Route::Emoji,
-                        || store::set_route(Route::Emoji),
+                        alt_hints.then_some("E".to_owned()),
+                        ui::icon_button(p, s, "☺", "Emoji", runtime.0 == Route::Emoji, || {
+                            store::set_route(Route::Emoji)
+                        }),
                     ))
                 })
                 .when(transfer_enabled, |row| {
-                    row.child(ui::icon_button(
+                    row.child(alt_hint_wrap(
                         p,
                         s,
-                        "⇅",
-                        "Transfer",
-                        runtime.0 == Route::Transfer,
-                        store::open_transfer,
+                        alt_hints.then_some("T".to_owned()),
+                        ui::icon_button(
+                            p,
+                            s,
+                            "⇅",
+                            "Transfer",
+                            runtime.0 == Route::Transfer,
+                            store::open_transfer,
+                        ),
                     ))
                 })
-                .child(ui::icon_button(
+                .child(alt_hint_wrap(
                     p,
                     s,
-                    "★",
-                    "Favorites",
-                    fav_active,
-                    store::toggle_favorites_filter,
+                    alt_hints.then_some("D".to_owned()),
+                    ui::icon_button(
+                        p,
+                        s,
+                        "★",
+                        "Favorites",
+                        fav_active,
+                        store::toggle_favorites_filter,
+                    ),
                 ))
                 .child(ui::icon_button(
                     p,
@@ -233,7 +245,42 @@ fn window_button(
         .child(text(glyph).text_size(px(11.0 * s)).text_color(p.ink_2))
 }
 
+fn alt_hint_wrap(
+    p: Palette,
+    s: f32,
+    hint: Option<String>,
+    child: impl IntoElement,
+) -> impl IntoElement {
+    view()
+        .relative()
+        .flex_none()
+        .child(child)
+        .when_some(hint, move |el, label| {
+            el.child(
+                view()
+                    .absolute()
+                    .top(px(-4.0 * s))
+                    .right(px(-4.0 * s))
+                    .h(px(14.0 * s))
+                    .min_w(px(14.0 * s))
+                    .px(px(3.0 * s))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(radius::SM * s))
+                    .bg(p.accent)
+                    .child(
+                        text(label)
+                            .text_size(px(8.5 * s))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.on_accent),
+                    ),
+            )
+        })
+}
+
 fn search_row(p: Palette, s: f32) -> impl IntoElement {
+    let search_ref = element_ref();
+    store::bind_search_ref(search_ref);
     view()
         .flex_row()
         .items_center()
@@ -254,14 +301,10 @@ fn search_row(p: Palette, s: f32) -> impl IntoElement {
                 .child(text("⌕").text_size(px(15.0 * s)).text_color(p.ink_3))
                 .child(
                     input()
+                        .element_ref(&search_ref)
                         .value(move || store::read(|rt| rt.search.clone()))
                         .on_change(move |value: &str| store::set_search(value.to_owned()))
-                        .on_submit(move |_: &str| {
-                            let selected = store::read(|rt| rt.selected_id);
-                            if let Some(id) = selected {
-                                store::paste_item(id, false);
-                            }
-                        })
+                        .on_submit(move |_: &str| store::paste_selected_default())
                         .placeholder(I18nKey::SearchPlaceholderFull.text().to_owned())
                         .placeholder_color(p.ink_3)
                         .text_size(px(13.0 * s))
@@ -310,64 +353,89 @@ fn type_label(key: &str) -> String {
 fn filter_row(p: Palette, s: f32) -> impl IntoElement {
     let keys = store::visible_type_keys();
     let fav = store::favorites_only();
+    let hotkeys = store::hotkeys_only();
     let has_search = store::read(|rt| !rt.search.is_empty());
-    view()
+    let alt_hints = store::read(|rt| rt.alt_pressed)
+        && store::with_settings(|settings| settings.alt_shortcuts_enabled);
+    let mut row = view()
         .flex_row()
         .flex_wrap()
         .items_center()
         .gap(px(6.0 * s))
-        .children(keys.into_iter().map(move |key| {
+        .children(keys.into_iter().enumerate().map(move |(index, key)| {
             let active = store::type_filter_active(key);
-            ui::chip(p, s, type_label(key), active, move || {
-                store::toggle_type_filter(key)
-            })
-            .into_element()
-        }))
-        .children(store::tags().into_iter().map(|tag| {
-            let active = store::tag_filter_active(tag.id);
-            ui::chip(p, s, format!("#{}", tag.name), active, move || {
-                store::toggle_tag_filter(tag.id)
-            })
-            .into_element()
-        }))
-        .when(!store::tags().is_empty(), |row| {
-            row.child(
-                ui::chip(
-                    p,
-                    s,
-                    if store::tag_match_all() {
-                        "AND".to_owned()
-                    } else {
-                        "OR".to_owned()
-                    },
-                    store::tag_match_all(),
-                    store::toggle_tag_match_mode,
-                )
-                .into_element(),
+            let hint = (alt_hints && index < 9).then(|| (index + 1).to_string());
+            alt_hint_wrap(
+                p,
+                s,
+                hint,
+                ui::chip(p, s, type_label(key), active, move || {
+                    store::toggle_type_filter(key)
+                }),
             )
-        })
-        .child(
+            .into_element()
+        }));
+    if store::has_hotkey_items() {
+        row = row.child(alt_hint_wrap(
+            p,
+            s,
+            alt_hints.then_some("H".to_owned()),
             ui::chip(
                 p,
                 s,
-                I18nKey::CtxFav.text().to_owned(),
-                fav,
-                store::toggle_favorites_filter,
+                I18nKey::TitlebarTooltipHotkeys.text().to_owned(),
+                hotkeys,
+                store::toggle_hotkeys_filter,
+            ),
+        ));
+    }
+    row.children(store::tags().into_iter().map(|tag| {
+        let active = store::tag_filter_active(tag.id);
+        ui::chip(p, s, format!("#{}", tag.name), active, move || {
+            store::toggle_tag_filter(tag.id)
+        })
+        .into_element()
+    }))
+    .when(!store::tags().is_empty(), |row| {
+        row.child(
+            ui::chip(
+                p,
+                s,
+                if store::tag_match_all() {
+                    "AND".to_owned()
+                } else {
+                    "OR".to_owned()
+                },
+                store::tag_match_all(),
+                store::toggle_tag_match_mode,
             )
             .into_element(),
         )
-        .when(has_search || store::has_active_filters(), |row| {
-            row.child(
-                ui::chip(
-                    p,
-                    s,
-                    I18nKey::ListClearFilters.text().to_owned(),
-                    false,
-                    store::clear_filters,
-                )
-                .into_element(),
+    })
+    .child(alt_hint_wrap(
+        p,
+        s,
+        alt_hints.then_some("D".to_owned()),
+        ui::chip(
+            p,
+            s,
+            I18nKey::CtxFav.text().to_owned(),
+            fav,
+            store::toggle_favorites_filter,
+        ),
+    ))
+    .when(has_search || store::has_active_filters(), |row| {
+        row.child(
+            ui::chip(
+                p,
+                s,
+                I18nKey::ListClearFilters.text().to_owned(),
+                false,
+                store::clear_filters,
             )
-        })
+            .into_element(),
+        )
+    })
 }
 
 fn batch_or_source_row(p: Palette, s: f32) -> impl IntoElement {
@@ -393,7 +461,17 @@ fn batch_or_source_row(p: Palette, s: f32) -> impl IntoElement {
                 s,
                 I18nKey::CtxPaste.text().to_owned(),
                 true,
-                || store::batch_paste(false),
+                || {
+                    let plain = store::with_settings(|settings| settings.copy_as_plain_text);
+                    store::batch_paste(plain);
+                },
+            ))
+            .child(ui::chip(
+                p,
+                s,
+                I18nKey::CtxBatchTag.text().to_owned(),
+                false,
+                store::open_tag_picker_for_selection,
             ))
             .child(ui::chip(
                 p,
@@ -616,6 +694,14 @@ fn card_row(at: Position) -> impl IntoElement {
     let position = store::read(|rt| rt.selection_position(item.id));
     let hovered = signal(false);
     let id = item.id;
+    let note_editing = store::read(|rt| rt.note_edit.as_ref().is_some_and(|state| state.id == id));
+    let hotkey_recording = store::read(|rt| {
+        rt.hotkey_record
+            .as_ref()
+            .filter(|state| state.id == id)
+            .cloned()
+    });
+    let context = store::item_context(&item);
     let bg = if selected { p.selected } else { p.layer };
     let preview = content_preview(&item);
     let badge = type_badge(&item);
@@ -646,15 +732,20 @@ fn card_row(at: Position) -> impl IntoElement {
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |event: &ContextMenuEvent| {
-            store::select_item(id, false, false);
-            open_card_menu(id, event.page_position, pinned, favorite);
+            let selected_ids = store::read(|rt| rt.selected.clone());
+            if selected_ids.len() > 1 && selected_ids.contains(&id) {
+                open_batch_menu(event.page_position);
+            } else {
+                store::select_item(id, false, false);
+                open_card_menu(id, event.page_position);
+            }
         })
         .on_press(move |event: &PressEvent| {
             let ctrl = event.modifiers.ctrl || event.modifiers.cmd;
             let shift = event.modifiers.shift;
             if !ctrl && !shift && event.clicks >= 2 {
                 store::select_item(id, false, false);
-                store::paste_item(id, false);
+                store::paste_item_default(id);
             } else {
                 store::select_item(id, ctrl, shift);
             }
@@ -718,13 +809,18 @@ fn card_row(at: Position) -> impl IntoElement {
                     .number_of_lines(2),
             ),
         );
-    if !item.note.trim().is_empty() {
+    if note_editing {
+        body = body.child(inline_note_editor(p, s, item.note.clone()));
+    } else if !item.note.trim().is_empty() {
         body = body.child(
             text(format!("✎ {}", item.note.trim()))
                 .text_size(px(11.0 * s))
                 .text_color(p.ink_2)
                 .number_of_lines(1),
         );
+    }
+    if let Some(record) = hotkey_recording {
+        body = body.child(inline_hotkey_recorder(p, s, &item, &record));
     }
     let mut meta = view().flex_row().items_center().gap(px(6.0 * s));
     if !item.source_app_name.is_empty() {
@@ -747,10 +843,17 @@ fn card_row(at: Position) -> impl IntoElement {
         );
     }
     meta = meta.child(view().flex_1());
+    if context.has_hotkey {
+        meta = meta.child(
+            text(format!("⌨ {}", item.custom_hotkey))
+                .text_size(px(10.0 * s))
+                .text_color(p.accent),
+        );
+    }
     body = body.child(meta);
     body = body.child(when(
         move || selected || hovered.get(),
-        move || card_actions(p, s, id, favorite, pinned),
+        move || card_actions(p, s, id, favorite, pinned, context),
     ));
     view()
         .w_full()
@@ -760,126 +863,539 @@ fn card_row(at: Position) -> impl IntoElement {
         .into_element()
 }
 
-fn card_actions(p: Palette, s: f32, id: i64, favorite: bool, pinned: bool) -> impl IntoElement {
+fn inline_note_editor(p: Palette, s: f32, initial: String) -> impl IntoElement {
+    let value = signal(initial);
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0 * s))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(28.0 * s))
+                .flex_row()
+                .items_center()
+                .px(px(space::SM * s))
+                .rounded(px(radius::SM * s))
+                .bg(p.flyout)
+                .border_1()
+                .border_color(p.accent)
+                .child(
+                    input()
+                        .value(move || value.get())
+                        .on_change(move |text: &str| value.set(text.to_owned()))
+                        .on_submit(move |_: &str| store::save_note_edit(value.get_untracked()))
+                        .auto_focus(true)
+                        .placeholder(I18nKey::EditNote.text().to_owned())
+                        .placeholder_color(p.ink_3)
+                        .text_size(px(11.0 * s))
+                        .text_color(p.ink)
+                        .flex_1()
+                        .min_w(px(0.0)),
+                ),
+        )
+        .child(ui::chip(
+            p,
+            s,
+            I18nKey::EditSave.text().to_owned(),
+            true,
+            move || store::save_note_edit(value.get_untracked()),
+        ))
+        .child(ui::chip(
+            p,
+            s,
+            I18nKey::BtnCancel.text().to_owned(),
+            false,
+            store::cancel_note_edit,
+        ))
+}
+
+fn hotkey_format_label(format: HotkeyPasteFormat) -> I18nKey {
+    match format {
+        HotkeyPasteFormat::Default => I18nKey::HotkeyFormatDefault,
+        HotkeyPasteFormat::PlainText => I18nKey::HotkeyFormatPlainText,
+        HotkeyPasteFormat::ImageBitmap => I18nKey::HotkeyFormatBitmap,
+        HotkeyPasteFormat::ImagePath => I18nKey::HotkeyFormatImagePath,
+        HotkeyPasteFormat::OcrText => I18nKey::HotkeyFormatOcr,
+        HotkeyPasteFormat::FilePath => I18nKey::HotkeyFormatFilePath,
+        HotkeyPasteFormat::Rgb => I18nKey::HotkeyFormatRgb,
+        HotkeyPasteFormat::Hex => I18nKey::HotkeyFormatHex,
+    }
+}
+
+fn inline_hotkey_recorder(
+    p: Palette,
+    s: f32,
+    item: &ClipboardItem,
+    record: &store::HotkeyRecordState,
+) -> impl IntoElement {
+    let formats = store::hotkey_formats_for_item(item);
+    let selected = store::parse_hotkey_format(&record.format);
+    let pending = record.pending_single.clone();
+    let prompt = if let Some(ref candidate) = pending {
+        format!("{} · {candidate}", I18nKey::HotkeySingleAwaiting.text())
+    } else {
+        I18nKey::HotkeyPressToRecord.text().to_owned()
+    };
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(6.0 * s))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0 * s))
+                .child(
+                    text(prompt)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(11.0 * s))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.accent),
+                )
+                .when(pending.is_some(), |row| {
+                    row.child(ui::chip(
+                        p,
+                        s,
+                        I18nKey::HotkeyConfirmSingle.text().to_owned(),
+                        true,
+                        store::confirm_pending_single_hotkey,
+                    ))
+                })
+                .child(ui::chip(
+                    p,
+                    s,
+                    I18nKey::BtnCancel.text().to_owned(),
+                    false,
+                    store::cancel_hotkey_recording,
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.0 * s))
+                .children(formats.into_iter().map(move |format| {
+                    ui::chip(
+                        p,
+                        s,
+                        hotkey_format_label(format).text().to_owned(),
+                        selected == format,
+                        move || store::set_hotkey_record_format(format),
+                    )
+                    .into_element()
+                })),
+        )
+}
+
+fn card_action_chip(
+    p: Palette,
+    s: f32,
+    label: String,
+    accent: bool,
+    color: Option<Rgba>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    text(label)
+        .text_size(px(10.5 * s))
+        .text_color(color.unwrap_or(if accent { p.on_accent } else { p.ink_2 }))
+        .px(px(6.0 * s))
+        .py(px(2.0 * s))
+        .rounded(px(radius::SM * s))
+        .bg(if accent { p.accent } else { p.hover })
+        .on_press(on_press)
+}
+
+fn card_icon_action(
+    p: Palette,
+    s: f32,
+    glyph: &'static str,
+    color: Option<Rgba>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    text(glyph)
+        .text_size(px(11.0 * s))
+        .text_color(color.unwrap_or(p.ink_2))
+        .px(px(5.0 * s))
+        .py(px(2.0 * s))
+        .rounded(px(radius::SM * s))
+        .bg(p.hover)
+        .on_press(on_press)
+}
+
+fn card_icon_action_event(
+    p: Palette,
+    s: f32,
+    glyph: &'static str,
+    color: Option<Rgba>,
+    on_press: impl Fn(&PressEvent) + 'static,
+) -> impl IntoElement {
+    text(glyph)
+        .text_size(px(11.0 * s))
+        .text_color(color.unwrap_or(p.ink_2))
+        .px(px(5.0 * s))
+        .py(px(2.0 * s))
+        .rounded(px(radius::SM * s))
+        .bg(p.hover)
+        .on_press(on_press)
+}
+
+fn card_actions(
+    p: Palette,
+    s: f32,
+    id: i64,
+    favorite: bool,
+    pinned: bool,
+    context: store::ItemContext,
+) -> impl IntoElement {
+    let text_item = !context.is_image && !context.is_file;
+    let has_links = context.has_links;
     view()
         .flex_row()
         .items_center()
         .gap(px(6.0 * s))
         .justify_end()
-        .child(
-            text(I18nKey::CtxCopy.text())
-                .text_size(px(10.5 * s))
-                .text_color(p.ink_2)
-                .px(px(6.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.hover)
-                .on_press(move || store::copy_item(id)),
-        )
-        .child(
-            text(I18nKey::CtxPaste.text())
-                .text_size(px(10.5 * s))
-                .text_color(p.on_accent)
-                .px(px(6.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.accent)
-                .on_press(move || store::paste_item(id, false)),
-        )
-        .child(
-            text("✎")
-                .text_size(px(11.0 * s))
-                .text_color(p.ink_2)
-                .px(px(5.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.hover)
-                .on_press(move || store::open_edit(id)),
-        )
-        .child(
-            text("★")
-                .text_size(px(11.0 * s))
-                .text_color(if favorite { p.fav } else { p.ink_2 })
-                .px(px(5.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.hover)
-                .on_press(move || store::toggle_favorite(id)),
-        )
-        .child(
-            text("⚲")
-                .text_size(px(11.0 * s))
-                .text_color(if pinned { p.pin } else { p.ink_2 })
-                .px(px(5.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.hover)
-                .on_press(move || store::toggle_pin(id)),
-        )
-        .child(
-            text("⤢")
-                .text_size(px(11.0 * s))
-                .text_color(p.ink_2)
-                .px(px(5.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.hover)
-                .on_press(move || store::open_preview(id)),
-        )
-        .child(
-            text("🗑")
-                .text_size(px(11.0 * s))
-                .text_color(p.ink_2)
-                .px(px(5.0 * s))
-                .py(px(2.0 * s))
-                .rounded(px(radius::SM * s))
-                .bg(p.hover)
-                .on_press(move || store::request_delete(id)),
-        )
+        .child(card_action_chip(
+            p,
+            s,
+            I18nKey::CtxCopy.text().to_owned(),
+            false,
+            None,
+            move || store::copy_item(id),
+        ))
+        .child(card_action_chip(
+            p,
+            s,
+            I18nKey::CtxPaste.text().to_owned(),
+            true,
+            None,
+            move || store::paste_item_default(id),
+        ))
+        .when(has_links, |row| {
+            row.child(card_icon_action(p, s, "🔗", Some(p.accent), move || {
+                store::extract_links(id)
+            }))
+        })
+        .when(text_item, |row| {
+            row.child(card_icon_action_event(
+                p,
+                s,
+                "✂",
+                None,
+                move |event: &PressEvent| open_clean_menu(id, event.page_position),
+            ))
+        })
+        .child(card_icon_action(p, s, "✎", None, move || {
+            store::open_edit(id)
+        }))
+        .child(card_icon_action(
+            p,
+            s,
+            "★",
+            Some(if favorite { p.fav } else { p.ink_2 }),
+            move || store::toggle_favorite(id),
+        ))
+        .child(card_icon_action(
+            p,
+            s,
+            "⚲",
+            Some(if pinned { p.pin } else { p.ink_2 }),
+            move || store::toggle_pin(id),
+        ))
+        .child(card_icon_action(p, s, "⤢", None, move || {
+            store::open_preview(id)
+        }))
+        .child(card_icon_action_event(
+            p,
+            s,
+            "⋯",
+            None,
+            move |event: &PressEvent| open_card_more_menu(id, event.page_position),
+        ))
+        .child(card_icon_action(p, s, "🗑", None, move || {
+            store::request_delete(id)
+        }))
 }
 
-fn open_card_menu(id: i64, at: nsh_core::Point<nsh_core::Points>, pinned: bool, favorite: bool) {
+fn menu_item(
+    label: impl Into<String>,
+    shortcut: Option<&str>,
+    action: impl Fn() + 'static,
+) -> MenuItem {
+    let item = MenuItem::new(label.into()).on_select(action);
+    match shortcut {
+        Some(shortcut) => item.shortcut(shortcut),
+        None => item,
+    }
+}
+
+fn open_card_menu(id: i64, at: nsh_core::Point<nsh_core::Points>) {
+    let Some((_item, ctx)) = store::context_for_id(id) else {
+        return;
+    };
     let label = |key: I18nKey| key.text().to_owned();
     let mut items = vec![
-        MenuItem::new(label(I18nKey::CtxCopy)).on_select(move || store::copy_item(id)),
-        MenuItem::new(label(I18nKey::CtxPaste)).on_select(move || store::paste_item(id, false)),
-        MenuItem::new(label(I18nKey::CtxPastePlain)).on_select(move || store::paste_item(id, true)),
-        MenuItem::new(label(I18nKey::CtxPreview)).on_select(move || store::open_preview(id)),
-        MenuItem::new(label(I18nKey::CtxEdit)).on_select(move || store::open_edit(id)),
-        MenuItem::separator(),
-        MenuItem::new(label(if favorite {
-            I18nKey::CtxUnfav
+        menu_item(label(I18nKey::CtxCopy), Some("mod+c"), move || {
+            store::copy_item(id)
+        }),
+        menu_item(label(I18nKey::CtxPreview), Some("mod+p"), move || {
+            store::open_preview(id)
+        }),
+        menu_item(label(I18nKey::CtxPaste), Some("enter"), move || {
+            store::paste_item_default(id)
+        }),
+    ];
+    if ctx.is_rich_text {
+        items.push(menu_item(
+            label(I18nKey::CtxPastePlain),
+            Some("shift+enter"),
+            move || store::paste_item_plain(id),
+        ));
+    }
+    if ctx.is_color {
+        if ctx.is_hex {
+            items.push(menu_item(label(I18nKey::CtxPasteAsRgb), None, move || {
+                store::paste_variant(id, "rgb")
+            }));
         } else {
-            I18nKey::CtxFav
-        }))
-        .on_select(move || store::toggle_favorite(id)),
-        MenuItem::new(label(if pinned {
+            items.push(menu_item(label(I18nKey::CtxPasteAsHex), None, move || {
+                store::paste_variant(id, "hex")
+            }));
+        }
+    }
+    items.push(MenuItem::separator());
+    if !ctx.is_image && !ctx.is_file {
+        items.push(menu_item(
+            label(I18nKey::CtxEdit),
+            Some("mod+e"),
+            move || store::open_edit(id),
+        ));
+    }
+    items.push(menu_item(label(I18nKey::EditNote), Some("f2"), move || {
+        store::start_note_edit(id)
+    }));
+    if ctx.has_hotkey {
+        items.push(menu_item(
+            label(I18nKey::CtxChangeHotkey),
+            None,
+            move || store::start_hotkey_recording(id),
+        ));
+        items.push(menu_item(
+            label(I18nKey::CtxRemoveHotkey),
+            None,
+            move || store::remove_item_hotkey(id),
+        ));
+    } else {
+        items.push(menu_item(label(I18nKey::CtxSetHotkey), None, move || {
+            store::start_hotkey_recording(id)
+        }));
+    }
+    if ctx.is_image {
+        items.push(menu_item(
+            label(I18nKey::CtxOpenImage),
+            Some("space"),
+            move || store::open_original_image(id),
+        ));
+        items.push(menu_item(
+            label(I18nKey::CtxPasteImagePath),
+            None,
+            move || store::paste_variant(id, "image_path"),
+        ));
+        items.push(menu_item(
+            label(I18nKey::CtxPasteImageBitmap),
+            Some("mod+enter"),
+            move || store::paste_variant(id, "bitmap"),
+        ));
+        items.push(menu_item(label(I18nKey::CtxPasteOcr), None, move || {
+            store::paste_variant(id, "ocr")
+        }));
+        items.push(menu_item(label(I18nKey::CtxDetectQr), None, move || {
+            store::qr_detect(id)
+        }));
+    }
+    items.push(menu_item(
+        label(I18nKey::CtxTag),
+        Some("mod+t"),
+        move || store::open_tag_picker_for_item(id),
+    ));
+    if ctx.is_link {
+        items.push(menu_item(
+            label(I18nKey::CtxOpenLink),
+            Some("space"),
+            move || store::open_item_location(id),
+        ));
+    }
+    if ctx.is_path || ctx.is_file {
+        items.push(menu_item(
+            label(I18nKey::CtxOpenFolder),
+            Some("space"),
+            move || store::open_item_location(id),
+        ));
+    }
+    if ctx.opens_in_editor {
+        items.push(menu_item(
+            label(I18nKey::CtxOpenText),
+            Some("space"),
+            move || store::open_item_in_editor(id),
+        ));
+    }
+    if ctx.is_file {
+        items.push(menu_item(
+            label(I18nKey::CtxPasteFilePath),
+            None,
+            move || store::paste_variant(id, "file_path"),
+        ));
+    }
+    if ctx.is_file && !ctx.is_transfer && ctx.transfer_enabled {
+        items.push(menu_item(
+            label(I18nKey::UploadToTransfer),
+            None,
+            move || store::upload_to_transfer(id),
+        ));
+    }
+    if ctx.has_links {
+        items.push(menu_item(label(I18nKey::ExtractLinks), None, move || {
+            store::extract_links(id)
+        }));
+    }
+    items.push(MenuItem::separator());
+    items.push(menu_item(
+        label(if ctx.is_pinned {
             I18nKey::CtxUnpin
         } else {
             I18nKey::CtxPin
-        }))
-        .on_select(move || store::toggle_pin(id)),
-        MenuItem::separator(),
-        MenuItem::new(label(I18nKey::CtxOpenFolder))
-            .on_select(move || store::open_item_location(id)),
-        MenuItem::new(label(I18nKey::ExtractLinks)).on_select(move || store::extract_links(id)),
-    ];
-    let clean_items: Vec<MenuItem> = TextTransform::ALL
+        }),
+        None,
+        move || store::toggle_pin(id),
+    ));
+    items.push(menu_item(
+        label(if ctx.is_favorite {
+            I18nKey::CtxUnfav
+        } else {
+            I18nKey::CtxFav
+        }),
+        Some("mod+d"),
+        move || store::toggle_favorite(id),
+    ));
+    items.push(MenuItem::separator());
+    items.push(menu_item(
+        label(I18nKey::CtxDelete),
+        Some("delete"),
+        move || store::request_delete(id),
+    ));
+    drop(popup_menu_at(items, at));
+}
+
+fn open_batch_menu(at: nsh_core::Point<nsh_core::Points>) {
+    let ids = store::read(|rt| rt.selected.clone());
+    if ids.is_empty() {
+        return;
+    }
+    let count = ids.len();
+    let can_merge = store::with_app(|app| app.can_merge_selected_items()).unwrap_or(false);
+    let label = |key: I18nKey| key.text().to_owned();
+    let mut items = vec![menu_item(
+        I18nKey::CtxBatchPasteN.fmt(&[&count.to_string()]),
+        None,
+        move || {
+            let plain = store::with_settings(|settings| settings.copy_as_plain_text);
+            store::batch_paste(plain);
+        },
+    )];
+    if can_merge {
+        items.push(menu_item(
+            label(I18nKey::CtxMergeSelected),
+            None,
+            store::merge_selected,
+        ));
+    }
+    items.push(MenuItem::separator());
+    items.push(menu_item(
+        label(I18nKey::CtxBatchTag),
+        Some("mod+t"),
+        store::open_tag_picker_for_selection,
+    ));
+    items.push(MenuItem::separator());
+    items.push(menu_item(
+        label(I18nKey::CtxBatchPin),
+        None,
+        store::batch_toggle_pin,
+    ));
+    items.push(menu_item(
+        label(I18nKey::CtxBatchFav),
+        Some("mod+d"),
+        store::batch_toggle_favorite,
+    ));
+    items.push(MenuItem::separator());
+    items.push(menu_item(
+        label(I18nKey::CtxBatchDelete),
+        Some("delete"),
+        store::request_delete_selected,
+    ));
+    drop(popup_menu_at(items, at));
+}
+
+fn open_card_more_menu(id: i64, at: nsh_core::Point<nsh_core::Points>) {
+    let Some((_item, ctx)) = store::context_for_id(id) else {
+        return;
+    };
+    let label = |key: I18nKey| key.text().to_owned();
+    let mut items = vec![menu_item(
+        label(I18nKey::CtxPreview),
+        Some("mod+p"),
+        move || store::open_preview(id),
+    )];
+    if ctx.is_link {
+        items.push(menu_item(label(I18nKey::CtxOpenLink), None, move || {
+            store::open_item_location(id)
+        }));
+    } else if ctx.is_path || ctx.is_file {
+        items.push(menu_item(
+            label(I18nKey::CtxOpenFolder),
+            Some("space"),
+            move || store::open_item_location(id),
+        ));
+    } else if ctx.opens_in_editor {
+        items.push(menu_item(
+            label(I18nKey::CtxOpenText),
+            Some("space"),
+            move || store::open_item_in_editor(id),
+        ));
+    }
+    if ctx.is_image {
+        items.push(menu_item(
+            label(I18nKey::CtxPasteImageBitmap),
+            None,
+            move || store::paste_variant(id, "bitmap"),
+        ));
+        items.push(menu_item(label(I18nKey::CtxOpenImage), None, move || {
+            store::open_original_image(id)
+        }));
+    }
+    items.push(menu_item(label(I18nKey::EditNote), Some("f2"), move || {
+        store::start_note_edit(id)
+    }));
+    items.push(menu_item(
+        label(I18nKey::CtxTag),
+        Some("mod+t"),
+        move || store::open_tag_picker_for_item(id),
+    ));
+    drop(popup_menu_at(items, at));
+}
+
+fn open_clean_menu(id: i64, at: nsh_core::Point<nsh_core::Points>) {
+    let items: Vec<MenuItem> = TextTransform::ALL
         .into_iter()
         .map(|transform| {
             let transform_id = transform.id();
-            MenuItem::new(text_transform_label(transform).to_owned())
-                .on_select(move || store::paste_clean(id, transform_id))
+            menu_item(text_transform_label(transform), None, move || {
+                store::paste_clean(id, transform_id)
+            })
         })
         .collect();
-    items.push(MenuItem::submenu(
-        label(I18nKey::CtxCleanPaste),
-        clean_items,
-    ));
-    items.push(MenuItem::separator());
-    items.push(
-        MenuItem::new(label(I18nKey::CtxDelete)).on_select(move || store::request_delete(id)),
-    );
     drop(popup_menu_at(items, at));
 }
 
@@ -930,6 +1446,9 @@ pub fn overlays_root() -> Vec<AnyElement> {
     }
     if let Some(id) = preview_id {
         out.push(crate::views::preview::overlay(p, s, id));
+    }
+    if store::read(|rt| rt.tag_picker.is_some()) {
+        out.push(crate::views::tag_picker::overlay(p, s));
     }
     if let Some(confirm) = confirm {
         out.push(confirm_dialog(p, s, confirm).into_element());

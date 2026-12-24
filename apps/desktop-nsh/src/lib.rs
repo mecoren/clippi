@@ -89,33 +89,88 @@ pub fn App() -> impl IntoElement {
         .content(content)
 }
 
+fn main_ready() -> bool {
+    store::read(|rt| {
+        rt.route == store::Route::Main
+            && rt.confirm.is_none()
+            && rt.preview_id.is_none()
+            && rt.tag_picker.is_none()
+            && rt.note_edit.is_none()
+            && rt.hotkey_record.is_none()
+    })
+}
+
 fn bind_keys() {
     on_key("up", |_| {
-        if store::read(|rt| rt.route) == store::Route::Main
-            && store::read(|rt| rt.confirm.is_none())
-        {
+        if main_ready() {
             store::focus_next(-1);
         }
     });
     on_key("down", |_| {
-        if store::read(|rt| rt.route) == store::Route::Main
-            && store::read(|rt| rt.confirm.is_none())
-        {
+        if main_ready() {
             store::focus_next(1);
+        }
+    });
+    on_key("enter", |_| {
+        if store::read(|rt| rt.hotkey_record.is_some()) {
+            if store::read(|rt| {
+                rt.hotkey_record
+                    .as_ref()
+                    .is_some_and(|record| record.pending_single.is_some())
+            }) {
+                store::confirm_pending_single_hotkey();
+            } else {
+                store::cancel_hotkey_recording();
+            }
+            return;
+        }
+        if main_ready() {
+            store::paste_selected_default();
+        }
+    });
+    on_key("space", |_| {
+        if main_ready() {
+            store::open_selected_smart();
+        }
+    });
+    on_key("shift+enter", |_| {
+        if main_ready() {
+            store::paste_selected_plain();
+        }
+    });
+    on_key("mod+enter", |_| {
+        if main_ready() {
+            store::paste_selected_bitmap_or_default();
+        }
+    });
+    on_key("mod+shift+enter", |_| {
+        if main_ready() {
+            store::clean_paste_selected_last();
         }
     });
     on_key("escape", |_| match store::read(|rt| rt.route) {
         store::Route::Main => {
             let has_confirm = store::read(|rt| rt.confirm.is_some());
+            let has_hotkey = store::read(|rt| rt.hotkey_record.is_some());
+            let has_note = store::read(|rt| rt.note_edit.is_some());
+            let has_tag_picker = store::read(|rt| rt.tag_picker.is_some());
             let has_preview = store::read(|rt| rt.preview_id.is_some());
             if has_confirm {
                 store::confirm_cancel();
+            } else if has_hotkey {
+                store::cancel_hotkey_recording();
+            } else if has_note {
+                store::cancel_note_edit();
+            } else if has_tag_picker {
+                store::close_tag_picker();
             } else if has_preview {
                 store::close_preview();
             } else if !store::read(|rt| rt.search.is_empty()) {
                 store::set_search(String::new());
             } else if store::read(|rt| !rt.selected.is_empty()) {
                 store::select_none();
+            } else {
+                crate::runtime::hide_main();
             }
         }
         store::Route::Edit => {
@@ -129,27 +184,105 @@ fn bind_keys() {
         store::Route::Settings | store::Route::Emoji => store::set_route(store::Route::Main),
     });
     on_key("delete", |_| {
-        if store::read(|rt| {
-            rt.route == store::Route::Main && rt.confirm.is_none() && rt.preview_id.is_none()
-        }) {
+        if main_ready() {
+            store::request_delete_selected();
+        }
+    });
+    on_key("backspace", |_| {
+        if main_ready() {
             store::request_delete_selected();
         }
     });
     on_key("f2", |_| {
-        if store::read(|rt| rt.route) == store::Route::Main {
-            let selected = store::read(|rt| rt.selected_id);
-            if let Some(id) = selected {
-                store::open_edit(id);
-            }
+        if main_ready()
+            && let Some(id) = store::read(|rt| rt.selected_id)
+        {
+            store::start_note_edit(id);
         }
     });
     on_key("mod+n", |_| store::open_new_item());
-    on_key("mod+p", |_| {
+    on_key("mod+a", |_| {
+        if main_ready() {
+            store::select_all();
+        }
+    });
+    on_key("mod+c", |_| {
+        if main_ready() {
+            store::copy_item_selected();
+        }
+    });
+    on_key("mod+d", |_| {
+        if main_ready() {
+            store::toggle_favorite_selected();
+        }
+    });
+    on_key("mod+e", |_| {
+        if main_ready() {
+            store::edit_selected();
+        }
+    });
+    on_key("mod+t", |_| {
+        if main_ready() {
+            store::open_tag_picker_for_selection();
+        }
+    });
+    on_key("mod+f", |_| {
         if store::read(|rt| rt.route) == store::Route::Main {
-            let selected = store::read(|rt| rt.selected_id);
-            if let Some(id) = selected {
-                store::open_preview(id);
+            store::focus_search();
+        }
+    });
+    on_key("mod+p", |_| {
+        if main_ready() {
+            store::open_selected_preview();
+        }
+    });
+    for index in 0..9usize {
+        let key = format!("alt+{}", index + 1);
+        on_key(&key, move |_| {
+            if !store::with_settings(|settings| settings.alt_shortcuts_enabled)
+                || store::read(|rt| rt.route) != store::Route::Main
+            {
+                return;
             }
+            let keys = store::visible_type_keys();
+            if let Some(key) = keys.get(index) {
+                store::toggle_type_filter(key);
+            }
+        });
+    }
+    on_key("alt+d", |_| {
+        if store::with_settings(|settings| settings.alt_shortcuts_enabled)
+            && store::read(|rt| rt.route) == store::Route::Main
+        {
+            store::toggle_favorites_filter();
+        }
+    });
+    on_key("alt+h", |_| {
+        if store::with_settings(|settings| settings.alt_shortcuts_enabled)
+            && store::read(|rt| rt.route) == store::Route::Main
+            && store::has_hotkey_items()
+        {
+            store::toggle_hotkeys_filter();
+        }
+    });
+    on_key("alt+e", |_| {
+        if !store::with_settings(|settings| settings.alt_shortcuts_enabled) {
+            return;
+        }
+        if store::read(|rt| rt.route) == store::Route::Emoji {
+            store::set_route(store::Route::Main);
+        } else if store::read(|rt| rt.route) == store::Route::Main {
+            store::set_route(store::Route::Emoji);
+        }
+    });
+    on_key("alt+t", |_| {
+        if !store::with_settings(|settings| settings.alt_shortcuts_enabled) {
+            return;
+        }
+        match store::read(|rt| rt.route) {
+            store::Route::Transfer => store::close_transfer(),
+            store::Route::Main => store::open_transfer(),
+            _ => {}
         }
     });
 }

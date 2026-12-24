@@ -8,7 +8,7 @@
 | Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
 | `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
 | `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
-| `apps/desktop-nsh`: `cargo test` | 通过：8 条 Headless 流程 + 0 单测（见下） |
+| `apps/desktop-nsh`: `cargo test` | 通过：10 条 Headless 流程 + 4 条单测（见下） |
 | 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
 | `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
 
@@ -22,6 +22,10 @@
 6. `language_switch_refreshes_the_whole_ui_immediately` — 切 English 后设置与主界面即时刷新。
 7. `clear_data_dialog_opens_and_cancel_keeps_items` — 清空数据弹窗第 1 步出现、显示包含选项、取消后数据保留。
 8. `preview_overlay_opens_and_closes` — 选中卡片打开预览浮层并关闭。
+9. `inline_note_edit_saves_from_the_card` — F2 打开内联备注、输入并回车保存。
+10. `tag_picker_creates_and_assigns_a_tag` — Ctrl+T 打开标签选择器，新建并分配标签。
+
+单测（4 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名。
 
 ## 真实窗口冒烟
 

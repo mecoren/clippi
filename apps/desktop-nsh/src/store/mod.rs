@@ -4,7 +4,9 @@
 use clippi_core::core::emoji::{EmojiEntry, emojis, extra_entries};
 use clippi_core::core::i18n::set_language as set_i18n_language;
 use clippi_core::core::settings::AppSettings;
-use clippi_core::core::types::{ClipboardItem, DisplayKind};
+use clippi_core::core::types::{
+    ClipboardItem, ContentType, DisplayKind, FileData, HotkeyPasteFormat,
+};
 use clippi_core::state::app::AppState;
 use nsh_core::prelude::*;
 use std::cell::RefCell;
@@ -17,6 +19,20 @@ thread_local! {
     static FALLBACK: RefCell<AppSettings> = RefCell::new(AppSettings::default());
     static LOAD_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     static ROUTE_SIGNAL: RefCell<Option<Signal<Route>>> = const { RefCell::new(None) };
+    static SEARCH_REF: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
+}
+
+/// 登记搜索框的 ElementRef，供 Ctrl+F 聚焦。
+pub fn bind_search_ref(handle: ElementRef) {
+    SEARCH_REF.with(|slot| *slot.borrow_mut() = Some(handle));
+}
+
+pub fn focus_search() {
+    SEARCH_REF.with(|slot| {
+        if let Some(handle) = slot.borrow().as_ref() {
+            handle.focus();
+        }
+    });
 }
 
 /// 由根组件登记路由信号；页面只在路由切换时挂载/卸载，页面内输入框不会因数据刷新被重建。
@@ -73,6 +89,51 @@ pub struct EmojiCell {
     pub label: String,
 }
 
+#[derive(Clone)]
+pub struct NoteEditState {
+    pub id: i64,
+    pub text: String,
+}
+
+#[derive(Clone)]
+pub struct HotkeyRecordState {
+    pub id: i64,
+    pub format: String,
+    pub pending_single: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TagPickState {
+    None,
+    All,
+    Partial,
+}
+
+#[derive(Clone)]
+pub struct TagPickerState {
+    pub item_id: Option<i64>,
+    pub batch: bool,
+}
+
+/// 一条剪贴板条目在右键菜单 / 快捷键里可用的动作上下文。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemContext {
+    pub is_image: bool,
+    pub is_file: bool,
+    pub is_color: bool,
+    pub is_hex: bool,
+    pub is_rich_text: bool,
+    pub is_favorite: bool,
+    pub is_pinned: bool,
+    pub is_link: bool,
+    pub is_path: bool,
+    pub opens_in_editor: bool,
+    pub has_hotkey: bool,
+    pub has_links: bool,
+    pub is_transfer: bool,
+    pub transfer_enabled: bool,
+}
+
 /// 可以克隆的纯 UI 状态（`Signal::update` 要求 `Clone`）。
 #[derive(Clone)]
 pub struct Runtime {
@@ -91,6 +152,10 @@ pub struct Runtime {
     confirm_token: u64,
     pub load_error: Option<String>,
     pub show_only_favorites: bool,
+    pub note_edit: Option<NoteEditState>,
+    pub hotkey_record: Option<HotkeyRecordState>,
+    pub tag_picker: Option<TagPickerState>,
+    pub alt_pressed: bool,
 }
 
 impl Default for Runtime {
@@ -111,6 +176,10 @@ impl Default for Runtime {
             confirm_token: 0,
             load_error: None,
             show_only_favorites: false,
+            note_edit: None,
+            hotkey_record: None,
+            tag_picker: None,
+            alt_pressed: false,
         };
         ensure_app();
         runtime.load_error = LOAD_ERROR.with(|error| error.borrow().clone());
@@ -308,6 +377,22 @@ pub fn active_source_app() -> Option<String> {
     None
 }
 
+pub fn hotkeys_only() -> bool {
+    with_app(|app| app.filters.is_hotkeys_active()).unwrap_or(false)
+}
+
+pub fn has_hotkey_items() -> bool {
+    with_app(|app| app.has_hotkey_items).unwrap_or(false)
+}
+
+pub fn toggle_hotkeys_filter() {
+    app_update(|app| app.toggle_hotkeys_filter());
+    update(|rt| {
+        rt.preview_id = None;
+        rt.sync_selection();
+    });
+}
+
 pub fn visible_type_keys() -> Vec<&'static str> {
     with_settings(|settings| {
         let configured = &settings.type_filter_config;
@@ -348,6 +433,9 @@ pub fn set_route(route: Route) {
         rt.route = route;
         rt.preview_id = None;
         rt.confirm = None;
+        rt.tag_picker = None;
+        rt.note_edit = None;
+        rt.hotkey_record = None;
     });
     sync_route(route);
 }
@@ -357,6 +445,9 @@ pub fn open_settings(tab: usize) {
         rt.route = Route::Settings;
         rt.settings_tab = tab;
         rt.preview_id = None;
+        rt.tag_picker = None;
+        rt.note_edit = None;
+        rt.hotkey_record = None;
     });
     sync_route(Route::Settings);
 }
@@ -503,16 +594,169 @@ pub fn focus_next(delta: i64) {
 }
 
 pub fn copy_item(id: i64) {
-    app_update(|app| app.copy_item(id, false));
+    let plain = with_settings(|settings| settings.copy_as_plain_text);
+    app_update(|app| app.copy_item(id, plain));
 }
 
 pub fn paste_item(id: i64, plain: bool) {
     app_update(|app| app.paste_item(id, plain));
 }
 
+pub fn copy_item_selected() {
+    let id = read(|rt| rt.selected_id);
+    if let Some(id) = id {
+        copy_item(id);
+    }
+}
+
+pub fn paste_item_default(id: i64) {
+    let plain = with_settings(|settings| settings.copy_as_plain_text);
+    paste_item(id, plain);
+}
+
+pub fn paste_item_plain(id: i64) {
+    app_update(|app| app.paste_item_plain(id));
+}
+
+pub fn paste_selected_default() {
+    let id = read(|rt| rt.selected_id);
+    if let Some(id) = id {
+        paste_item_default(id);
+    }
+}
+
+pub fn paste_selected_plain() {
+    let id = read(|rt| rt.selected_id);
+    if let Some(id) = id {
+        paste_item_plain(id);
+    }
+}
+
+pub fn paste_selected_bitmap_or_default() {
+    let selected = read(|rt| rt.selected.clone());
+    if selected.len() == 1 {
+        let image =
+            item_by_id(selected[0]).is_some_and(|item| item.content_type == ContentType::Image);
+        if image {
+            paste_variant(selected[0], "bitmap");
+            return;
+        }
+    }
+    paste_selected_default();
+}
+
+pub fn clean_paste_selected_last() {
+    let id = match read(|rt| rt.selected_id) {
+        Some(id) => id,
+        None => return,
+    };
+    let transform_id = with_settings(|settings| settings.last_clean_paste_transform()).id();
+    paste_clean(id, transform_id);
+}
+
+pub fn open_selected_smart() {
+    let id = match read(|rt| rt.selected_id) {
+        Some(id) => id,
+        None => return,
+    };
+    let Some(item) = item_by_id(id) else {
+        return;
+    };
+    if item.content_type == ContentType::Image {
+        with_app(|app| app.open_original_image(id));
+    } else if item.meta_type == "link"
+        || item.meta_type == "path"
+        || item.content_type == ContentType::File
+    {
+        with_app(|app| app.open_item_location(id));
+    } else if item.meta_type != "secret" {
+        app_update(|app| app.open_item_in_editor(id));
+    }
+}
+
+pub fn open_item_in_editor(id: i64) {
+    app_update(|app| app.open_item_in_editor(id));
+}
+
+pub fn upload_to_transfer(id: i64) {
+    app_update(|app| app.upload_to_transfer_station(id));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn item_context(item: &ClipboardItem) -> ItemContext {
+    let transfer_enabled = with_app(|app| app.transfer_available()).unwrap_or(false);
+    item_context_with(item, transfer_enabled)
+}
+
+pub fn item_context_with(item: &ClipboardItem, transfer_enabled: bool) -> ItemContext {
+    let is_color = item.meta_type == "color";
+    let is_file = item.content_type == ContentType::File;
+    let is_image = item.content_type == ContentType::Image;
+    let file_data = FileData::from_json(&item.file_data);
+    let is_transfer = is_file && (file_data.is_transfer() || !file_data.remote_hash.is_empty());
+    ItemContext {
+        is_image,
+        is_file,
+        is_color,
+        is_hex: is_color && clippi_core::core::color::is_hex_format(&item.full_text),
+        is_rich_text: matches!(
+            item.display_kind(),
+            DisplayKind::Html | DisplayKind::Markdown | DisplayKind::Rtf
+        ),
+        is_favorite: item.is_favorite,
+        is_pinned: item.pinned,
+        is_link: item.meta_type == "link",
+        is_path: item.meta_type == "path"
+            && clippi_core::core::types::path_is_native(&item.full_text)
+            && clippi_core::core::types::path_exists(&item.full_text),
+        opens_in_editor: matches!(
+            item.content_type,
+            ContentType::PlainText | ContentType::RichText
+        ) && !matches!(item.meta_type.as_str(), "link" | "path" | "secret"),
+        has_hotkey: !item.custom_hotkey.is_empty(),
+        has_links: item.meta_type != "link"
+            && matches!(
+                item.content_type,
+                ContentType::PlainText | ContentType::RichText
+            )
+            && clippi_core::core::types::RichData::from_json(&item.rich_data).has_links
+                == Some(true),
+        is_transfer,
+        transfer_enabled,
+    }
+}
+
+pub fn context_for_id(id: i64) -> Option<(ClipboardItem, ItemContext)> {
+    let item = item_by_id(id)?;
+    let context = item_context(&item);
+    Some((item, context))
+}
+
 pub fn toggle_favorite(id: i64) {
     app_update(|app| app.toggle_favorite(id));
     notify();
+}
+
+pub fn toggle_favorite_selected() {
+    let selected = read(|rt| rt.selected.clone());
+    if selected.len() > 1 {
+        app_update(|app| app.batch_toggle_favorite());
+        update(|rt| rt.sync_selection());
+    } else if let Some(id) = read(|rt| rt.selected_id) {
+        toggle_favorite(id);
+    }
+}
+
+pub fn edit_selected() {
+    if let Some(id) = read(|rt| rt.selected_id) {
+        open_edit(id);
+    }
+}
+
+pub fn open_selected_preview() {
+    if let Some(id) = read(|rt| rt.selected_id) {
+        open_preview(id);
+    }
 }
 
 pub fn toggle_pin(id: i64) {
@@ -548,6 +792,69 @@ pub fn paste_variant(id: i64, variant: &str) {
         "rgb" => app.paste_as_rgb(id),
         "hex" => app.paste_as_hex(id),
         _ => app.paste_item(id, false),
+    });
+}
+
+/// 解析 `custom_hotkey_format` 中保存的粘贴格式（兼容裸名与 JSON 字符串）。
+pub fn parse_hotkey_format(format: &str) -> HotkeyPasteFormat {
+    if format.is_empty() {
+        return HotkeyPasteFormat::Default;
+    }
+    serde_json::from_str(format)
+        .ok()
+        .or(match format {
+            "PlainText" => Some(HotkeyPasteFormat::PlainText),
+            "ImageBitmap" => Some(HotkeyPasteFormat::ImageBitmap),
+            "ImagePath" => Some(HotkeyPasteFormat::ImagePath),
+            "OcrText" => Some(HotkeyPasteFormat::OcrText),
+            "FilePath" => Some(HotkeyPasteFormat::FilePath),
+            "Rgb" => Some(HotkeyPasteFormat::Rgb),
+            "Hex" => Some(HotkeyPasteFormat::Hex),
+            "Default" => Some(HotkeyPasteFormat::Default),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+pub fn hotkey_formats_for_item(item: &ClipboardItem) -> Vec<HotkeyPasteFormat> {
+    let mut formats = vec![HotkeyPasteFormat::Default];
+    match item.content_type {
+        ContentType::Image => {
+            formats.push(HotkeyPasteFormat::ImageBitmap);
+            formats.push(HotkeyPasteFormat::ImagePath);
+            if !item.image_path.is_empty() {
+                formats.push(HotkeyPasteFormat::OcrText);
+            }
+        }
+        ContentType::File => formats.push(HotkeyPasteFormat::FilePath),
+        ContentType::PlainText | ContentType::RichText => {
+            if item.meta_type == "color" {
+                formats.push(HotkeyPasteFormat::Rgb);
+                formats.push(HotkeyPasteFormat::Hex);
+            } else if matches!(
+                item.display_kind(),
+                DisplayKind::Html | DisplayKind::Markdown | DisplayKind::Rtf
+            ) {
+                formats.push(HotkeyPasteFormat::PlainText);
+            }
+        }
+    }
+    formats
+}
+
+pub fn paste_item_with_format(id: i64, format: HotkeyPasteFormat) {
+    app_update(|app| match format {
+        HotkeyPasteFormat::Default => {
+            let plain = app.settings.copy_as_plain_text;
+            app.paste_item(id, plain);
+        }
+        HotkeyPasteFormat::PlainText => app.paste_item_plain(id),
+        HotkeyPasteFormat::ImageBitmap => app.paste_image_as_bitmap(id),
+        HotkeyPasteFormat::ImagePath => app.paste_image_path(id),
+        HotkeyPasteFormat::OcrText => app.paste_ocr(id),
+        HotkeyPasteFormat::FilePath => app.paste_file_path(id),
+        HotkeyPasteFormat::Rgb => app.paste_as_rgb(id),
+        HotkeyPasteFormat::Hex => app.paste_as_hex(id),
     });
 }
 
@@ -748,6 +1055,252 @@ pub fn close_preview() {
     update(|rt| rt.preview_id = None);
 }
 
+// ── 内联备注与热键录制 ────────────────────────────────────────────────────
+
+pub fn start_note_edit(id: i64) {
+    let Some(item) = item_by_id(id) else {
+        return;
+    };
+    update(|rt| {
+        rt.note_edit = Some(NoteEditState {
+            id,
+            text: item.note.clone(),
+        });
+        rt.hotkey_record = None;
+        rt.tag_picker = None;
+    });
+}
+
+pub fn save_note_edit(text: String) {
+    let Some(id) = read(|rt| rt.note_edit.as_ref().map(|state| state.id)) else {
+        return;
+    };
+    app_update(|app| app.update_note(id, &text));
+    update(|rt| {
+        rt.note_edit = None;
+        rt.sync_selection();
+    });
+}
+
+pub fn cancel_note_edit() {
+    update(|rt| rt.note_edit = None);
+}
+
+pub fn start_hotkey_recording(id: i64) {
+    let Some(item) = item_by_id(id) else {
+        return;
+    };
+    let format = if item.custom_hotkey_format.is_empty() {
+        serde_json::to_string(&HotkeyPasteFormat::Default).unwrap_or_default()
+    } else {
+        item.custom_hotkey_format.clone()
+    };
+    if !crate::runtime::start_item_hotkey_recording() {
+        app_update(|app| {
+            app.show_warning_toast(clippi_core::core::i18n_keys::I18nKey::HotkeyErrNoKey.text())
+        });
+        notify();
+        return;
+    }
+    update(|rt| {
+        rt.hotkey_record = Some(HotkeyRecordState {
+            id,
+            format,
+            pending_single: None,
+        });
+        rt.note_edit = None;
+        rt.tag_picker = None;
+    });
+}
+
+pub fn set_hotkey_record_format(format: HotkeyPasteFormat) {
+    let serialized = serde_json::to_string(&format).unwrap_or_default();
+    update(|rt| {
+        if let Some(record) = rt.hotkey_record.as_mut() {
+            record.format = serialized;
+        }
+    });
+}
+
+pub fn set_hotkey_pending_single(candidate: Option<String>) {
+    update(|rt| {
+        if let Some(record) = rt.hotkey_record.as_mut() {
+            record.pending_single = candidate;
+        }
+    });
+}
+
+pub fn confirm_pending_single_hotkey() {
+    crate::runtime::confirm_pending_single_hotkey();
+}
+
+/// 录制成功或取消后由运行时调用：写库并关闭录制浮层。
+pub fn finish_hotkey_recording(id: i64, hotkey: Option<String>, format: String) {
+    if let Some(hotkey) = hotkey {
+        app_update(|app| app.update_item_hotkey(id, &hotkey, &format));
+    }
+    update(|rt| {
+        rt.hotkey_record = None;
+        rt.sync_selection();
+    });
+}
+
+pub fn clear_hotkey_recording() {
+    update(|rt| rt.hotkey_record = None);
+}
+
+pub fn cancel_hotkey_recording() {
+    crate::runtime::cancel_item_hotkey_recording();
+    clear_hotkey_recording();
+}
+
+pub fn remove_item_hotkey(id: i64) {
+    crate::runtime::unregister_item_hotkey(id);
+    app_update(|app| app.clear_item_hotkey(id));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn show_warning_toast(message: &str) {
+    app_update(|app| app.show_warning_toast(message));
+    notify();
+}
+
+// ── 标签选择器 ────────────────────────────────────────────────────────────
+
+pub fn open_tag_picker_for_item(id: i64) {
+    update(|rt| {
+        rt.tag_picker = Some(TagPickerState {
+            item_id: Some(id),
+            batch: false,
+        });
+        rt.note_edit = None;
+        rt.hotkey_record = None;
+    });
+}
+
+pub fn open_tag_picker_for_selection() {
+    let selected = read(|rt| rt.selected.clone());
+    if selected.len() > 1 {
+        update(|rt| {
+            rt.tag_picker = Some(TagPickerState {
+                item_id: None,
+                batch: true,
+            });
+            rt.note_edit = None;
+            rt.hotkey_record = None;
+        });
+    } else if let Some(id) = read(|rt| rt.selected_id.or_else(|| selected.first().copied())) {
+        open_tag_picker_for_item(id);
+    }
+}
+
+pub fn close_tag_picker() {
+    update(|rt| rt.tag_picker = None);
+}
+
+pub fn tag_picker_state(tag_id: i64) -> TagPickState {
+    let picker = match read(|rt| rt.tag_picker.clone()) {
+        Some(picker) => picker,
+        None => return TagPickState::None,
+    };
+    if picker.batch {
+        let ids = read(|rt| rt.selected.clone());
+        if ids.is_empty() {
+            return TagPickState::None;
+        }
+        let mut with_tag = 0usize;
+        for id in &ids {
+            if item_by_id(*id).is_some_and(|item| item.tags.iter().any(|tag| tag.id == tag_id)) {
+                with_tag += 1;
+            }
+        }
+        if with_tag == 0 {
+            TagPickState::None
+        } else if with_tag == ids.len() {
+            TagPickState::All
+        } else {
+            TagPickState::Partial
+        }
+    } else if let Some(id) = picker.item_id {
+        if item_by_id(id).is_some_and(|item| item.tags.iter().any(|tag| tag.id == tag_id)) {
+            TagPickState::All
+        } else {
+            TagPickState::None
+        }
+    } else {
+        TagPickState::None
+    }
+}
+
+pub fn tag_picker_toggle(tag_id: i64) {
+    let picker = match read(|rt| rt.tag_picker.clone()) {
+        Some(picker) => picker,
+        None => return,
+    };
+    if picker.batch {
+        let ids = read(|rt| rt.selected.clone());
+        let state = tag_picker_state(tag_id);
+        app_update(|app| {
+            if state == TagPickState::None {
+                app.batch_add_tag(&ids, tag_id);
+            } else {
+                app.batch_remove_tag(&ids, tag_id);
+            }
+        });
+    } else if let Some(id) = picker.item_id {
+        app_update(|app| app.toggle_item_tag(id, tag_id));
+    }
+    update(|rt| rt.sync_selection());
+}
+
+pub fn tag_picker_clear() {
+    let picker = match read(|rt| rt.tag_picker.clone()) {
+        Some(picker) => picker,
+        None => return,
+    };
+    if picker.batch {
+        let ids = read(|rt| rt.selected.clone());
+        app_update(|app| app.clear_tags_for_items(&ids));
+        update(|rt| {
+            rt.tag_picker = None;
+            rt.sync_selection();
+        });
+    } else if let Some(id) = picker.item_id {
+        app_update(|app| app.clear_item_tags(id));
+        update(|rt| rt.sync_selection());
+    }
+}
+
+pub fn tag_picker_create(name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    app_update(|app| app.create_tag(name));
+    update(|rt| rt.sync_selection());
+}
+
+/// 标签选择器输入框回车：已有同名标签则切换，否则新建并选中。
+pub fn tag_picker_submit(name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    if let Some(tag) = tags()
+        .into_iter()
+        .find(|tag| tag.name.eq_ignore_ascii_case(name))
+    {
+        tag_picker_toggle(tag.id);
+        return;
+    }
+    app_update(|app| app.create_tag(name));
+    if let Some(tag) = tags().into_iter().find(|tag| tag.name == name) {
+        tag_picker_toggle(tag.id);
+    } else {
+        update(|rt| rt.sync_selection());
+    }
+}
+
 // ── 编辑 ──────────────────────────────────────────────────────────────────
 
 pub fn editor_kind_of(item: &ClipboardItem) -> &'static str {
@@ -900,6 +1453,7 @@ pub fn save_settings<F: FnOnce(&mut AppSettings)>(change: F) {
         change(&mut app.settings);
         app.settings.save();
     });
+    crate::runtime::apply_hotkey_settings();
     notify();
 }
 
@@ -977,4 +1531,89 @@ pub fn transfer_request_delete(index: u64) {
             hold_until: None,
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clippi_core::core::types::{HotkeyPasteFormat, RichData};
+
+    fn text_item(text: &str) -> ClipboardItem {
+        ClipboardItem::new_text(1, text, ContentType::PlainText, None, None)
+    }
+
+    #[test]
+    fn item_context_classifies_rich_and_link_text() {
+        let mut item = text_item("hello");
+        item.meta_type = "html".to_owned();
+        let rich = RichData {
+            html: Some("<b>hello</b>".to_owned()),
+            has_links: Some(true),
+            ..RichData::default()
+        };
+        item.rich_data = rich.to_json();
+        item.custom_hotkey = "Ctrl+Alt+1".to_owned();
+        let context = item_context_with(&item, false);
+        assert!(context.is_rich_text);
+        assert!(context.opens_in_editor);
+        assert!(context.has_hotkey);
+        assert!(context.has_links);
+        assert!(!context.is_image);
+        assert!(!context.is_file);
+        assert!(!context.is_color);
+        assert!(!context.transfer_enabled);
+    }
+
+    #[test]
+    fn item_context_marks_colors_and_transfer_files() {
+        let mut color = text_item("#ff0000");
+        color.meta_type = "color".to_owned();
+        let context = item_context_with(&color, false);
+        assert!(context.is_color);
+        assert!(context.is_hex);
+        assert!(context.opens_in_editor);
+
+        let mut file = text_item("");
+        file.content_type = ContentType::File;
+        let data = FileData {
+            remote_hash: "abc".to_owned(),
+            ..FileData::default()
+        };
+        file.file_data = data.to_json();
+        let context = item_context_with(&file, true);
+        assert!(context.is_file);
+        assert!(context.is_transfer);
+        assert!(context.transfer_enabled);
+        assert!(!context.opens_in_editor);
+    }
+
+    #[test]
+    fn hotkey_formats_follow_item_type() {
+        let mut image = text_item("");
+        image.content_type = ContentType::Image;
+        image.image_path = "/tmp/a.png".to_owned();
+        let formats = hotkey_formats_for_item(&image);
+        assert!(formats.contains(&HotkeyPasteFormat::ImageBitmap));
+        assert!(formats.contains(&HotkeyPasteFormat::ImagePath));
+        assert!(formats.contains(&HotkeyPasteFormat::OcrText));
+
+        let mut color = text_item("#fff");
+        color.meta_type = "color".to_owned();
+        let formats = hotkey_formats_for_item(&color);
+        assert!(formats.contains(&HotkeyPasteFormat::Rgb));
+        assert!(formats.contains(&HotkeyPasteFormat::Hex));
+        assert!(!formats.contains(&HotkeyPasteFormat::PlainText));
+    }
+
+    #[test]
+    fn hotkey_format_round_trips_json_and_bare_names() {
+        let json = serde_json::to_string(&HotkeyPasteFormat::PlainText).unwrap();
+        assert_eq!(parse_hotkey_format(&json), HotkeyPasteFormat::PlainText);
+        assert_eq!(
+            parse_hotkey_format("ImagePath"),
+            HotkeyPasteFormat::ImagePath
+        );
+        assert_eq!(parse_hotkey_format(""), HotkeyPasteFormat::Default);
+        assert_eq!(parse_hotkey_format("unknown"), HotkeyPasteFormat::Default);
+    }
 }

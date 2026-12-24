@@ -144,3 +144,34 @@ fn preview_overlay_opens_and_closes() {
         .unwrap();
     assert!(!app.screen().shows("id:关闭"));
 }
+
+#[test]
+fn inline_note_edit_saves_from_the_card() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "item with note");
+    app.press("item with note").unwrap();
+    app.press_key("f2").unwrap();
+    app.wait_for("备注").unwrap();
+    app.type_text("text:备注", "important").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("✎ important").unwrap();
+    assert!(app.screen().shows("✎ important"));
+}
+
+#[test]
+fn tag_picker_creates_and_assigns_a_tag() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "taggable item");
+    app.press("taggable item").unwrap();
+    app.press_key("mod+t").unwrap();
+    app.wait_for("暂无标签，请在标签筛选面板中创建").unwrap();
+    app.type_text("text:搜索或创建标签", "work").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("#work").unwrap();
+    assert!(app.screen().shows("#work"));
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("搜索或创建标签", std::time::Duration::from_secs(3))
+        .unwrap();
+}
