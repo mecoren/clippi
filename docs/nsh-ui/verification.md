@@ -8,7 +8,7 @@
 | Cargo 依赖 | `nsh-core` / `nsh-base` / `nsh-platform-windows` / `nsh-testing` 锁 `=0.11.0`（crates.io 最新） |
 | `apps/desktop-nsh`: `cargo fmt --all -- --check` | 通过 |
 | `apps/desktop-nsh`: `cargo clippy --all-targets -- -D warnings` | 通过（0 告警） |
-| `apps/desktop-nsh`: `cargo test` | 通过：21 条 Headless 流程 + 12 条单测（见下） |
+| `apps/desktop-nsh`: `cargo test` | 通过：22 条 Headless 流程 + 12 条单测（见下） |
 | 根 workspace `cargo test i18n`（新增 key 后） | 通过（3/3） |
 | `nsh package --target windows` | 通过，产出 `Clippi NSH/`、`Clippi NSH.zip`、`Clippi NSH-setup.exe` |
 
@@ -35,10 +35,11 @@
 19. `sync_backend_crud_test_and_actions` — 同步后端新增（本地文件夹测试/保存）、编辑改名、启停、立即同步、WebDAV URL 校验与取消、删除。
 20. `data_tab_backup_dialog_and_cleanup_now` — 数据页展示备份/恢复/立即清理/更改，备份内容对话框开关与取消，立即清理空库提示。
 21. `version_tab_shows_update_card_and_changelog` — 版本页展示检查更新、已是最新状态、自动检查、当前更新说明与更新日志。
+22. `preview_markdown_switches_between_rendered_and_source` — Markdown 预览渲染/原文双标签切换。
 
 单测（12 条）：条目动作上下文分类（富文本/链接/颜色/文件中转）、热键粘贴格式随类型推导、热键格式解析兼容 JSON 与裸名；HTML 往返缓存与文本段回填、无缓存切入 HTML 保留缓冲、Markdown 预览行解析、HTML 可见文本预览；窗口定位（居中/跟随鼠标/记住位置/副屏负坐标/边缘钳制）。
 
-根 workspace 另增：`platform::system_font` 系统字体枚举单测（Segoe UI 存在、无竖排 `@` 字体），`cargo test i18n` 通过（新增 `FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`）；`cargo test --lib backup` 8 条通过（备份/恢复归档校验、选择性恢复、平台校验）；`cargo test --lib services::update::` 29 条通过（渠道选择/OSS 清单/资产校验/定时检查）。
+根 workspace 另增：`platform::system_font` 系统字体枚举单测（Segoe UI 存在、无竖排 `@` 字体），`cargo test i18n` 通过（新增 `FontPickerSearch`、`HotkeyListenerUnavailable`、`ConfirmMoveDb*`、`PreviewRendered`）；`cargo test --lib backup` 8 条通过（备份/恢复归档校验、选择性恢复、平台校验）；`cargo test --lib services::update::` 29 条通过（渠道选择/OSS 清单/资产校验/定时检查）。
 
 核心 i18n 新增 `ConfirmDeleteTagStep2Title`（删除标签第二步标题），`cargo test i18n` 通过。
 

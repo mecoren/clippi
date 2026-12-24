@@ -359,6 +359,39 @@ fn version_tab_shows_update_card_and_changelog() {
 }
 
 #[test]
+fn preview_markdown_switches_between_rendered_and_source() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("＋ 新建条目").unwrap();
+    app.wait_for("新建条目").unwrap();
+    app.press("id:edit-type-markdown").unwrap();
+    app.type_text(
+        "id:edit-content",
+        "# Title
+- bullet",
+    )
+    .unwrap();
+    app.press("保存").unwrap();
+    app.wait_for("MD").unwrap();
+    app.press("id:card-1").unwrap();
+    app.press("⤢").unwrap();
+    app.wait_for("id:preview-overlay").unwrap();
+    app.wait_for("Title").unwrap();
+    assert!(app.screen().shows("渲染"));
+    assert!(app.screen().shows("原文"));
+    app.press("id:preview-md-source").unwrap();
+    app.settle();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("# Title") && text.contains("- bullet"))
+    );
+    app.press("id:preview-md-rendered").unwrap();
+    app.wait_for("Title").unwrap();
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();

@@ -1,4 +1,4 @@
-//! 预览浮层：文本 / 富文本 / 图片信息 / 文件列表，复制、编辑与关闭。
+//! 预览浮层：文本 / Markdown（渲染/原文切换）/ HTML / RTF / 图片缩放平移 / 文件列表。
 
 use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::types::{DisplayKind, FileData};
@@ -36,27 +36,7 @@ pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
     );
     let files = FileData::from_json(&item.file_data);
     let content = match kind {
-        DisplayKind::Image => view()
-            .flex()
-            .flex_col()
-            .gap(px(space::SM * s))
-            .child(
-                view()
-                    .w_full()
-                    .h(px(180.0 * s))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(radius::MD * s))
-                    .bg(p.hover)
-                    .child(text("🖼").text_size(px(42.0 * s))),
-            )
-            .child(
-                text(image_info)
-                    .text_size(px(11.0 * s))
-                    .text_color(p.ink_2)
-                    .number_of_lines(2),
-            )
-            .into_element(),
+        DisplayKind::Image => image_content(p, s, &item, image_info),
         DisplayKind::File => {
             let mut list = view().flex().flex_col().gap(px(6.0 * s));
             for file in files.files.iter().take(64) {
@@ -95,6 +75,27 @@ pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
                     )
                 })
                 .into_element()
+        }
+        DisplayKind::Markdown => markdown_content(p, s, &full_text),
+        DisplayKind::Html => crate::views::edit::preview_body(p, s, "html", &full_text),
+        DisplayKind::Rtf => {
+            let plain = clippi_core::core::rtf_text::rtf_to_plain_text(&full_text);
+            if plain.trim().is_empty() {
+                view()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(I18nKey::PreviewEmpty.text())
+                            .text_size(px(12.0 * s))
+                            .text_color(p.ink_2),
+                    )
+                    .into_element()
+            } else {
+                view()
+                    .w_full()
+                    .child(text(plain).text_size(px(12.5 * s)).text_color(p.ink))
+                    .into_element()
+            }
         }
         _ => {
             if full_text.trim().is_empty() {
@@ -145,6 +146,7 @@ pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
                 .border_1()
                 .border_color(p.stroke)
                 .overflow_hidden()
+                .test_id("preview-overlay")
                 .child(
                     view()
                         .flex_none()
@@ -206,6 +208,167 @@ pub fn overlay(p: Palette, s: f32, id: i64) -> AnyElement {
                         .min_h(px(0.0))
                         .p(px(space::LG * s))
                         .child(content),
+                ),
+        )
+        .into_element()
+}
+
+fn markdown_content(p: Palette, s: f32, source: &str) -> AnyElement {
+    let show_source = store::read(|rt| rt.preview_markdown_source);
+    let body: AnyElement = if show_source {
+        view()
+            .w_full()
+            .child(
+                text(source.to_owned())
+                    .text_size(px(12.0 * s))
+                    .text_color(p.ink),
+            )
+            .into_element()
+    } else if source.trim().is_empty() {
+        view()
+            .items_center()
+            .justify_center()
+            .child(
+                text(I18nKey::PreviewEmpty.text())
+                    .text_size(px(12.0 * s))
+                    .text_color(p.ink_2),
+            )
+            .into_element()
+    } else {
+        crate::views::edit::preview_body(p, s, "markdown", source)
+    };
+    view()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(space::SM * s))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0 * s))
+                .child(ui::chip_with_id(
+                    p,
+                    s,
+                    "preview-md-rendered",
+                    I18nKey::PreviewRendered.text().to_owned(),
+                    !show_source,
+                    || store::preview_toggle_markdown_source(false),
+                ))
+                .child(ui::chip_with_id(
+                    p,
+                    s,
+                    "preview-md-source",
+                    I18nKey::PreviewOriginal.text().to_owned(),
+                    show_source,
+                    || store::preview_toggle_markdown_source(true),
+                )),
+        )
+        .child(body)
+        .into_element()
+}
+
+fn image_content(
+    p: Palette,
+    s: f32,
+    item: &clippi_core::core::types::ClipboardItem,
+    info: String,
+) -> AnyElement {
+    let (zoom, pan_x, pan_y) =
+        store::read(|rt| (rt.preview_zoom, rt.preview_pan_x, rt.preview_pan_y));
+    let exists = !item.image_path.is_empty() && std::path::Path::new(&item.image_path).is_file();
+    let max_w = 400.0 * s;
+    let max_h = 170.0 * s;
+    let iw = item.image_width.max(1) as f32;
+    let ih = item.image_height.max(1) as f32;
+    let ratio = (max_w / iw).min(max_h / ih).min(1.0);
+    let width = iw * ratio * zoom;
+    let height = ih * ratio * zoom;
+    let viewport = view()
+        .w_full()
+        .h(px(210.0 * s))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::MD * s))
+        .bg(p.hover)
+        .overflow_hidden()
+        .on_wheel(move |event: &WheelEvent| {
+            let dy = event.delta.points(px(16.0)).y.0;
+            if dy.abs() > 0.01 {
+                store::preview_zoom_by(if dy > 0.0 { 0.1 } else { -0.1 });
+            }
+        })
+        .on_press_down(move |event: &PressEvent| {
+            store::preview_pan_start(event.page_position.x.0, event.page_position.y.0);
+        })
+        .on_mouse_move(move |event: &MouseEvent| {
+            if event.pressed_button.is_some() {
+                store::preview_pan_move(event.page_position.x.0, event.page_position.y.0);
+            }
+        })
+        .on_mouse_up(move |_: &MouseEvent| store::preview_pan_end());
+    let viewport = if exists {
+        viewport.child(
+            image(item.image_path.clone())
+                .w(px(width))
+                .h(px(height))
+                .translate_x(px(pan_x))
+                .translate_y(px(pan_y)),
+        )
+    } else {
+        viewport.child(
+            text(I18nKey::PreviewImageMissing.text())
+                .text_size(px(11.5 * s))
+                .text_color(p.ink_3),
+        )
+    };
+    let percent = (zoom * 100.0).round() as u32;
+    view()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(space::SM * s))
+        .child(viewport)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0 * s))
+                .child(ui::chip_with_id(
+                    p,
+                    s,
+                    "preview-zoom-out",
+                    "−".to_owned(),
+                    false,
+                    || store::preview_zoom_by(-0.1),
+                ))
+                .child(
+                    text(I18nKey::PreviewZoom.fmt(&[&percent.to_string()]))
+                        .text_size(px(11.0 * s))
+                        .text_color(p.ink_2),
+                )
+                .child(ui::chip_with_id(
+                    p,
+                    s,
+                    "preview-zoom-in",
+                    "＋".to_owned(),
+                    false,
+                    || store::preview_zoom_by(0.1),
+                ))
+                .child(ui::chip_with_id(
+                    p,
+                    s,
+                    "preview-reset-zoom",
+                    I18nKey::PreviewResetZoom.text().to_owned(),
+                    false,
+                    store::preview_reset_zoom,
+                ))
+                .child(view().flex_1())
+                .child(
+                    text(info)
+                        .text_size(px(10.5 * s))
+                        .text_color(p.ink_3)
+                        .number_of_lines(2),
                 ),
         )
         .into_element()

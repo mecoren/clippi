@@ -883,6 +883,7 @@ define_i18n! {
     PreviewCopy:            ("复制", "Copy"),
     PreviewCopied:          ("已复制", "Copied"),
     PreviewOriginal:        ("原文", "Source"),
+    PreviewRendered:        ("渲染", "Rendered"),
     PreviewTooLarge:        ("内容过大，按纯文本显示", "Content too large — showing plain text"),
     PreviewUnknownSize:     ("未知尺寸", "Unknown size"),
     PreviewImageMissing:    ("图片文件不存在", "Image file is missing"),

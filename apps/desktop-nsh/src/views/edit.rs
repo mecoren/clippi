@@ -419,7 +419,7 @@ fn find_field(p: Palette, s: f32, field: impl IntoElement) -> impl IntoElement {
         .child(field)
 }
 
-fn preview_body(p: Palette, s: f32, kind: &str, source: &str) -> AnyElement {
+pub(crate) fn preview_body(p: Palette, s: f32, kind: &str, source: &str) -> AnyElement {
     let trimmed = source.trim();
     if trimmed.is_empty() {
         return view()

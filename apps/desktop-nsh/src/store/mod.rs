@@ -323,6 +323,10 @@ pub struct Runtime {
     pub data_dialog: Option<DataDialogState>,
     pub update_phase: clippi_core::services::update::UpdatePhase,
     pub update_available: Option<clippi_core::services::update::UpdateInfo>,
+    pub preview_zoom: f32,
+    pub preview_pan_x: f32,
+    pub preview_pan_y: f32,
+    pub preview_markdown_source: bool,
     pub alt_pressed: bool,
 }
 
@@ -359,6 +363,10 @@ impl Default for Runtime {
             data_dialog: None,
             update_phase: clippi_core::services::update::UpdatePhase::Idle,
             update_available: None,
+            preview_zoom: 1.0,
+            preview_pan_x: 0.0,
+            preview_pan_y: 0.0,
+            preview_markdown_source: false,
             alt_pressed: false,
         };
         ensure_app();
@@ -1308,11 +1316,65 @@ pub fn confirm_cancel() {
 // ── 预览 ──────────────────────────────────────────────────────────────────
 
 pub fn open_preview(id: i64) {
-    update(|rt| rt.preview_id = Some(id));
+    update(|rt| {
+        rt.preview_id = Some(id);
+        rt.preview_zoom = 1.0;
+        rt.preview_pan_x = 0.0;
+        rt.preview_pan_y = 0.0;
+        rt.preview_markdown_source = false;
+    });
 }
 
 pub fn close_preview() {
     update(|rt| rt.preview_id = None);
+}
+
+pub fn preview_zoom_by(delta: f32) {
+    update(|rt| {
+        rt.preview_zoom = (rt.preview_zoom + delta).clamp(0.25, 4.0);
+        if rt.preview_zoom <= 1.0 {
+            // 缩小到原始比例以下时回到中心，避免视口外留白。
+            rt.preview_pan_x = rt.preview_pan_x.clamp(-2000.0, 2000.0);
+        }
+    });
+}
+
+pub fn preview_reset_zoom() {
+    update(|rt| {
+        rt.preview_zoom = 1.0;
+        rt.preview_pan_x = 0.0;
+        rt.preview_pan_y = 0.0;
+    });
+}
+
+pub fn preview_toggle_markdown_source(source: bool) {
+    update(|rt| rt.preview_markdown_source = source);
+}
+
+thread_local! {
+    static PREVIEW_PAN_LAST: RefCell<Option<(f32, f32)>> = const { RefCell::new(None) };
+}
+
+pub fn preview_pan_start(x: f32, y: f32) {
+    PREVIEW_PAN_LAST.with(|last| *last.borrow_mut() = Some((x, y)));
+}
+
+pub fn preview_pan_move(x: f32, y: f32) {
+    let previous = PREVIEW_PAN_LAST.with(|last| *last.borrow());
+    if let Some((px, py)) = previous {
+        let (dx, dy) = (x - px, y - py);
+        PREVIEW_PAN_LAST.with(|last| *last.borrow_mut() = Some((x, y)));
+        if dx.abs() > 0.01 || dy.abs() > 0.01 {
+            update(|rt| {
+                rt.preview_pan_x = (rt.preview_pan_x + dx).clamp(-2000.0, 2000.0);
+                rt.preview_pan_y = (rt.preview_pan_y + dy).clamp(-2000.0, 2000.0);
+            });
+        }
+    }
+}
+
+pub fn preview_pan_end() {
+    PREVIEW_PAN_LAST.with(|last| *last.borrow_mut() = None);
 }
 
 // ── 内联备注与热键录制 ────────────────────────────────────────────────────

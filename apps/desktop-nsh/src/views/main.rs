@@ -743,6 +743,7 @@ fn card_row(at: Position) -> impl IntoElement {
         .relative()
         .w_full()
         .flex_row()
+        .test_id(&format!("card-{id}"))
         .rounded(px(radius::LG * s))
         .bg(bg)
         .border_1()
