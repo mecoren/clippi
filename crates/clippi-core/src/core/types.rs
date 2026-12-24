@@ -557,6 +557,21 @@ impl ClipboardItem {
     /// Single source of truth — card preview, type tag, and edit panel all
     /// use this method to determine how to display or edit content.
     pub fn display_kind(&self) -> DisplayKind {
+        // Only `RichText` needs the parsed payload; every other branch returns
+        // from `meta_type` / `content_type` alone, so skip the JSON parse.
+        if self.content_type == ContentType::RichText {
+            let rich = RichData::from_json(&self.rich_data);
+            self.display_kind_with_rich(&rich)
+        } else {
+            self.display_kind_with_rich(&RichData::default())
+        }
+    }
+
+    /// [`ClipboardItem::display_kind`] with an already-parsed `rich_data`.
+    ///
+    /// Render paths that parse the payload once for several derivations call
+    /// this instead of re-deserializing `rich_data` per helper.
+    pub fn display_kind_with_rich(&self, rich: &RichData) -> DisplayKind {
         // ── meta_type takes priority (explicit subtype from detection) ──
         match self.meta_type.as_str() {
             "markdown" => return DisplayKind::Markdown,
@@ -573,7 +588,6 @@ impl ClipboardItem {
         // ── Fall back to content_type + rich_data inspection ──
         match self.content_type {
             ContentType::RichText => {
-                let rich = RichData::from_json(&self.rich_data);
                 if rich
                     .html
                     .as_deref()
@@ -1132,6 +1146,33 @@ mod tests {
         assert_eq!(item.display_kind(), DisplayKind::Rtf);
         assert_eq!(item.editor_type(), "rtf");
         assert_eq!(ContentType::from_str("rtf"), ContentType::RichText);
+    }
+
+    #[test]
+    fn display_kind_with_rich_matches_parsed_display_kind() {
+        let rich = RichData {
+            html: Some("<b>hi</b>".to_string()),
+            ..Default::default()
+        };
+        let mut item = ClipboardItem::new_text(1, "hi", ContentType::RichText, None, Some(&rich));
+        assert_eq!(item.display_kind(), DisplayKind::Html);
+        assert_eq!(item.display_kind_with_rich(&rich), DisplayKind::Html);
+
+        // An unknown meta_type falls through to content_type inspection and
+        // must still see the parsed payload.
+        item.meta_type = "unknown-subtype".to_string();
+        assert_eq!(item.display_kind(), DisplayKind::Html);
+        assert_eq!(
+            item.display_kind_with_rich(&RichData::from_json(&item.rich_data)),
+            DisplayKind::Html
+        );
+
+        // Explicit subtypes win without touching the payload.
+        item.meta_type = "link".to_string();
+        assert_eq!(
+            item.display_kind_with_rich(&RichData::default()),
+            DisplayKind::Link
+        );
     }
 
     #[test]

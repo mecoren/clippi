@@ -8,6 +8,10 @@
 //! - Bottom info row: tag pills + time label (9px font, 18px pills)
 //! - Dynamic height: 68/96/128px based on content type and card-height-mode
 
+use std::cell::{OnceCell, RefCell};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Mutex;
 
@@ -100,14 +104,48 @@ fn finish_icon_cache_job(key: &str) {
         .retain(|job| job != key);
 }
 
+/// 同屏卡片的标签、时间与尺寸胶囊高度重复，文本整形按
+/// (文本, 字体族, 字号缩放, 内边距) 缓存，避免每帧每张卡片重排一遍。
+const PILL_WIDTH_CACHE_CAPACITY: usize = 512;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct PillWidthKey {
+    text: String,
+    font_family: SharedString,
+    scale: u32,
+    padding: u32,
+}
+
+thread_local! {
+    static PILL_WIDTH_CACHE: RefCell<HashMap<PillWidthKey, f32>> = RefCell::new(HashMap::new());
+}
+
 fn info_pill_width(text: &str, padding_x: f32, window: &Window) -> f32 {
+    let style = window.text_style();
+    let key = PillWidthKey {
+        text: text.to_owned(),
+        font_family: style.font_family.clone(),
+        scale: scale().to_bits(),
+        padding: padding_x.to_bits(),
+    };
+    if let Some(width) = PILL_WIDTH_CACHE.with(|cache| cache.borrow().get(&key).copied()) {
+        return width;
+    }
     let text: SharedString = text.to_owned().into();
     let run = window.text_style().to_run(text.len());
     let line = window
         .text_system()
         .shape_line(text, px(INFO_PILL_FONT_SIZE), &[run], None);
 
-    f32::from(line.width).ceil() + padding_x * 2.0 + INFO_PILL_BORDER_WIDTH * 2.0
+    let width = f32::from(line.width).ceil() + padding_x * 2.0 + INFO_PILL_BORDER_WIDTH * 2.0;
+    PILL_WIDTH_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= PILL_WIDTH_CACHE_CAPACITY {
+            cache.clear();
+        }
+        cache.insert(key, width);
+    });
+    width
 }
 
 fn hotkey_pill_width(hotkey: &str, window: &Window) -> f32 {
@@ -607,7 +645,7 @@ mod rtf_preview_tests {
 }
 
 /// 内容类型对应的产品图标名（见 `ui/assets.rs` 的登记表）。
-fn type_icon(item: &ClipboardItem) -> &'static str {
+fn type_icon(item: &ClipboardItem, kind: DisplayKind, has_qr: bool) -> &'static str {
     // Use meta-type specific icons for email and phone
     if item.meta_type == "email" {
         return "MailIcon";
@@ -615,10 +653,10 @@ fn type_icon(item: &ClipboardItem) -> &'static str {
     if item.meta_type == "phone" {
         return "PhoneIcon";
     }
-    if has_qr_code(item) {
+    if has_qr {
         return "QrCodeIcon";
     }
-    match item.display_kind() {
+    match kind {
         DisplayKind::PlainText => "TextIcon",
         DisplayKind::Html | DisplayKind::Markdown | DisplayKind::Rtf => "RichTextIcon",
         DisplayKind::Image => "ImageIcon",
@@ -633,15 +671,18 @@ fn type_icon(item: &ClipboardItem) -> &'static str {
 }
 
 /// Get a content type display label.
-fn type_label(item: &ClipboardItem) -> String {
-    use clippi_core::core::types::DisplayKind;
-
+fn type_label(
+    item: &ClipboardItem,
+    kind: DisplayKind,
+    has_qr: bool,
+    file_data: Option<&FileData>,
+) -> String {
     // QR code is a special sub-type detected from rich_data, not the main kind
-    if has_qr_code(item) {
+    if has_qr {
         return I18nKey::CardTypeQr.text().into();
     }
 
-    match item.display_kind() {
+    match kind {
         DisplayKind::Html => I18nKey::CardTypeHtml.text().into(),
         DisplayKind::Markdown => I18nKey::CardTypeMd.text().into(),
         DisplayKind::Rtf => I18nKey::CardTypeRtf.text().into(),
@@ -652,7 +693,14 @@ fn type_label(item: &ClipboardItem) -> String {
         DisplayKind::Color => I18nKey::CardTypeColor.text().into(),
         DisplayKind::Secret => I18nKey::CardTypeSecret.text().into(),
         DisplayKind::File => {
-            let fd: FileData = serde_json::from_str(&item.file_data).unwrap_or_default();
+            let parsed;
+            let fd = match file_data {
+                Some(fd) => fd,
+                None => {
+                    parsed = FileData::from_json(&item.file_data);
+                    &parsed
+                }
+            };
             let is_dir = fd.files.first().is_some_and(|f| f.is_dir);
             if fd.files.len() == 1 && is_dir {
                 I18nKey::CardTypeFolder.text().into()
@@ -662,6 +710,115 @@ fn type_label(item: &ClipboardItem) -> String {
         }
         DisplayKind::Image => I18nKey::CardTypeImage.text().into(),
         DisplayKind::PlainText => I18nKey::CardTypeText.text().into(),
+    }
+}
+
+/// Per-item derivations shared by every helper in the card render path.
+///
+/// A card used to re-deserialize `rich_data` (and `file_data`) once per helper
+/// that needed the parsed payload. The facts are built once per content
+/// revision and reused across frames; the rich preview is parsed lazily on the
+/// first card that needs it.
+struct CardFacts {
+    rich: RichData,
+    kind: DisplayKind,
+    has_qr: bool,
+    file_data: Option<FileData>,
+    preview: OnceCell<RichPreview>,
+}
+
+impl CardFacts {
+    fn new(item: &ClipboardItem) -> Self {
+        let rich = RichData::from_json(&item.rich_data);
+        let kind = item.display_kind_with_rich(&rich);
+        let has_qr = item.content_type == ContentType::Image && rich.qr_text.is_some();
+        let file_data = (item.content_type == ContentType::File || item.meta_type == "transfer")
+            .then(|| FileData::from_json(&item.file_data));
+        Self {
+            rich,
+            kind,
+            has_qr,
+            file_data,
+            preview: OnceCell::new(),
+        }
+    }
+}
+
+/// Fingerprint of every field the card derivations read. `updated_at` is left
+/// out on purpose: using an entry bumps it without changing the content.
+fn card_facts_key(item: &ClipboardItem) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    item.id.hash(&mut hasher);
+    item.content_hash.hash(&mut hasher);
+    std::mem::discriminant(&item.content_type).hash(&mut hasher);
+    item.meta_type.hash(&mut hasher);
+    item.full_text.hash(&mut hasher);
+    item.rich_data.hash(&mut hasher);
+    item.file_data.hash(&mut hasher);
+    hasher.finish()
+}
+
+const CARD_FACTS_CACHE_CAPACITY: usize = 64;
+
+thread_local! {
+    static CARD_FACTS_CACHE: RefCell<HashMap<u64, Rc<CardFacts>>> = RefCell::new(HashMap::new());
+}
+
+fn cached_card_facts(item: &ClipboardItem) -> Rc<CardFacts> {
+    let key = card_facts_key(item);
+    if let Some(hit) = CARD_FACTS_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let facts = Rc::new(CardFacts::new(item));
+    CARD_FACTS_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= CARD_FACTS_CACHE_CAPACITY {
+            cache.clear();
+        }
+        cache.insert(key, facts.clone());
+    });
+    facts
+}
+
+#[cfg(test)]
+mod card_facts_tests {
+    use super::cached_card_facts;
+    use clippi_core::core::types::{ClipboardItem, ContentType, DisplayKind, RichData};
+    use std::rc::Rc;
+
+    fn rich_item(id: i64, html: &str) -> ClipboardItem {
+        let rich = RichData {
+            html: Some(html.to_string()),
+            ..Default::default()
+        };
+        ClipboardItem::new_text(id, "fallback", ContentType::RichText, None, Some(&rich))
+    }
+
+    #[test]
+    fn cached_facts_reuse_content_and_refresh_when_content_changes() {
+        let mut item = rich_item(91_001, "<p>alpha</p>");
+        let first = cached_card_facts(&item);
+        assert_eq!(first.kind, DisplayKind::Html);
+
+        // A usage touch bumps updated_at without changing anything the card
+        // derives from the payload, so the cached facts stay valid.
+        item.updated_at += chrono::Duration::seconds(30);
+        let same_content = cached_card_facts(&item);
+        assert!(
+            Rc::ptr_eq(&first, &same_content),
+            "touch-only updates must reuse parsed facts"
+        );
+
+        // Rewritten content must not reuse the old parse.
+        item.rich_data = RichData {
+            html: Some("<p>beta</p>".to_string()),
+            ..Default::default()
+        }
+        .to_json();
+        item.full_text = "beta".to_string();
+        let changed = cached_card_facts(&item);
+        assert!(!Rc::ptr_eq(&first, &changed));
+        assert_eq!(changed.kind, DisplayKind::Html);
     }
 }
 
@@ -677,11 +834,6 @@ fn foreign_path_label() -> String {
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn foreign_path_label() -> String {
     I18nKey::CardCrossPlatform.text().to_string()
-}
-
-fn has_qr_code(item: &ClipboardItem) -> bool {
-    item.content_type == ContentType::Image
-        && RichData::from_json(&item.rich_data).qr_text.is_some()
 }
 
 fn color_from_hex(hex: &str, fallback: Rgba) -> Rgba {
@@ -1083,12 +1235,9 @@ enum RichPreview {
     Plain(String),
 }
 
-fn rich_preview(item: &ClipboardItem) -> RichPreview {
-    use clippi_core::core::types::DisplayKind;
-
-    match item.display_kind() {
+fn build_rich_preview(item: &ClipboardItem, kind: DisplayKind, rich: &RichData) -> RichPreview {
+    match kind {
         DisplayKind::Html => {
-            let rich = RichData::from_json(&item.rich_data);
             let raw_html = rich.html.clone().unwrap_or_else(|| item.full_text.clone());
             // The full entry parses the *raw* document (including `<head>` /
             // `<style>`); normalization is used only for `visible_text` and
@@ -1100,7 +1249,7 @@ fn rich_preview(item: &ClipboardItem) -> RichPreview {
             // body, unparseable markup), try the same item's RTF payload before
             // giving up on the reliable plain-text copy.
             if visible_text.is_empty() {
-                return rtf_fallback_preview(&rich, item);
+                return rtf_fallback_preview(rich, item);
             }
             if let Some(lines) = rich_preview::parse_styled_html_lines_full(&raw_html) {
                 return RichPreview::StyledHtml {
@@ -1113,9 +1262,17 @@ fn rich_preview(item: &ClipboardItem) -> RichPreview {
         DisplayKind::Markdown => {
             RichPreview::Markdown(rich_preview::strip_markdown_links(&item.full_text))
         }
-        DisplayKind::Rtf => rtf_fallback_preview(&RichData::from_json(&item.rich_data), item),
+        DisplayKind::Rtf => rtf_fallback_preview(rich, item),
         _ => RichPreview::Plain(item.full_text.clone()),
     }
+}
+
+/// Uncached preview used by tests; card rendering goes through [`CardFacts`].
+#[cfg(test)]
+fn rich_preview(item: &ClipboardItem) -> RichPreview {
+    let rich = RichData::from_json(&item.rich_data);
+    let kind = item.display_kind_with_rich(&rich);
+    build_rich_preview(item, kind, &rich)
 }
 
 /// Preview for a rich item whose formatted payload carries no renderable HTML:
@@ -1144,11 +1301,15 @@ fn rtf_fallback_preview(rich: &RichData, item: &ClipboardItem) -> RichPreview {
 /// HTML 取可见文本（原始标记对用户不可读）；链接与隐私类型沿用设置里的
 /// 遮罩规则，关掉样式不代表把敏感内容明文铺到卡片上；其余类型直接使用
 /// 条目原文。
-fn plain_preview_text(item: &ClipboardItem, privacy_types: &[String]) -> String {
-    match item.display_kind() {
+fn plain_preview_text(
+    item: &ClipboardItem,
+    kind: DisplayKind,
+    rich: &RichData,
+    privacy_types: &[String],
+) -> String {
+    match kind {
         DisplayKind::Html => {
-            let rich = RichData::from_json(&item.rich_data);
-            let raw_html = rich.html.unwrap_or_else(|| item.full_text.clone());
+            let raw_html = rich.html.clone().unwrap_or_else(|| item.full_text.clone());
             let normalized = rich_preview::normalize_clipboard_html_for_render(&raw_html);
             let visible_text = html_text::visible_text(&normalized);
             if visible_text.is_empty() {
@@ -1185,6 +1346,12 @@ mod plain_preview_tests {
         item
     }
 
+    fn preview_text(item: &ClipboardItem) -> String {
+        let rich = RichData::from_json(&item.rich_data);
+        let kind = item.display_kind_with_rich(&rich);
+        plain_preview_text(item, kind, &rich, &default_privacy_types())
+    }
+
     #[test]
     fn html_items_show_visible_text_without_markup() {
         let rich = RichData {
@@ -1193,7 +1360,7 @@ mod plain_preview_tests {
         };
         let item =
             ClipboardItem::new_text(1, "Hello world", ContentType::RichText, None, Some(&rich));
-        let text = plain_preview_text(&item, &default_privacy_types());
+        let text = preview_text(&item);
         assert!(text.contains("Hello world"), "{text}");
         assert!(!text.contains('<'), "{text}");
     }
@@ -1202,32 +1369,37 @@ mod plain_preview_tests {
     fn plain_text_items_keep_the_raw_text() {
         let raw = "  line one\n\tline two  ";
         let item = make_item(raw, ContentType::PlainText, "");
-        assert_eq!(plain_preview_text(&item, &default_privacy_types()), raw);
+        assert_eq!(preview_text(&item), raw);
     }
 
     #[test]
     fn markdown_items_keep_markup_verbatim() {
         let raw = "# Title\n**bold** and [link](https://example.com)";
         let item = make_item(raw, ContentType::PlainText, "markdown");
-        assert_eq!(plain_preview_text(&item, &default_privacy_types()), raw);
+        assert_eq!(preview_text(&item), raw);
     }
 
     #[test]
     fn sensitive_items_stay_masked() {
         let raw = "password: super-secret-value";
         let item = make_item(raw, ContentType::PlainText, "secret");
-        let text = plain_preview_text(&item, &default_privacy_types());
+        let text = preview_text(&item);
         assert_ne!(text, raw);
         assert!(!text.contains("super-secret-value"), "{text}");
     }
 }
 
-fn card_content_matches_search(item: &ClipboardItem, terms: &[String]) -> bool {
+fn card_content_matches_search(
+    item: &ClipboardItem,
+    kind: DisplayKind,
+    rich: &RichData,
+    terms: &[String],
+) -> bool {
     if terms.is_empty() {
         return false;
     }
 
-    let full_text_matches = if matches!(item.display_kind(), DisplayKind::Html) {
+    let full_text_matches = if matches!(kind, DisplayKind::Html) {
         clippi_core::core::search::contains_match(&html_text::visible_text(&item.full_text), terms)
     } else {
         clippi_core::core::search::contains_match(&item.full_text, terms)
@@ -1236,7 +1408,6 @@ fn card_content_matches_search(item: &ClipboardItem, terms: &[String]) -> bool {
         return true;
     }
 
-    let rich = RichData::from_json(&item.rich_data);
     if let Some(html) = rich.html.as_deref() {
         let html = rich_preview::normalize_clipboard_html_for_render(html);
         if clippi_core::core::search::contains_match(&html_text::visible_text(&html), terms) {
@@ -1664,7 +1835,10 @@ impl RenderOnce for ClipboardCard {
         let full_text = &item.full_text; // borrowed — only cloned in the branches that own it
         let img_w = item.image_width;
         let img_h = item.image_height;
-        let rich_data = RichData::from_json(&item.rich_data);
+        let facts = cached_card_facts(&item);
+        let rich_data = &facts.rich;
+        let kind = facts.kind;
+        let has_qr = facts.has_qr;
         let remote_host = rich_data.remote_host.clone();
         let preview_img_path = if remote_host.is_some() {
             None
@@ -1676,25 +1850,13 @@ impl RenderOnce for ClipboardCard {
         // --- Unified cached item validity ---
         // The card and cleanup share the same item classifier. Path probes are
         // cached so rendering never blocks; an unfinished probe is Unknown and
-        // therefore never receives the stale label.
+        // therefore never receives the stale label. The borrowed entry point
+        // avoids cloning five Strings per card per frame.
         let is_native_path =
             meta_type == "path" && clippi_core::core::types::path_is_native(&item.full_text);
-        let validity_candidate = clippi_core::core::cache_cleanup::StaleItemCandidate {
-            id: item.id,
-            content_hash: item.content_hash,
-            updated_at: item.updated_at,
-            content_type: item.content_type,
-            full_text: item.full_text.clone(),
-            image_path: item.image_path.clone(),
-            file_data: item.file_data.clone(),
-            meta_type: item.meta_type.clone(),
-            is_favorite: item.is_favorite,
-            existence_observed_at: item.existence_observed_at.clone(),
-            sync_pending: image_is_waiting_for_sync(&item),
-            observation: None,
-        };
-        let item_status = clippi_core::core::cache_cleanup::classify_item_status_with(
-            &validity_candidate,
+        let item_status = clippi_core::core::cache_cleanup::classify_item_status_for_item(
+            &item,
+            image_is_waiting_for_sync(&item),
             |path| {
                 clippi_core::services::file_status::cached_path_status(path).unwrap_or(
                     clippi_core::core::types::PathStatus::Unknown {
@@ -1714,11 +1876,8 @@ impl RenderOnce for ClipboardCard {
                 Some(clippi_core::core::types::PathStatus::DefinitelyMissing)
             );
         let tags = item.tags.clone();
-        let transfer_file_data = if content_type == ContentType::File || meta_type == "transfer" {
-            FileData::from_json(&item.file_data)
-        } else {
-            FileData::default()
-        };
+        let empty_file_data = FileData::default();
+        let transfer_file_data = facts.file_data.as_ref().unwrap_or(&empty_file_data);
         let transfer_is_cloud = meta_type == "transfer"
             && transfer_file_data.is_transfer()
             && transfer_file_data
@@ -1744,10 +1903,9 @@ impl RenderOnce for ClipboardCard {
         let source_is_uploaded = content_type == ContentType::File
             && !transfer_file_data.transfer
             && !transfer_file_data.remote_hash.is_empty();
-        let icon = type_icon(&item);
-        let has_qr = has_qr_code(&item);
+        let icon = type_icon(&item, kind, has_qr);
         let show_source = show_source_app && !item.source_app_name.is_empty();
-        let label = type_label(&item);
+        let label = type_label(&item, kind, has_qr, facts.file_data.as_ref());
         let source_icon_path = if show_source {
             source_icon_path(&item)
         } else {
@@ -1857,7 +2015,7 @@ impl RenderOnce for ClipboardCard {
         // --- 顶部信息行图标 ---
         // 优先级与旧版左侧图标列一致：文件用系统文件图标、链接用 favicon，
         // 其余优先来源应用图标；设置关闭时退回类型图标。
-        let icon_kind = item.display_kind();
+        let icon_kind = kind;
         let single_file_icon =
             if content_type == ContentType::File && transfer_file_data.files.len() == 1 {
                 transfer_file_data
@@ -1914,7 +2072,7 @@ impl RenderOnce for ClipboardCard {
 
         let note_matches = !search_terms.is_empty()
             && clippi_core::core::search::contains_match(&note, &search_terms);
-        let content_matches = card_content_matches_search(&item, &search_terms);
+        let content_matches = card_content_matches_search(&item, kind, rich_data, &search_terms);
         let show_note_preview = !(note.is_empty()
             || show_original_on_hover && is_hovered
             || (!search_terms.is_empty() && content_matches && !note_matches));
@@ -2082,7 +2240,7 @@ impl RenderOnce for ClipboardCard {
             // No note, or note present + hovering with show_original → render full content.
             // In auto mode, cards with notes are clamped to 68px by
             // estimate_card_height. The base div clips oversized content.
-            let content_kind = item.display_kind();
+            let content_kind = kind;
             // 纯文本内容预览：内容区不做富文本 / 链接 / 颜色等样式还原，
             // 只显示可读文本。图片、文件、颜色属于类型预览而非文本样式，
             // 保持各自的原样渲染。
@@ -2094,7 +2252,7 @@ impl RenderOnce for ClipboardCard {
             // Link and Path rendering (now sub-types of PlainText via meta_type)
             // must be checked before the catch-all PlainText arm below.
             if plain_preview_active {
-                let text = plain_preview_text(&item, &privacy_types);
+                let text = plain_preview_text(&item, kind, rich_data, &privacy_types);
                 let content_box = div()
                     .flex_1()
                     .w_full()
@@ -2141,11 +2299,10 @@ impl RenderOnce for ClipboardCard {
                     // title separated by a dash.  Otherwise show the raw URL path
                     // (which naturally starts with '/', no separator needed).
                     let (label, subtitle, show_sep) = if show_page_title {
-                        let rd = RichData::from_json(&item.rich_data);
-                        match rd.page_title {
+                        match &rich_data.page_title {
                             Some(title) => (
                                 url_site_name(full_text),
-                                title,
+                                title.clone(),
                                 true, // "Site - Title"
                             ),
                             None => (domain, path, false), // fallback
@@ -2389,19 +2546,22 @@ impl RenderOnce for ClipboardCard {
                         let style = TextViewStyle::default()
                             .paragraph_gap(rems(0.25))
                             .heading_font_size(|_level, base| base);
-                        match rich_preview(&item) {
+                        let preview = facts
+                            .preview
+                            .get_or_init(|| build_rich_preview(&item, kind, &facts.rich));
+                        match preview {
                             RichPreview::Html(html) => {
                                 if search_terms.is_empty() {
                                     content_box.child(
                                         TextView::html(
                                             ("clipboard-card-html", item.content_hash),
-                                            html,
+                                            html.clone(),
                                         )
                                         .style(style)
                                         .selectable(false),
                                     )
                                 } else {
-                                    let visible_text = html_text::visible_text(&html);
+                                    let visible_text = html_text::visible_text(html);
                                     content_box.child(search_highlight::render_highlighted_block(
                                         visible_text,
                                         &search_terms,
@@ -2418,14 +2578,14 @@ impl RenderOnce for ClipboardCard {
                                     content_box.child(
                                         TextView::markdown(
                                             ("clipboard-card-markdown", item.content_hash),
-                                            markdown,
+                                            markdown.clone(),
                                         )
                                         .style(style)
                                         .selectable(false),
                                     )
                                 } else {
                                     content_box.child(search_highlight::render_highlighted_block(
-                                        markdown,
+                                        markdown.clone(),
                                         &search_terms,
                                         text_1,
                                         highlight_bg,
@@ -2444,8 +2604,10 @@ impl RenderOnce for ClipboardCard {
                                         lines, text_1, surface,
                                     ))
                                 } else {
-                                    let lines =
-                                        rich_preview::focus_styled_html_lines(lines, &search_terms);
+                                    let lines = rich_preview::focus_styled_html_lines(
+                                        lines.clone(),
+                                        &search_terms,
+                                    );
                                     let lines = rich_preview::highlight_styled_html_lines(
                                         lines,
                                         &search_terms,
@@ -2454,12 +2616,12 @@ impl RenderOnce for ClipboardCard {
                                     );
                                     if rich_preview::has_highlighted_span(&lines, highlight_bg) {
                                         content_box.child(rich_preview::render_styled_html_lines(
-                                            lines, text_1, surface,
+                                            &lines, text_1, surface,
                                         ))
                                     } else {
                                         content_box.child(
                                             search_highlight::render_highlighted_block(
-                                                visible_text,
+                                                visible_text.clone(),
                                                 &search_terms,
                                                 text_1,
                                                 highlight_bg,
@@ -2476,7 +2638,7 @@ impl RenderOnce for ClipboardCard {
                                     content_box.child(preview.chars().take(300).collect::<String>())
                                 } else {
                                     content_box.child(search_highlight::render_highlighted_block(
-                                        preview,
+                                        preview.clone(),
                                         &search_terms,
                                         text_1,
                                         highlight_bg,
@@ -2489,9 +2651,7 @@ impl RenderOnce for ClipboardCard {
                         }
                     }
                     ContentType::File => {
-                        let file_data: FileData =
-                            serde_json::from_str(&item.file_data).unwrap_or_default();
-                        let files: Vec<FileInfo> = file_data.files;
+                        let files: &[FileInfo] = &transfer_file_data.files;
                         let multi = files.len() > 1;
                         if source_file_missing {
                             let fi = &files[0];
@@ -2648,8 +2808,7 @@ impl RenderOnce for ClipboardCard {
                         size_label_danger = true;
                         Some(I18nKey::CardStaleFile.text().to_string())
                     } else {
-                        let rd = RichData::from_json(&item.rich_data);
-                        rd.drive_label
+                        rich_data.drive_label.clone()
                     }
                 // Link items show the protocol instead of character count.
                 } else if item.meta_type == "link" {

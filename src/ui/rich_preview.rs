@@ -485,7 +485,7 @@ pub fn normalize_clipboard_html_for_render(html: &str) -> String {
 /// `fallback` is the default text color used for spans without an explicit
 /// color.
 pub fn render_styled_html_lines(
-    lines: Vec<Vec<StyledHtmlSpan>>,
+    lines: &[Vec<StyledHtmlSpan>],
     fallback: Rgba,
     background: Rgba,
 ) -> impl IntoElement {
@@ -493,12 +493,12 @@ pub fn render_styled_html_lines(
         .flex()
         .flex_col()
         .gap(px(2.))
-        .children(lines.into_iter().map(|line| {
+        .children(lines.iter().map(|line| {
             div()
                 .flex()
                 .flex_row()
                 .flex_wrap()
-                .children(line.into_iter().map(|span| {
+                .children(line.iter().map(|span| {
                     let mut d = div()
                         .text_size(fs(12.))
                         .font_family(crate::ui::font::PREVIEW_FONT_FAMILY)
@@ -515,7 +515,7 @@ pub fn render_styled_html_lines(
                     if let Some(bg) = span.background_color {
                         d = d.text_bg(bg);
                     }
-                    d.child(span.text)
+                    d.child(span.text.clone())
                 }))
         }))
 }

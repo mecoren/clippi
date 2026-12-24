@@ -5,6 +5,7 @@
 
 use crate::ui::font::fs;
 use chrono::{DateTime, Utc};
+use std::borrow::Borrow;
 use std::time::Instant;
 use std::{
     cell::Cell,
@@ -79,9 +80,10 @@ fn item_is_pending(item: &ClipboardItem) -> bool {
 /// list (self.items = visible filter results + pending image placeholders).
 /// Used by Ctrl/Cmd+A; pending placeholders are excluded, matching the
 /// toggle_index / range_select_to_index selection rules.
-fn collect_selectable_ids(items: &[ClipboardItem]) -> Vec<i64> {
+fn collect_selectable_ids<T: Borrow<ClipboardItem>>(items: &[T]) -> Vec<i64> {
     items
         .iter()
+        .map(|item| item.borrow())
         .filter(|item| !item_is_pending(item))
         .map(|item| item.id)
         .collect()
@@ -91,8 +93,8 @@ fn collect_selectable_ids(items: &[ClipboardItem]) -> Vec<i64> {
 /// reorder rule: created_at ordering keeps positions; favorites-first keyword
 /// searches reorder only inside each group. Items move together with their
 /// cached heights so index-based card sizes stay correct.
-fn reorder_usage_pairs(
-    pairs: &mut [(ClipboardItem, gpui::Size<gpui::Pixels>)],
+fn reorder_usage_pairs<T: Borrow<ClipboardItem>>(
+    pairs: &mut [(T, gpui::Size<gpui::Pixels>)],
     sort_by_created: bool,
     favorites_first: bool,
 ) {
@@ -102,19 +104,19 @@ fn reorder_usage_pairs(
     if favorites_first {
         let split = pairs
             .iter()
-            .position(|(item, _)| !item.is_favorite)
+            .position(|(item, _)| !item.borrow().is_favorite)
             .unwrap_or(pairs.len());
-        pairs[..split].sort_by_key(|(item, _)| std::cmp::Reverse(item.updated_at));
-        pairs[split..].sort_by_key(|(item, _)| std::cmp::Reverse(item.updated_at));
+        pairs[..split].sort_by_key(|(item, _)| std::cmp::Reverse(item.borrow().updated_at));
+        pairs[split..].sort_by_key(|(item, _)| std::cmp::Reverse(item.borrow().updated_at));
     } else {
-        pairs.sort_by_key(|(item, _)| std::cmp::Reverse(item.updated_at));
+        pairs.sort_by_key(|(item, _)| std::cmp::Reverse(item.borrow().updated_at));
     }
 }
 
-fn can_incrementally_sync_usage(
-    local_items: &[ClipboardItem],
+fn can_incrementally_sync_usage<L: Borrow<ClipboardItem>, A: Borrow<ClipboardItem>>(
+    local_items: &[L],
     item_sizes_len: usize,
-    app_items: &[ClipboardItem],
+    app_items: &[A],
     touched: &[i64],
     transfer_filter_active: bool,
     force_full_reload: bool,
@@ -127,9 +129,10 @@ fn can_incrementally_sync_usage(
         return false;
     }
 
-    let local_ids: HashSet<i64> = local_items.iter().map(|item| item.id).collect();
+    let local_ids: HashSet<i64> = local_items.iter().map(|item| item.borrow().id).collect();
     let app_visible_ids: HashSet<i64> = app_items
         .iter()
+        .map(|item| item.borrow())
         .filter(|item| {
             item.content_type != ContentType::File
                 || !FileData::from_json(&item.file_data).is_transfer()
@@ -143,12 +146,14 @@ fn can_incrementally_sync_usage(
         && touched.iter().all(|id| local_ids.contains(id))
 }
 
-fn item_id_at(items: &[ClipboardItem], index: Option<usize>) -> Option<i64> {
-    index.and_then(|index| items.get(index)).map(|item| item.id)
+fn item_id_at<T: Borrow<ClipboardItem>>(items: &[T], index: Option<usize>) -> Option<i64> {
+    index
+        .and_then(|index| items.get(index))
+        .map(|item| item.borrow().id)
 }
 
-fn item_index(items: &[ClipboardItem], id: Option<i64>) -> Option<usize> {
-    id.and_then(|id| items.iter().position(|item| item.id == id))
+fn item_index<T: Borrow<ClipboardItem>>(items: &[T], id: Option<i64>) -> Option<usize> {
+    id.and_then(|id| items.iter().position(|item| item.borrow().id == id))
 }
 
 #[cfg(target_os = "macos")]
@@ -438,7 +443,7 @@ pub enum CardMenu {
 
 /// The clipboard list view entity.
 pub struct ClipboardListView {
-    items: Vec<ClipboardItem>,
+    items: Vec<Rc<ClipboardItem>>,
     pending_images: Vec<PendingImageView>,
     item_sizes: Rc<Vec<Size<Pixels>>>,
     /// Cumulative row tops matching [`Self::item_sizes`] (see [`row_offsets`]).
@@ -577,6 +582,7 @@ impl ClipboardListView {
         window_manager: Entity<crate::ui::window_manager::WindowManager>,
     ) -> Self {
         let card_height_mode = state.read(cx).settings.card_height_mode.clone();
+        let items: Vec<Rc<ClipboardItem>> = items.into_iter().map(Rc::new).collect();
         let item_sizes = Self::compute_sizes(&items, &card_height_mode);
         let row_offsets = Rc::new(row_offsets(&item_sizes));
         let item_sizes = Rc::new(item_sizes);
@@ -970,15 +976,15 @@ impl ClipboardListView {
 
     /// Prepend synthesized, non-persisted pending image placeholders so they
     /// render with the same `ClipboardCard` as real image items.
-    fn combined_with_pending(&self, real_items: Vec<ClipboardItem>) -> Vec<ClipboardItem> {
+    fn combined_with_pending(&self, real_items: Vec<ClipboardItem>) -> Vec<Rc<ClipboardItem>> {
         if self.pending_images.is_empty() {
-            return real_items;
+            return real_items.into_iter().map(Rc::new).collect();
         }
         let mut combined = Vec::with_capacity(self.pending_images.len() + real_items.len());
         for (index, pending) in self.pending_images.iter().enumerate() {
-            combined.push(synthesize_pending_item(pending, index));
+            combined.push(Rc::new(synthesize_pending_item(pending, index)));
         }
-        combined.extend(real_items);
+        combined.extend(real_items.into_iter().map(Rc::new));
         combined
     }
 
@@ -1023,7 +1029,7 @@ impl ClipboardListView {
                 for id in &touched {
                     if let Some(remote) = app.items.iter().find(|item| item.id == *id) {
                         if let Some(local) = self.items.iter_mut().find(|item| item.id == *id) {
-                            local.updated_at = remote.updated_at;
+                            Rc::make_mut(local).updated_at = remote.updated_at;
                         }
                     }
                 }
@@ -1037,7 +1043,7 @@ impl ClipboardListView {
             // Pairwise reorder: move cached card heights together with their
             // items (item payloads are unchanged, so heights stay valid).
             let sizes: Vec<gpui::Size<gpui::Pixels>> = self.item_sizes.as_ref().clone();
-            let mut pairs: Vec<(ClipboardItem, gpui::Size<gpui::Pixels>)> =
+            let mut pairs: Vec<(Rc<ClipboardItem>, gpui::Size<gpui::Pixels>)> =
                 std::mem::take(&mut self.items)
                     .into_iter()
                     .zip(sizes)
@@ -1387,7 +1393,11 @@ impl ClipboardListView {
         }
 
         // Pending placeholders are not selectable until replaced by a real item.
-        if self.items.get(index).is_some_and(item_is_pending) {
+        if self
+            .items
+            .get(index)
+            .is_some_and(|item| item_is_pending(item))
+        {
             return;
         }
 
@@ -2303,7 +2313,10 @@ impl ClipboardListView {
             None,
         )
         .filter(|&index| {
-            !self.items.get(index).is_some_and(item_is_pending)
+            !self
+                .items
+                .get(index)
+                .is_some_and(|item| item_is_pending(item))
                 && self.selected_count <= 1
                 && !self.has_any_panel_or_editing()
         });
@@ -2616,7 +2629,12 @@ impl ClipboardListView {
         {
             return;
         }
-        let Some(item) = self.items.iter().find(|item| item.id == item_id).cloned() else {
+        let Some(item) = self
+            .items
+            .iter()
+            .find(|item| item.id == item_id)
+            .map(|item| item.as_ref().clone())
+        else {
             return;
         };
         self.context_menu_visible = true;
@@ -2739,6 +2757,7 @@ impl ClipboardListView {
                         .items
                         .iter()
                         .filter(|item| self.selected_ids.contains(&item.id))
+                        .map(|item| item.as_ref())
                         .collect();
                     let selected_len = selected_items.len();
                     let tagged_count = selected_items
@@ -3490,7 +3509,7 @@ impl ClipboardListView {
         }
     }
 
-    fn compute_sizes(items: &[ClipboardItem], mode: &str) -> Vec<Size<Pixels>> {
+    fn compute_sizes<T: Borrow<ClipboardItem>>(items: &[T], mode: &str) -> Vec<Size<Pixels>> {
         let heights = resolve_row_heights(&mut HashMap::new(), items, mode);
         sizes_from_heights(&heights)
     }
@@ -3518,13 +3537,14 @@ impl ClipboardListView {
 /// Split out of the view so the reuse rule can be tested without a gpui
 /// context. `estimate_card_height` is the expensive part: it parses the row's
 /// `rich_data` (and `file_data`).
-fn resolve_row_heights(
+fn resolve_row_heights<T: Borrow<ClipboardItem>>(
     cache: &mut HashMap<i64, (DateTime<Utc>, f32)>,
-    items: &[ClipboardItem],
+    items: &[T],
     mode: &str,
 ) -> Vec<f32> {
     let mut heights = Vec::with_capacity(items.len());
     for item in items {
+        let item = item.borrow();
         let height = match cache.get(&item.id) {
             Some((stamp, height)) if *stamp == item.updated_at => *height,
             _ => {
@@ -4115,8 +4135,9 @@ impl Render for ClipboardListView {
                                         let list_view = list_entity.clone();
                                         let focus_handle = this.focus_handle.clone();
                                         let item_clone = item.clone();
-                                        let source_is_uploading = item_clone.content_type
-                                            == ContentType::File
+                                        let source_is_uploading = !pending_transfer_uploads
+                                            .is_empty()
+                                            && item_clone.content_type == ContentType::File
                                             && FileData::from_json(&item_clone.file_data)
                                                 .files
                                                 .iter()
@@ -4278,7 +4299,7 @@ impl Render for ClipboardListView {
                                                                 this.context_menu_y =
                                                                     f32::from(ev.position.y);
                                                                 this.context_menu_item =
-                                                                    Some(item.clone());
+                                                                    Some(item.as_ref().clone());
                                                                 this.context_menu_is_batch =
                                                                     is_batch;
                                                                 this.context_menu_card_menu = None;
@@ -4289,7 +4310,7 @@ impl Render for ClipboardListView {
                                                 )
                                                 .child({
                                                     let card = ClipboardCard::new(
-                                                        Rc::new(item_clone),
+                                                        item_clone,
                                                         selected,
                                                         i,
                                                     )
@@ -5046,7 +5067,7 @@ mod tests {
 
     #[test]
     fn select_all_empty_list_returns_empty_without_side_effect() {
-        assert!(collect_selectable_ids(&[]).is_empty());
+        assert!(collect_selectable_ids::<ClipboardItem>(&[]).is_empty());
     }
 
     #[test]

@@ -793,12 +793,12 @@ fn item_status_from_path(status: PathStatus) -> ItemStatus {
 /// any Present → Present; otherwise any Unknown/Protected → first blocking
 /// status; only all DefinitelyMissing → DefinitelyMissing.
 fn aggregate_path_statuses_with(
-    paths: &[String],
+    paths: &[impl AsRef<str>],
     probe: &mut impl FnMut(&str) -> PathStatus,
 ) -> ItemStatus {
     let mut blocking: Option<ItemStatus> = None;
     for path in paths {
-        match probe(path) {
+        match probe(path.as_ref()) {
             PathStatus::Present { .. } => return ItemStatus::Present,
             PathStatus::DefinitelyMissing => {}
             PathStatus::Unknown { reason } => {
@@ -812,51 +812,58 @@ fn aggregate_path_statuses_with(
     blocking.unwrap_or(ItemStatus::DefinitelyMissing)
 }
 
-/// Classify a whole candidate item. This is the single classifier used by the
-/// stale scan, the final in-transaction re-check and (in later phases) the UI.
-pub fn classify_item_status_with(
-    candidate: &StaleItemCandidate,
-    mut probe: impl FnMut(&str) -> PathStatus,
+/// Borrowed view shared by the candidate-based and item-based entry points.
+struct StatusFields<'a> {
+    content_type: crate::core::types::ContentType,
+    full_text: &'a str,
+    image_path: &'a str,
+    file_data: &'a str,
+    meta_type: &'a str,
+    existence_observed_at: &'a str,
+    sync_pending: bool,
+}
+
+fn classify_status_fields(
+    fields: &StatusFields<'_>,
+    probe: &mut impl FnMut(&str) -> PathStatus,
 ) -> ItemStatus {
     use crate::core::types::{ContentType, FileData};
-
-    // Favorite is deletion policy, not item validity. A favorite may still be
-    // shown as stale, while cleanup independently preserves it.
-    let _ = candidate.is_favorite;
-    // Legacy observation rows are intentionally irrelevant to validity.
-    let _ = &candidate.observation;
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         // Linux platform support is still a stub (design §10.3): keep
         // auto-deletion disabled until mount / device-identity checks exist.
-        let _ = candidate;
+        let _ = (fields, probe);
         return ItemStatus::Protected {
             reason: PathStatusReason::UnknownPlatform,
         };
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    match candidate.content_type {
+    match fields.content_type {
         ContentType::File => {
-            let file_data = FileData::from_json(&candidate.file_data);
+            let file_data = FileData::from_json(fields.file_data);
             if file_data.is_transfer() {
                 return ItemStatus::Protected {
                     reason: PathStatusReason::TransferItem,
                 };
             }
-            let paths: Vec<String> = file_data.files.into_iter().map(|file| file.path).collect();
+            let paths: Vec<&str> = file_data
+                .files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect();
             if paths.is_empty() {
                 return ItemStatus::Unknown {
                     reason: PathStatusReason::InvalidMetadata,
                 };
             }
-            let status = aggregate_path_statuses_with(&paths, &mut probe);
+            let status = aggregate_path_statuses_with(&paths, probe);
             // Provenance only gates a genuinely missing result. Remote,
             // offline and otherwise protected paths retain their precise
             // classification instead of being mislabeled as stale/unknown.
             if matches!(status, ItemStatus::DefinitelyMissing)
-                && candidate.existence_observed_at.is_empty()
+                && fields.existence_observed_at.is_empty()
             {
                 ItemStatus::Protected {
                     reason: PathStatusReason::OriginUnknown,
@@ -866,31 +873,31 @@ pub fn classify_item_status_with(
             }
         }
         ContentType::Image => {
-            if candidate.image_path.is_empty() {
+            if fields.image_path.is_empty() {
                 return ItemStatus::Unknown {
                     reason: PathStatusReason::InvalidMetadata,
                 };
             }
-            if Path::new(&candidate.image_path).starts_with(crate::core::paths::images_dir()) {
+            if Path::new(fields.image_path).starts_with(crate::core::paths::images_dir()) {
                 // Managed image: Clippi wrote the cache file itself, so no
                 // capture-time evidence gate applies.
-                if candidate.sync_pending {
+                if fields.sync_pending {
                     // Sync-owned image: the blob may still be downloaded by a
                     // later sync pass. A present file means the download has
                     // completed; anything else stays protected.
-                    return match probe(&candidate.image_path) {
+                    return match probe(fields.image_path) {
                         PathStatus::Present { .. } => ItemStatus::Present,
                         _ => ItemStatus::Protected {
                             reason: PathStatusReason::PendingSync,
                         },
                     };
                 }
-                item_status_from_path(probe(&candidate.image_path))
+                item_status_from_path(probe(fields.image_path))
             } else {
                 // External image path (e.g. screenshot tool temp file).
-                let status = item_status_from_path(probe(&candidate.image_path));
+                let status = item_status_from_path(probe(fields.image_path));
                 if matches!(status, ItemStatus::DefinitelyMissing)
-                    && candidate.existence_observed_at.is_empty()
+                    && fields.existence_observed_at.is_empty()
                 {
                     ItemStatus::Protected {
                         reason: PathStatusReason::OriginUnknown,
@@ -901,10 +908,10 @@ pub fn classify_item_status_with(
             }
         }
         _ => {
-            if candidate.meta_type == "path" && !candidate.full_text.is_empty() {
-                let status = item_status_from_path(probe(&candidate.full_text));
+            if fields.meta_type == "path" && !fields.full_text.is_empty() {
+                let status = item_status_from_path(probe(fields.full_text));
                 if matches!(status, ItemStatus::DefinitelyMissing)
-                    && candidate.existence_observed_at.is_empty()
+                    && fields.existence_observed_at.is_empty()
                 {
                     ItemStatus::Protected {
                         reason: PathStatusReason::NeverObservedExisting,
@@ -919,6 +926,51 @@ pub fn classify_item_status_with(
             }
         }
     }
+}
+
+/// Classify a whole candidate item. This is the single classifier used by the
+/// stale scan, the final in-transaction re-check and (in later phases) the UI.
+pub fn classify_item_status_with(
+    candidate: &StaleItemCandidate,
+    mut probe: impl FnMut(&str) -> PathStatus,
+) -> ItemStatus {
+    // Favorite is deletion policy, not item validity. A favorite may still be
+    // shown as stale, while cleanup independently preserves it.
+    let _ = candidate.is_favorite;
+    // Legacy observation rows are intentionally irrelevant to validity.
+    let _ = &candidate.observation;
+
+    let fields = StatusFields {
+        content_type: candidate.content_type,
+        full_text: &candidate.full_text,
+        image_path: &candidate.image_path,
+        file_data: &candidate.file_data,
+        meta_type: &candidate.meta_type,
+        existence_observed_at: &candidate.existence_observed_at,
+        sync_pending: candidate.sync_pending,
+    };
+    classify_status_fields(&fields, &mut probe)
+}
+
+/// [`classify_item_status_with`] for a live [`ClipboardItem`]: borrows the
+/// item's fields instead of cloning five `String`s for every render.
+///
+/// [`ClipboardItem`]: crate::core::types::ClipboardItem
+pub fn classify_item_status_for_item(
+    item: &crate::core::types::ClipboardItem,
+    sync_pending: bool,
+    mut probe: impl FnMut(&str) -> PathStatus,
+) -> ItemStatus {
+    let fields = StatusFields {
+        content_type: item.content_type,
+        full_text: &item.full_text,
+        image_path: &item.image_path,
+        file_data: &item.file_data,
+        meta_type: &item.meta_type,
+        existence_observed_at: &item.existence_observed_at,
+        sync_pending,
+    };
+    classify_status_fields(&fields, &mut probe)
 }
 
 /// Classify an item using the authoritative filesystem probe. This validity
@@ -1217,6 +1269,22 @@ mod tests {
         );
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn borrowed_item_classifier_matches_the_candidate_classifier() {
+        let missing = std::path::PathBuf::from("clippi-test-missing-file.txt");
+        let candidate = file_candidate(std::slice::from_ref(&missing));
+        let probe = |_: &str| PathStatus::DefinitelyMissing;
+        let candidate_status = classify_item_status_with(&candidate, probe);
+
+        let mut item = ClipboardItem::new_text(1, "", ContentType::File, None, None);
+        item.file_data = candidate.file_data.clone();
+        item.existence_observed_at = candidate.existence_observed_at.clone();
+        let item_status = classify_item_status_for_item(&item, candidate.sync_pending, probe);
+
+        assert_eq!(item_status, candidate_status);
+        assert_eq!(item_status, ItemStatus::DefinitelyMissing);
     }
 
     #[test]

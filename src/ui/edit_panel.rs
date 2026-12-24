@@ -1022,7 +1022,7 @@ fn render_rich_preview(
         if let Some(lines) = rich_preview::parse_styled_html_lines_full(text) {
             return div()
                 .child(rich_preview::render_styled_html_lines(
-                    lines,
+                    &lines,
                     fallback_color,
                     background,
                 ))

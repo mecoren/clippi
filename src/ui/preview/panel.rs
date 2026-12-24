@@ -316,7 +316,7 @@ impl PreviewPanelView {
                         .size_full()
                         .overflow_hidden()
                         .child(rich_preview::render_styled_html_lines(
-                            lines.clone(),
+                            lines,
                             p.ink.into(),
                             p.flyout.into(),
                         ))
