@@ -677,6 +677,7 @@ define_i18n! {
 
     // ─── Hotkey registration ───
     HotkeyErrNoKey:         ("未指定按键", "No key specified"),
+    HotkeyListenerUnavailable: ("无法访问全局热键监听", "Global hotkey listener unavailable"),
     HotkeyProtectedSingleKey: ("该键不能作为单键快捷键使用，请搭配修饰键", "This key cannot be used as a single-key hotkey, use a modifier key"),
     HotkeyFallbackToast:    ("{0} 已被占用，已自动切换为 {1}", "{0} is in use, switched to {1}"),
 

@@ -128,6 +128,18 @@ fn bind_keys() {
         }
     });
     on_key("enter", |_| {
+        if store::read(|rt| rt.settings_hotkey_record.is_some()) {
+            if store::read(|rt| {
+                rt.settings_hotkey_record
+                    .as_ref()
+                    .is_some_and(|record| record.pending_single.is_some())
+            }) {
+                store::confirm_settings_pending_single();
+            } else {
+                store::cancel_settings_hotkey_record();
+            }
+            return;
+        }
         if store::read(|rt| rt.hotkey_record.is_some()) {
             if store::read(|rt| {
                 rt.hotkey_record
@@ -215,10 +227,13 @@ fn bind_keys() {
             }
             store::Route::Transfer => store::close_transfer(),
             store::Route::Settings => {
+                let has_recording = store::read(|rt| rt.settings_hotkey_record.is_some());
                 let has_font_picker = store::read(|rt| rt.font_picker_open);
                 let has_privacy = store::read(|rt| rt.privacy_dialog_open);
                 let has_blacklist = store::read(|rt| rt.app_list_dialog.is_some());
-                if has_font_picker {
+                if has_recording {
+                    store::cancel_settings_hotkey_record();
+                } else if has_font_picker {
                     store::close_font_picker();
                 } else if has_privacy {
                     store::close_privacy_dialog();

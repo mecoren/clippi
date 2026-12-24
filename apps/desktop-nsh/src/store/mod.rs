@@ -150,6 +150,20 @@ pub struct HotkeyRecordState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsHotkeyTarget {
+    Main,
+    Quick,
+    PastePlain,
+    Latest(usize),
+}
+
+#[derive(Clone)]
+pub struct SettingsHotkeyRecord {
+    pub target: SettingsHotkeyTarget,
+    pub pending_single: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TagPickState {
     None,
     All,
@@ -214,6 +228,7 @@ pub struct Runtime {
     pub show_only_favorites: bool,
     pub note_edit: Option<NoteEditState>,
     pub hotkey_record: Option<HotkeyRecordState>,
+    pub settings_hotkey_record: Option<SettingsHotkeyRecord>,
     pub tag_picker: Option<TagPickerState>,
     pub tag_panel_open: bool,
     pub tag_edit: Option<TagEditState>,
@@ -245,6 +260,7 @@ impl Default for Runtime {
             show_only_favorites: false,
             note_edit: None,
             hotkey_record: None,
+            settings_hotkey_record: None,
             tag_picker: None,
             tag_panel_open: false,
             tag_edit: None,
@@ -1234,6 +1250,7 @@ pub fn start_hotkey_recording(id: i64) {
             format,
             pending_single: None,
         });
+        rt.settings_hotkey_record = None;
         rt.note_edit = None;
         rt.tag_picker = None;
     });
@@ -1289,6 +1306,130 @@ pub fn remove_item_hotkey(id: i64) {
 pub fn show_warning_toast(message: &str) {
     app_update(|app| app.show_warning_toast(message));
     notify();
+}
+
+pub fn start_settings_hotkey_record(target: SettingsHotkeyTarget) {
+    if !crate::runtime::start_settings_hotkey_recording(target) {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::HotkeyListenerUnavailable.text());
+        return;
+    }
+    update(|rt| {
+        rt.settings_hotkey_record = Some(SettingsHotkeyRecord {
+            target,
+            pending_single: None,
+        });
+        rt.hotkey_record = None;
+    });
+}
+
+pub fn cancel_settings_hotkey_record() {
+    crate::runtime::cancel_settings_hotkey_record();
+    update(|rt| rt.settings_hotkey_record = None);
+}
+
+pub fn clear_settings_hotkey_record() {
+    update(|rt| rt.settings_hotkey_record = None);
+}
+
+pub fn set_settings_hotkey_pending(candidate: Option<String>) {
+    update(|rt| {
+        if let Some(record) = rt.settings_hotkey_record.as_mut() {
+            record.pending_single = candidate;
+        }
+    });
+}
+
+pub fn confirm_settings_pending_single() {
+    crate::runtime::confirm_settings_pending_single_hotkey();
+}
+
+pub fn finish_settings_hotkey_record(hotkey: String) {
+    let Some(target) = read(|rt| {
+        rt.settings_hotkey_record
+            .as_ref()
+            .map(|record| record.target)
+    }) else {
+        return;
+    };
+    match target {
+        SettingsHotkeyTarget::Main => save_settings(|settings| settings.hotkey = hotkey),
+        SettingsHotkeyTarget::Quick => save_settings(|settings| {
+            settings.quick_hotkey = hotkey;
+            settings.quick_hotkey_enabled = true;
+        }),
+        SettingsHotkeyTarget::PastePlain => {
+            save_settings(|settings| settings.paste_plain_hotkey = hotkey)
+        }
+        SettingsHotkeyTarget::Latest(slot) => save_settings(|settings| {
+            if let Some(entry) = settings.latest_hotkeys.get_mut(slot) {
+                entry.hotkey = hotkey;
+            }
+        }),
+    }
+    update(|rt| rt.settings_hotkey_record = None);
+}
+
+pub fn clear_latest_hotkey(slot: usize) {
+    crate::runtime::unregister_latest_hotkey(slot);
+    save_settings(|settings| {
+        if let Some(entry) = settings.latest_hotkeys.get_mut(slot) {
+            entry.hotkey.clear();
+        }
+    });
+    update(|rt| {
+        if rt
+            .settings_hotkey_record
+            .as_ref()
+            .is_some_and(|record| record.target == SettingsHotkeyTarget::Latest(slot))
+        {
+            rt.settings_hotkey_record = None;
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+pub fn toggle_admin_mode() {
+    use clippi_core::core::i18n_keys::I18nKey;
+    use clippi_core::core::settings::{
+        AutoStartChange, admin_paste_mode, set_admin_paste_mode, set_auto_start,
+    };
+    let enable = !admin_paste_mode();
+    if let Err(error) = set_admin_paste_mode(enable) {
+        log::error!("Failed to change administrator paste mode: {error}");
+        show_warning_toast(I18nKey::ToastAdminPasteModeFailed.text());
+        return;
+    }
+    let auto_start = with_settings(|settings| settings.auto_start);
+    let outcome = set_auto_start(auto_start);
+    if !enable
+        && matches!(
+            &outcome,
+            Ok(AutoStartChange::KeptElevatedTask)
+                | Ok(AutoStartChange::LeftoverElevatedTask)
+                | Err(_)
+        )
+        && let Err(error) = set_admin_paste_mode(true)
+    {
+        log::error!("Failed to restore administrator mode after auto-start error: {error}");
+    }
+    match outcome {
+        Ok(AutoStartChange::Applied) => {
+            show_toast_info(I18nKey::ToastAdminPasteModeChanged.text());
+        }
+        Ok(AutoStartChange::AppliedWithoutElevation) => {
+            show_warning_toast(I18nKey::ToastAdminPasteNeedsElevatedRestart.text());
+        }
+        Ok(AutoStartChange::KeptElevatedTask) => {
+            show_warning_toast(I18nKey::ToastAutoStartKeptElevatedTask.text());
+        }
+        Ok(AutoStartChange::LeftoverElevatedTask) => {
+            show_warning_toast(I18nKey::ToastAutoStartLeftoverTask.text());
+        }
+        Err(error) => {
+            log::error!("Failed to update auto-start after admin mode change: {error}");
+            show_warning_toast(I18nKey::ToastAutoStartFailed.text());
+        }
+    }
 }
 
 pub fn show_toast_info(message: &str) {

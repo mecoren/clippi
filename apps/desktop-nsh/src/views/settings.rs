@@ -4,9 +4,10 @@ use clippi_core::core::changelog;
 use clippi_core::core::i18n_keys::I18nKey;
 use nsh_core::prelude::*;
 
-use crate::store::{self, BlacklistKind};
+use crate::store::{self, BlacklistKind, SettingsHotkeyTarget};
 use crate::theme::{Palette, radius, space};
 use crate::ui;
+use clippi_core::platform::hotkey::hotkey_display;
 
 const TABS: [(usize, I18nKey); 6] = [
     (0, I18nKey::TabGeneral),
@@ -166,13 +167,13 @@ fn toggle_row(
     )
 }
 
-fn group(p: Palette, s: f32, title: &str, rows: Vec<AnyElement>) -> impl IntoElement {
+fn group(p: Palette, s: f32, title: impl Into<String>, rows: Vec<AnyElement>) -> impl IntoElement {
     view()
         .flex()
         .flex_col()
         .gap(px(space::SM * s))
         .child(
-            text(title.to_owned())
+            text(title.into())
                 .text_size(px(11.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink_3),
@@ -226,6 +227,29 @@ fn general_tab(p: Palette, s: f32) -> impl IntoElement {
                     move || store::set_auto_start_enabled(!auto_start),
                 )
                 .into_element(),
+                {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let admin = clippi_core::core::settings::admin_paste_mode();
+                        toggle_row(
+                            p,
+                            s,
+                            I18nKey::SettingAdminPasteMode.text(),
+                            Some(if admin {
+                                I18nKey::DescAdminPasteModeOn.text()
+                            } else {
+                                I18nKey::DescAdminPasteModeOff.text()
+                            }),
+                            admin,
+                            store::toggle_admin_mode,
+                        )
+                        .into_element()
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        view().into_element()
+                    }
+                },
             ],
         ))
         .child(group(
@@ -818,8 +842,15 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                     p,
                     s,
                     I18nKey::HotkeyTabTitle.text(),
-                    None,
-                    keycap(p, s, &main),
+                    Some(I18nKey::HotkeyPressToRecord.text()),
+                    hotkey_recording_control(
+                        p,
+                        s,
+                        &main,
+                        SettingsHotkeyTarget::Main,
+                        I18nKey::HotkeyPressToRecord,
+                        "hotkey-record-main",
+                    ),
                 )
                 .into_element(),
                 toggle_row(
@@ -856,8 +887,15 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                     p,
                     s,
                     I18nKey::QuickHotkeyLabel.text(),
-                    None,
-                    keycap(p, s, &quick),
+                    Some(I18nKey::HotkeyPressToRecord.text()),
+                    hotkey_recording_control(
+                        p,
+                        s,
+                        &quick,
+                        SettingsHotkeyTarget::Quick,
+                        I18nKey::HotkeyPressToRecord,
+                        "hotkey-record-quick",
+                    ),
                 )
                 .into_element(),
                 row(
@@ -865,7 +903,14 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                     s,
                     I18nKey::HotkeyPastePlainLabel.text(),
                     Some(I18nKey::HotkeyPastePlainDesc.text()),
-                    keycap(p, s, &plain),
+                    hotkey_recording_control(
+                        p,
+                        s,
+                        &plain,
+                        SettingsHotkeyTarget::PastePlain,
+                        I18nKey::HotkeyPressToRecord,
+                        "hotkey-record-plain",
+                    ),
                 )
                 .into_element(),
             ],
@@ -947,6 +992,152 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                 .into_element(),
             ],
         ))
+        .child(latest_hotkeys_group(p, s))
+}
+
+fn hotkey_recording_control(
+    p: Palette,
+    s: f32,
+    value: &str,
+    target: SettingsHotkeyTarget,
+    prompt_key: I18nKey,
+    record_id: &str,
+) -> impl IntoElement {
+    let recording = store::read(|rt| {
+        rt.settings_hotkey_record
+            .clone()
+            .filter(|record| record.target == target)
+    });
+    let mut row = view().flex_row().items_center().gap(px(6.0 * s));
+    match recording {
+        Some(record) => {
+            let pending = record.pending_single.clone();
+            let prompt = if let Some(candidate) = &pending {
+                format!("{} · {candidate}", I18nKey::HotkeySingleAwaiting.text())
+            } else {
+                prompt_key.text().to_owned()
+            };
+            row = row
+                .child(
+                    text(prompt)
+                        .text_size(px(11.0 * s))
+                        .text_color(p.warn)
+                        .number_of_lines(1),
+                )
+                .when(pending.is_some(), |row| {
+                    row.child(ui::chip(
+                        p,
+                        s,
+                        I18nKey::HotkeyConfirmSingle.text().to_owned(),
+                        true,
+                        store::confirm_settings_pending_single,
+                    ))
+                })
+                .child(ui::chip(
+                    p,
+                    s,
+                    I18nKey::BtnCancel.text().to_owned(),
+                    false,
+                    store::cancel_settings_hotkey_record,
+                ));
+        }
+        None => {
+            row = row.child(keycap(p, s, value)).child(ui::chip_with_id(
+                p,
+                s,
+                record_id,
+                I18nKey::HotkeyRecordingIdle.text().to_owned(),
+                false,
+                move || store::start_settings_hotkey_record(target),
+            ));
+        }
+    }
+    row
+}
+
+fn latest_hotkeys_group(p: Palette, s: f32) -> impl IntoElement {
+    let latest = store::with_settings(|settings| settings.latest_hotkeys.clone());
+    let configured = latest
+        .iter()
+        .filter(|entry| !entry.hotkey.is_empty())
+        .count();
+    let title = format!(
+        "{} · {}",
+        I18nKey::LatestHotkeysTitle.text(),
+        I18nKey::LatestHotkeysConfigured.fmt(&[&configured.to_string()])
+    );
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (slot, entry) in latest.iter().enumerate() {
+        let target = SettingsHotkeyTarget::Latest(slot);
+        let recording = store::read(|rt| {
+            rt.settings_hotkey_record
+                .clone()
+                .filter(|record| record.target == target)
+        });
+        let mut control = view().flex_row().items_center().gap(px(6.0 * s));
+        match recording {
+            Some(record) => {
+                let pending = record.pending_single.clone();
+                let prompt = if let Some(candidate) = &pending {
+                    format!("{} · {candidate}", I18nKey::HotkeySingleAwaiting.text())
+                } else {
+                    I18nKey::LatestHotkeyRecording.text().to_owned()
+                };
+                control = control
+                    .child(
+                        text(prompt)
+                            .text_size(px(11.0 * s))
+                            .text_color(p.warn)
+                            .number_of_lines(1),
+                    )
+                    .when(pending.is_some(), |row| {
+                        row.child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::HotkeyConfirmSingle.text().to_owned(),
+                            true,
+                            store::confirm_settings_pending_single,
+                        ))
+                    })
+                    .child(ui::chip(
+                        p,
+                        s,
+                        I18nKey::BtnCancel.text().to_owned(),
+                        false,
+                        store::cancel_settings_hotkey_record,
+                    ));
+            }
+            None => {
+                let display = if entry.hotkey.is_empty() {
+                    I18nKey::LatestHotkeyClickRecord.text().to_owned()
+                } else {
+                    hotkey_display(&entry.hotkey)
+                };
+                control = control.child(ui::chip_with_id(
+                    p,
+                    s,
+                    &format!("latest-hotkey-record-{slot}"),
+                    display,
+                    !entry.hotkey.is_empty(),
+                    move || store::start_settings_hotkey_record(SettingsHotkeyTarget::Latest(slot)),
+                ));
+                if !entry.hotkey.is_empty() {
+                    control = control.child(
+                        text("✕")
+                            .text_size(px(11.0 * s))
+                            .text_color(p.ink_3)
+                            .px(px(5.0 * s))
+                            .py(px(2.0 * s))
+                            .rounded(px(radius::SM * s))
+                            .test_id(&format!("latest-hotkey-clear-{slot}"))
+                            .on_press(move || store::clear_latest_hotkey(slot)),
+                    );
+                }
+            }
+        }
+        rows.push(row(p, s, &format!("{}", slot + 1), None, control.into_element()).into_element());
+    }
+    group(p, s, title, rows)
 }
 
 fn keycap(p: Palette, s: f32, value: &str) -> impl IntoElement {

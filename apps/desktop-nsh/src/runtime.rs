@@ -13,7 +13,7 @@ use clippi_core::services::transfer_station::GpuiTransferService;
 use nsh_core::desktop::{WindowAttributes, WindowFrame, WindowMode};
 use nsh_core::element::desktop::{WindowRef, quit};
 
-use crate::store;
+use crate::store::{self, SettingsHotkeyTarget};
 use crate::window_position::{self, WorkArea};
 use nsh_core::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -464,16 +464,57 @@ pub fn start_item_hotkey_recording() -> bool {
     started
 }
 
+pub fn start_settings_hotkey_recording(target: SettingsHotkeyTarget) -> bool {
+    let started = SERVICES.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(services) = guard.as_mut() else {
+            return false;
+        };
+        let Some(hk) = services.hotkey.as_mut() else {
+            return false;
+        };
+        match target {
+            SettingsHotkeyTarget::Latest(_) => hk.start_custom_recording(),
+            _ => {
+                hk.unregister();
+                hk.start_recording();
+            }
+        }
+        true
+    });
+    if started {
+        schedule_recording_poll();
+    }
+    started
+}
+
+fn recording_active() -> bool {
+    store::read(|rt| rt.hotkey_record.is_some() || rt.settings_hotkey_record.is_some())
+}
+
 fn schedule_recording_poll() {
     set_timeout(Duration::from_millis(60), || {
-        if store::read(|rt| rt.hotkey_record.is_none()) {
+        if !recording_active() {
             return;
         }
         poll_hotkey_recording();
-        if store::read(|rt| rt.hotkey_record.is_some()) {
+        if recording_active() {
             schedule_recording_poll();
         }
     });
+}
+
+fn clear_any_hotkey_recording() {
+    store::clear_hotkey_recording();
+    store::clear_settings_hotkey_record();
+}
+
+fn set_any_hotkey_pending(candidate: Option<String>) {
+    if store::read(|rt| rt.settings_hotkey_record.is_some()) {
+        store::set_settings_hotkey_pending(candidate);
+    } else {
+        store::set_hotkey_pending_single(candidate);
+    }
 }
 
 fn poll_hotkey_recording() {
@@ -488,53 +529,138 @@ fn poll_hotkey_recording() {
         while let Some(press) = hk.poll_recording_pressed() {
             match press {
                 HotkeyRecordingPress::AwaitingSingle(candidate) => {
-                    store::set_hotkey_pending_single(Some(candidate));
+                    set_any_hotkey_pending(Some(candidate));
                 }
                 #[cfg(target_os = "windows")]
                 HotkeyRecordingPress::AwaitingDouble(_) => {
-                    store::set_hotkey_pending_single(None);
+                    set_any_hotkey_pending(None);
                     store::show_warning_toast(I18nKey::HotkeyModifierAwaiting.text());
                 }
                 #[cfg(target_os = "windows")]
                 HotkeyRecordingPress::PendingCleared => {
-                    store::set_hotkey_pending_single(None);
+                    set_any_hotkey_pending(None);
                 }
                 HotkeyRecordingPress::Rejected => {
-                    store::set_hotkey_pending_single(None);
+                    set_any_hotkey_pending(None);
                     store::show_warning_toast(I18nKey::HotkeyProtectedSingleKey.text());
                 }
                 HotkeyRecordingPress::Cancel => {
                     hk.finish_recording();
                     hk.register();
-                    store::clear_hotkey_recording();
+                    clear_any_hotkey_recording();
                     break;
                 }
                 HotkeyRecordingPress::Hotkey(new_hotkey) => {
-                    let Some(record) = store::read(|rt| rt.hotkey_record.clone()) else {
+                    let item_record = store::read(|rt| rt.hotkey_record.clone());
+                    let settings_record = store::read(|rt| rt.settings_hotkey_record.clone());
+                    if let Some(record) = item_record {
+                        hk.finish_recording();
+                        if new_hotkey.is_empty() {
+                            hk.register();
+                            clear_any_hotkey_recording();
+                        } else {
+                            match hk.register_item_hotkey(record.id, &new_hotkey) {
+                                Ok(()) => {
+                                    hk.register();
+                                    store::finish_hotkey_recording(
+                                        record.id,
+                                        Some(new_hotkey),
+                                        record.format,
+                                    );
+                                }
+                                Err(error) => {
+                                    hk.register();
+                                    store::show_warning_toast(&error);
+                                    clear_any_hotkey_recording();
+                                }
+                            }
+                        }
+                    } else if let Some(record) = settings_record {
+                        match record.target {
+                            SettingsHotkeyTarget::Main => {
+                                #[cfg(target_os = "windows")]
+                                if new_hotkey.eq_ignore_ascii_case("Win+V")
+                                    && !store::with_settings(|settings| {
+                                        settings.replace_system_win_v
+                                    })
+                                {
+                                    hk.finish_recording();
+                                    hk.register();
+                                    store::show_warning_toast(I18nKey::WinVGuideToTakeover.text());
+                                    clear_any_hotkey_recording();
+                                    break;
+                                }
+                                if new_hotkey.is_empty() {
+                                    hk.finish_recording();
+                                    hk.register();
+                                    clear_any_hotkey_recording();
+                                } else {
+                                    let result = hk.update_hotkey(&new_hotkey);
+                                    hk.finish_recording();
+                                    hk.register();
+                                    match result {
+                                        Ok(()) => store::finish_settings_hotkey_record(new_hotkey),
+                                        Err(error) => {
+                                            store::show_warning_toast(&error);
+                                            clear_any_hotkey_recording();
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsHotkeyTarget::Quick => {
+                                hk.finish_recording();
+                                hk.register();
+                                if new_hotkey.is_empty() {
+                                    clear_any_hotkey_recording();
+                                } else {
+                                    match hk.update_quick_hotkey(&new_hotkey) {
+                                        Ok(()) => store::finish_settings_hotkey_record(new_hotkey),
+                                        Err(error) => {
+                                            store::show_warning_toast(&error);
+                                            clear_any_hotkey_recording();
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsHotkeyTarget::PastePlain => {
+                                hk.finish_recording();
+                                hk.register();
+                                if new_hotkey.is_empty() {
+                                    clear_any_hotkey_recording();
+                                } else {
+                                    match hk.update_paste_plain_hotkey(&new_hotkey) {
+                                        Ok(()) => store::finish_settings_hotkey_record(new_hotkey),
+                                        Err(error) => {
+                                            store::show_warning_toast(&error);
+                                            clear_any_hotkey_recording();
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsHotkeyTarget::Latest(slot) => {
+                                hk.finish_recording();
+                                if new_hotkey.is_empty() {
+                                    hk.register();
+                                    clear_any_hotkey_recording();
+                                } else {
+                                    match hk.register_latest_hotkey(slot, &new_hotkey) {
+                                        Ok(()) => {
+                                            hk.register();
+                                            store::finish_settings_hotkey_record(new_hotkey);
+                                        }
+                                        Err(error) => {
+                                            hk.register();
+                                            store::show_warning_toast(&error);
+                                            clear_any_hotkey_recording();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                         hk.finish_recording();
                         hk.register();
                         break;
-                    };
-                    hk.finish_recording();
-                    if new_hotkey.is_empty() {
-                        hk.register();
-                        store::clear_hotkey_recording();
-                    } else {
-                        match hk.register_item_hotkey(record.id, &new_hotkey) {
-                            Ok(()) => {
-                                hk.register();
-                                store::finish_hotkey_recording(
-                                    record.id,
-                                    Some(new_hotkey),
-                                    record.format,
-                                );
-                            }
-                            Err(error) => {
-                                hk.register();
-                                store::show_warning_toast(&error);
-                                store::clear_hotkey_recording();
-                            }
-                        }
                     }
                     break;
                 }
@@ -557,6 +683,10 @@ pub fn confirm_pending_single_hotkey() -> bool {
     confirmed
 }
 
+pub fn confirm_settings_pending_single_hotkey() -> bool {
+    confirm_pending_single_hotkey()
+}
+
 pub fn cancel_item_hotkey_recording() {
     SERVICES.with(|cell| {
         let mut guard = cell.borrow_mut();
@@ -566,6 +696,19 @@ pub fn cancel_item_hotkey_recording() {
         if let Some(hk) = services.hotkey.as_mut() {
             hk.finish_recording();
             hk.register();
+        }
+    });
+}
+
+pub fn cancel_settings_hotkey_record() {
+    cancel_item_hotkey_recording();
+}
+
+pub fn unregister_latest_hotkey(slot: usize) {
+    SERVICES.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(hk) = guard.as_mut().and_then(|services| services.hotkey.as_mut()) {
+            hk.unregister_latest_hotkey(slot);
         }
     });
 }

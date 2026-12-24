@@ -197,6 +197,9 @@ fn settings_general_shows_window_and_startup_controls() {
     ] {
         assert!(app.screen().shows(text), "missing settings text: {text}");
     }
+    if cfg!(target_os = "windows") {
+        assert!(app.screen().shows("管理员模式"));
+    }
     app.press("快捷键").unwrap();
     app.wait_for("全局快捷键").unwrap();
     assert!(app.screen().shows("快速粘贴窗口"));
@@ -247,6 +250,27 @@ fn settings_dialogs_open_and_close() {
         .unwrap();
     app.press_key("escape").unwrap();
     app.wait_for("＋ 新建条目").unwrap();
+}
+
+#[test]
+fn settings_hotkey_recording_controls_render() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("快捷键").unwrap();
+    app.wait_for("全局快捷键").unwrap();
+    let texts = app.screen().texts();
+    assert!(texts.iter().any(|text| text.contains("最近十项快捷键")));
+    assert_eq!(
+        texts.iter().filter(|text| **text == "点击开始录制").count(),
+        3
+    );
+    assert_eq!(texts.iter().filter(|text| **text == "点击录制").count(), 10);
+    app.press("id:hotkey-record-main").unwrap();
+    app.wait_for("无法访问全局热键监听").unwrap();
+    app.press("id:latest-hotkey-record-0").unwrap();
+    app.wait_for("无法访问全局热键监听").unwrap();
 }
 
 #[test]
