@@ -360,6 +360,12 @@ pub struct Runtime {
     pub quick_search_armed: bool,
     pub quick_alt_index: usize,
     pub quick_pending_delete: Option<i64>,
+    pub hover_preview_id: Option<i64>,
+    pub hover_preview_pending: Option<i64>,
+    pub hover_preview_token: u64,
+    pub hover_preview_anchor_x: f32,
+    pub hover_preview_anchor_y: f32,
+    pub hover_preview_hold: bool,
 }
 
 impl Default for Runtime {
@@ -417,6 +423,12 @@ impl Default for Runtime {
             quick_search_armed: false,
             quick_alt_index: 0,
             quick_pending_delete: None,
+            hover_preview_id: None,
+            hover_preview_pending: None,
+            hover_preview_token: 0,
+            hover_preview_anchor_x: 0.0,
+            hover_preview_anchor_y: 0.0,
+            hover_preview_hold: false,
         };
         ensure_app();
         runtime.load_error = LOAD_ERROR.with(|error| error.borrow().clone());
@@ -786,6 +798,10 @@ pub fn set_route(route: Route) {
         rt.route = route;
         rt.preview_id = None;
         rt.preview_window_id = None;
+        rt.hover_preview_id = None;
+        rt.hover_preview_pending = None;
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        rt.hover_preview_hold = false;
         rt.confirm = None;
         rt.tag_picker = None;
         rt.note_edit = None;
@@ -820,6 +836,10 @@ pub fn open_settings(tab: usize) {
         rt.settings_tab = tab;
         rt.preview_id = None;
         rt.preview_window_id = None;
+        rt.hover_preview_id = None;
+        rt.hover_preview_pending = None;
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        rt.hover_preview_hold = false;
         rt.tag_picker = None;
         rt.note_edit = None;
         rt.hotkey_record = None;
@@ -1514,7 +1534,112 @@ pub fn open_preview(id: i64) {
         rt.preview_pan_x = 0.0;
         rt.preview_pan_y = 0.0;
         rt.preview_markdown_source = false;
+        rt.hover_preview_id = None;
+        rt.hover_preview_pending = None;
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
     });
+}
+
+/// 悬停卡片延迟计时开始；返回 (token, delay_ms)，由视图用 set_timeout 到期提交。
+pub fn hover_preview_enter(item_id: i64, x: f32, y: f32) -> Option<(u64, u64)> {
+    if !with_settings(|settings| settings.preview_hover_enabled) {
+        return None;
+    }
+    let delay = with_settings(|settings| settings.preview_hover_delay_normalized()) as u64;
+    let blocked = read(|rt| {
+        rt.route != Route::Main
+            || rt.preview_id.is_some()
+            || rt.preview_window_id.is_some()
+            || rt.confirm.is_some()
+            || rt.tag_picker.is_some()
+            || rt.note_edit.is_some()
+            || rt.hotkey_record.is_some()
+            || rt.tag_panel_open
+            || rt.type_config_open
+    });
+    if blocked {
+        return None;
+    }
+    let token = update(|rt| {
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        rt.hover_preview_pending = Some(item_id);
+        rt.hover_preview_anchor_x = x;
+        rt.hover_preview_anchor_y = y;
+        rt.hover_preview_hold = false;
+        if rt.hover_preview_id != Some(item_id) {
+            rt.hover_preview_id = None;
+        }
+        rt.hover_preview_token
+    });
+    Some((token, delay))
+}
+
+pub fn hover_preview_commit(token: u64) {
+    update(|rt| {
+        let modal = rt.preview_id.is_some()
+            || rt.preview_window_id.is_some()
+            || rt.confirm.is_some()
+            || rt.tag_picker.is_some()
+            || rt.note_edit.is_some()
+            || rt.hotkey_record.is_some()
+            || rt.tag_panel_open
+            || rt.type_config_open
+            || rt.route != Route::Main;
+        if rt.hover_preview_token == token
+            && !modal
+            && let Some(id) = rt.hover_preview_pending
+        {
+            rt.hover_preview_id = Some(id);
+        }
+    });
+}
+
+/// 指针离开卡片：取消待显示计时；若该卡片预览已显示，返回 (token, item_id) 供宽限隐藏。
+pub fn hover_preview_leave(item_id: i64) -> Option<(u64, i64)> {
+    update(|rt| {
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        if rt.hover_preview_pending == Some(item_id) {
+            rt.hover_preview_pending = None;
+        }
+        rt.hover_preview_hold = false;
+        (rt.hover_preview_id == Some(item_id)).then_some((rt.hover_preview_token, item_id))
+    })
+}
+
+pub fn hover_preview_maybe_hide(token: u64, item_id: i64) {
+    update(|rt| {
+        if rt.hover_preview_token == token
+            && !rt.hover_preview_hold
+            && rt.hover_preview_id == Some(item_id)
+        {
+            rt.hover_preview_id = None;
+        }
+    });
+}
+
+pub fn hover_preview_hold(hold: bool) {
+    update(|rt| {
+        rt.hover_preview_hold = hold;
+        if hold {
+            rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        } else {
+            rt.hover_preview_id = None;
+        }
+    });
+}
+
+pub fn hover_preview_clear() {
+    update(|rt| {
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        rt.hover_preview_pending = None;
+        rt.hover_preview_id = None;
+        rt.hover_preview_hold = false;
+    });
+}
+
+pub fn hover_preview_expand(id: i64) {
+    hover_preview_clear();
+    open_preview_window(id);
 }
 
 pub fn close_preview() {
@@ -1526,6 +1651,9 @@ pub fn open_preview_window(id: i64) {
     update(|rt| {
         rt.preview_id = None;
         rt.preview_window_id = Some(id);
+        rt.hover_preview_id = None;
+        rt.hover_preview_pending = None;
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
     });
     if !crate::runtime::open_preview_window() {
         update(|rt| {
@@ -2619,6 +2747,10 @@ pub fn release_hidden_resources() {
     update(|rt| {
         rt.preview_id = None;
         rt.preview_window_id = None;
+        rt.hover_preview_id = None;
+        rt.hover_preview_pending = None;
+        rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
+        rt.hover_preview_hold = false;
         rt.quick_open = false;
         rt.quick_search_armed = false;
         rt.tag_picker = None;

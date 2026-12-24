@@ -2,6 +2,7 @@ pub mod backend_editor;
 pub mod dialogs;
 pub mod edit;
 pub mod emoji;
+pub mod hover_preview;
 pub mod main;
 pub mod preview;
 pub mod quick;

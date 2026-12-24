@@ -760,8 +760,24 @@ fn card_row(at: Position) -> impl IntoElement {
         .border_color(if selected { p.accent } else { p.stroke })
         .overflow_hidden()
         .hover(move |style| style.bg(if selected { p.selected } else { p.hover }))
-        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
-        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .on_mouse_enter(move |event: &MouseEvent| {
+            hovered.set(true);
+            if let Some((token, delay)) =
+                store::hover_preview_enter(id, event.page_position.x.0, event.page_position.y.0)
+            {
+                set_timeout(std::time::Duration::from_millis(delay), move || {
+                    store::hover_preview_commit(token)
+                });
+            }
+        })
+        .on_mouse_leave(move |_: &MouseEvent| {
+            hovered.set(false);
+            if let Some((token, item_id)) = store::hover_preview_leave(id) {
+                set_timeout(std::time::Duration::from_millis(180), move || {
+                    store::hover_preview_maybe_hide(token, item_id)
+                });
+            }
+        })
         .on_context_menu(move |event: &ContextMenuEvent| {
             let selected_ids = store::read(|rt| rt.selected.clone());
             if selected_ids.len() > 1 && selected_ids.contains(&id) {
@@ -1490,6 +1506,7 @@ pub fn overlays_root() -> Vec<AnyElement> {
     if let Some((message, warning)) = toast {
         out.push(toast_view(p, s, message, warning).into_element());
     }
+    out.push(crate::views::hover_preview::overlay(p, s));
     if let Some(id) = preview_id {
         out.push(crate::views::preview::overlay(p, s, id));
     }
