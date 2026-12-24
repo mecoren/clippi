@@ -45,6 +45,17 @@ pub fn App() -> impl IntoElement {
             .flex_col()
             .bg(move || store::current_palette().air)
             .text_color(move || store::current_palette().ink)
+            .font_family(move || {
+                let _ = store::read(|rt| rt.rev);
+                let family = store::with_settings(|settings| settings.font_family.clone());
+                if family.is_empty()
+                    || !clippi_core::platform::system_font::family_is_registered(&family)
+                {
+                    SharedString::from("system-ui")
+                } else {
+                    SharedString::from(format!("\"{}\", system-ui", family.replace('"', "")))
+                }
+            })
             .child(dynamic(views::main::top_bar))
             .child(
                 view()
@@ -203,7 +214,21 @@ fn bind_keys() {
                 }
             }
             store::Route::Transfer => store::close_transfer(),
-            store::Route::Settings | store::Route::Emoji => store::set_route(store::Route::Main),
+            store::Route::Settings => {
+                let has_font_picker = store::read(|rt| rt.font_picker_open);
+                let has_privacy = store::read(|rt| rt.privacy_dialog_open);
+                let has_blacklist = store::read(|rt| rt.app_list_dialog.is_some());
+                if has_font_picker {
+                    store::close_font_picker();
+                } else if has_privacy {
+                    store::close_privacy_dialog();
+                } else if has_blacklist {
+                    store::close_blacklist_dialog();
+                } else {
+                    store::set_route(store::Route::Main);
+                }
+            }
+            store::Route::Emoji => store::set_route(store::Route::Main),
         },
     );
     on_key("delete", |_| {

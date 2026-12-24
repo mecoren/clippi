@@ -1,3 +1,4 @@
+pub mod dialogs;
 pub mod edit;
 pub mod emoji;
 pub mod main;

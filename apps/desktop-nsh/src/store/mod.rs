@@ -22,6 +22,18 @@ thread_local! {
     static SEARCH_REF: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
     static EDIT_FIND: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
     static MENU_OPENED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
+    static FONT_FAMILIES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// 系统字体族列表（首次枚举后缓存）。
+pub fn font_families() -> Vec<String> {
+    FONT_FAMILIES.with(|cache| {
+        if cache.borrow().is_none() {
+            let families = clippi_core::platform::system_font::system_font_families();
+            *cache.borrow_mut() = Some(families);
+        }
+        cache.borrow().clone().unwrap_or_default()
+    })
 }
 
 /// 原生弹出菜单打开时标记，失焦自动隐藏在此期间不触发。
@@ -176,6 +188,12 @@ pub struct ItemContext {
     pub transfer_enabled: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BlacklistKind {
+    Clipboard,
+    Hotkey,
+}
+
 /// 可以克隆的纯 UI 状态（`Signal::update` 要求 `Clone`）。
 #[derive(Clone)]
 pub struct Runtime {
@@ -201,6 +219,9 @@ pub struct Runtime {
     pub tag_edit: Option<TagEditState>,
     pub type_config_open: bool,
     pub editor_find_open: bool,
+    pub privacy_dialog_open: bool,
+    pub app_list_dialog: Option<BlacklistKind>,
+    pub font_picker_open: bool,
     pub alt_pressed: bool,
 }
 
@@ -229,6 +250,9 @@ impl Default for Runtime {
             tag_edit: None,
             type_config_open: false,
             editor_find_open: false,
+            privacy_dialog_open: false,
+            app_list_dialog: None,
+            font_picker_open: false,
             alt_pressed: false,
         };
         ensure_app();
@@ -489,6 +513,9 @@ pub fn set_route(route: Route) {
         rt.tag_panel_open = false;
         rt.tag_edit = None;
         rt.type_config_open = false;
+        rt.privacy_dialog_open = false;
+        rt.app_list_dialog = None;
+        rt.font_picker_open = false;
     });
     sync_route(route);
 }
@@ -504,6 +531,9 @@ pub fn open_settings(tab: usize) {
         rt.tag_panel_open = false;
         rt.tag_edit = None;
         rt.type_config_open = false;
+        rt.privacy_dialog_open = false;
+        rt.app_list_dialog = None;
+        rt.font_picker_open = false;
     });
     sync_route(Route::Settings);
 }
@@ -1840,6 +1870,135 @@ pub fn set_theme(mode: &str) {
 
 pub fn set_font_scale(scale: f32) {
     save_settings(|settings| settings.font_size_scale = Some(scale.clamp(0.85, 1.5)));
+}
+
+pub fn set_settings_tab(tab: usize) {
+    update(|rt| {
+        rt.settings_tab = tab;
+        rt.privacy_dialog_open = false;
+        rt.app_list_dialog = None;
+        rt.font_picker_open = false;
+    });
+}
+
+pub fn toggle_privacy_dialog() {
+    update(|rt| {
+        rt.privacy_dialog_open = !rt.privacy_dialog_open;
+        rt.app_list_dialog = None;
+        rt.font_picker_open = false;
+    });
+}
+
+pub fn close_privacy_dialog() {
+    update(|rt| rt.privacy_dialog_open = false);
+}
+
+pub fn privacy_type_count() -> usize {
+    with_settings(|settings| {
+        ["secret", "phone", "email", "link"]
+            .into_iter()
+            .filter(|kind| {
+                settings
+                    .privacy_protection_types
+                    .iter()
+                    .any(|value| value == kind)
+            })
+            .count()
+    })
+}
+
+pub fn privacy_type_enabled(kind: &str) -> bool {
+    with_settings(|settings| {
+        settings
+            .privacy_protection_types
+            .iter()
+            .any(|value| value == kind)
+    })
+}
+
+pub fn toggle_privacy_type(kind: &'static str) {
+    app_update(|app| app.toggle_privacy_protection_type(kind));
+    update(|rt| rt.sync_selection());
+}
+
+pub fn toggle_blacklist_dialog(kind: BlacklistKind) {
+    update(|rt| {
+        rt.app_list_dialog = if rt.app_list_dialog == Some(kind) {
+            None
+        } else {
+            Some(kind)
+        };
+        rt.privacy_dialog_open = false;
+        rt.font_picker_open = false;
+    });
+}
+
+pub fn close_blacklist_dialog() {
+    update(|rt| rt.app_list_dialog = None);
+}
+
+pub fn foreground_app_name() -> String {
+    clippi_core::platform::focus::get_foreground_app_info()
+        .map(|info| info.app_name)
+        .unwrap_or_default()
+}
+
+pub fn add_current_app_to_blacklist(kind: BlacklistKind) {
+    let Some(app_name) = clippi_core::platform::focus::get_foreground_app_info()
+        .map(|info| info.app_name)
+        .filter(|name| !name.is_empty())
+    else {
+        return;
+    };
+    let already = with_settings(|settings| {
+        let list = match kind {
+            BlacklistKind::Clipboard => &settings.clipboard_app_blacklist,
+            BlacklistKind::Hotkey => &settings.hotkey_blacklist,
+        };
+        clippi_core::core::settings::is_app_in_list(list, &app_name)
+    });
+    if already {
+        show_toast_info(clippi_core::core::i18n_keys::I18nKey::BottomBarAlreadyInList.text());
+        return;
+    }
+    save_settings(|settings| {
+        let list = match kind {
+            BlacklistKind::Clipboard => &mut settings.clipboard_app_blacklist,
+            BlacklistKind::Hotkey => &mut settings.hotkey_blacklist,
+        };
+        list.push(app_name.clone());
+    });
+    crate::runtime::apply_blacklists();
+}
+
+pub fn remove_app_from_blacklist(kind: BlacklistKind, app_name: &str) {
+    save_settings(|settings| {
+        let list = match kind {
+            BlacklistKind::Clipboard => &mut settings.clipboard_app_blacklist,
+            BlacklistKind::Hotkey => &mut settings.hotkey_blacklist,
+        };
+        list.retain(|item| {
+            !clippi_core::core::settings::is_app_in_list(std::slice::from_ref(item), app_name)
+        });
+    });
+    crate::runtime::apply_blacklists();
+}
+
+pub fn toggle_font_picker() {
+    update(|rt| {
+        rt.font_picker_open = !rt.font_picker_open;
+        rt.privacy_dialog_open = false;
+        rt.app_list_dialog = None;
+    });
+}
+
+pub fn close_font_picker() {
+    update(|rt| rt.font_picker_open = false);
+}
+
+pub fn set_font_family(family: &str) {
+    save_settings(|settings| settings.font_family = family.to_owned());
+    update(|rt| rt.font_picker_open = false);
 }
 
 pub fn clear_toast() {

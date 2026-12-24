@@ -280,6 +280,7 @@ define_i18n! {
     FontFamilySystem:    ("系统默认", "System"),
     FontFamilyPicker:    ("选择字体", "Choose a font"),
     FontFamilySample:    ("中文字体 Aa", "Font sample Aa"),
+    FontPickerSearch:    ("搜索字体", "Search fonts"),
 
     // ─── Position options ───
     PosCenter:          ("居中", "Center"),

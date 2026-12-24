@@ -1479,6 +1479,9 @@ pub fn overlays_root() -> Vec<AnyElement> {
     if store::read(|rt| rt.tag_picker.is_some()) {
         out.push(crate::views::tag_picker::overlay(p, s));
     }
+    out.push(crate::views::dialogs::privacy_overlay(p, s));
+    out.push(crate::views::dialogs::blacklist_overlay(p, s));
+    out.push(crate::views::dialogs::font_picker_overlay(p, s));
     if let Some(confirm) = confirm {
         out.push(confirm_dialog(p, s, confirm).into_element());
     }

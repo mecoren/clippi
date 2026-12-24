@@ -113,6 +113,76 @@ pub fn retain_registered(names: Vec<String>) -> Vec<String> {
     }
 }
 
+/// Installed font family names, sorted, without vertical (`@`) faces.
+#[cfg(target_os = "windows")]
+pub fn system_font_families() -> Vec<String> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, TEXTMETRICW,
+    };
+
+    struct Collector {
+        names: Vec<String>,
+        seen: std::collections::HashSet<String>,
+    }
+
+    unsafe extern "system" fn callback(
+        logfont: *const LOGFONTW,
+        _metric: *const TEXTMETRICW,
+        _font_type: u32,
+        lparam: isize,
+    ) -> i32 {
+        if logfont.is_null() || lparam == 0 {
+            return 1;
+        }
+        // SAFETY: `lparam` is the `Collector` pointer passed to
+        // `EnumFontFamiliesExW` below and outlives the enumeration.
+        let collector = unsafe { &mut *(lparam as *mut Collector) };
+        // SAFETY: `logfont` is a valid pointer provided by GDI.
+        let wide = unsafe { &(*logfont).lfFaceName };
+        let len = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+        let name = String::from_utf16_lossy(&wide[..len]);
+        if !name.is_empty()
+            && !name.starts_with('@')
+            && !name.starts_with('.')
+            && collector.seen.insert(name.clone())
+        {
+            collector.names.push(name);
+        }
+        1
+    }
+
+    // SAFETY: plain GDI calls; the callback only touches the stack-allocated
+    // collector and stops after one pass per face.
+    unsafe {
+        let dc = GetDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return Vec::new();
+        }
+        let mut logfont: LOGFONTW = std::mem::zeroed();
+        logfont.lfCharSet = DEFAULT_CHARSET;
+        let mut collector = Collector {
+            names: Vec::new(),
+            seen: std::collections::HashSet::new(),
+        };
+        EnumFontFamiliesExW(
+            dc,
+            &logfont,
+            Some(callback),
+            &mut collector as *mut Collector as isize,
+            0,
+        );
+        ReleaseDC(std::ptr::null_mut(), dc);
+        collector.names.sort_by_key(|name| name.to_lowercase());
+        collector.names
+    }
+}
+
+/// Non-Windows fallback: no portable enumeration yet.
+#[cfg(not(target_os = "windows"))]
+pub fn system_font_families() -> Vec<String> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,5 +220,16 @@ mod tests {
         let kept = retain_registered(names);
         assert!(kept.contains(&"Segoe UI".to_string()), "{kept:?}");
         assert_eq!(kept.len(), 1, "{kept:?}");
+    }
+
+    #[test]
+    fn system_font_families_include_shipped_ui_font() {
+        let families = system_font_families();
+        assert!(
+            families.iter().any(|name| name == "Segoe UI"),
+            "Segoe UI missing from {} fonts",
+            families.len()
+        );
+        assert!(families.iter().all(|name| !name.starts_with('@')));
     }
 }

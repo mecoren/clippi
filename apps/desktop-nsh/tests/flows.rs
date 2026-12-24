@@ -204,6 +204,52 @@ fn settings_general_shows_window_and_startup_controls() {
 }
 
 #[test]
+fn settings_dialogs_open_and_close() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("id:font-picker-open").unwrap();
+    app.wait_for("id:font-picker").unwrap();
+    assert!(app.screen().shows("系统默认"));
+    app.type_text("id:font-picker-search", "Segoe").unwrap();
+    app.wait_for("Segoe UI").unwrap();
+    app.press("Segoe UI").unwrap();
+    app.wait_for_gone("id:font-picker", std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(app.screen().shows("Segoe UI"));
+    app.press("id:font-picker-open").unwrap();
+    app.wait_for("id:font-picker").unwrap();
+    app.press("id:font-option-system").unwrap();
+    app.wait_for_gone("id:font-picker", std::time::Duration::from_secs(3))
+        .unwrap();
+
+    app.press("剪贴板").unwrap();
+    app.wait_for("隐私保护类型").unwrap();
+    app.press("id:privacy-types-open").unwrap();
+    app.wait_for("id:privacy-dialog").unwrap();
+    app.press("id:privacy-type-email").unwrap();
+    app.press("id:privacy-close").unwrap();
+    app.wait_for_gone("id:privacy-dialog", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.press("id:clipboard-blacklist-open").unwrap();
+    app.wait_for("id:blacklist-dialog").unwrap();
+    app.press("id:blacklist-close").unwrap();
+    app.wait_for_gone("id:blacklist-dialog", std::time::Duration::from_secs(3))
+        .unwrap();
+
+    app.press("快捷键").unwrap();
+    app.wait_for("快捷键黑名单").unwrap();
+    app.press("id:hotkey-blacklist-open").unwrap();
+    app.wait_for("id:blacklist-dialog").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:blacklist-dialog", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("＋ 新建条目").unwrap();
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();

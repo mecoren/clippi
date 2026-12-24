@@ -4,7 +4,7 @@ use clippi_core::core::changelog;
 use clippi_core::core::i18n_keys::I18nKey;
 use nsh_core::prelude::*;
 
-use crate::store;
+use crate::store::{self, BlacklistKind};
 use crate::theme::{Palette, radius, space};
 use crate::ui;
 
@@ -72,7 +72,7 @@ pub fn screen() -> impl IntoElement {
                 .py(px(space::SM * s))
                 .children(TABS.into_iter().map(|(index, label)| {
                     ui::chip(p, s, label.text().to_owned(), tab == index, move || {
-                        store::update(|rt| rt.settings_tab = index);
+                        store::set_settings_tab(index);
                     })
                     .into_element()
                 })),
@@ -207,6 +207,7 @@ fn general_tab(p: Palette, s: f32) -> impl IntoElement {
     let auto_start = store::with_settings(|settings| settings.auto_start);
     let hide_taskbar = store::with_settings(|settings| settings.hide_taskbar_icon);
     let block_sys = store::with_settings(|settings| settings.block_system_window_behaviors);
+    let font_family = store::with_settings(|settings| settings.font_family.clone());
     view()
         .flex()
         .flex_col()
@@ -321,6 +322,25 @@ fn general_tab(p: Palette, s: f32) -> impl IntoElement {
                                 });
                             },
                         )),
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingFontFamily.text(),
+                    Some(I18nKey::DescFontFamily.text()),
+                    ui::chip_with_id(
+                        p,
+                        s,
+                        "font-picker-open",
+                        if font_family.is_empty() {
+                            I18nKey::FontFamilySystem.text().to_owned()
+                        } else {
+                            font_family.clone()
+                        },
+                        !font_family.is_empty(),
+                        store::toggle_font_picker,
+                    ),
                 )
                 .into_element(),
             ],
@@ -543,6 +563,9 @@ fn clipboard_tab(p: Palette, s: f32) -> impl IntoElement {
     let sort_created = store::with_settings(|settings| settings.sort_by_created);
     let fav_first = store::with_settings(|settings| settings.search_favorites_first);
     let show_original = store::with_settings(|settings| settings.show_original_on_hover);
+    let privacy_count = store::privacy_type_count();
+    let clipboard_blacklist_count =
+        store::with_settings(|settings| settings.clipboard_app_blacklist.len());
     view()
         .flex()
         .flex_col()
@@ -726,10 +749,50 @@ fn clipboard_tab(p: Palette, s: f32) -> impl IntoElement {
                 .into_element(),
             ],
         ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupFiltering.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::PrivacyTypes.text(),
+                    Some(&I18nKey::PrivacyTypesDesc.fmt(&[&privacy_count.to_string()])),
+                    ui::chip_with_id(
+                        p,
+                        s,
+                        "privacy-types-open",
+                        privacy_count.to_string(),
+                        store::read(|rt| rt.privacy_dialog_open),
+                        store::toggle_privacy_dialog,
+                    ),
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::ClipboardAppBlacklistTitle.text(),
+                    Some(
+                        &I18nKey::ClipboardAppBlacklistCount
+                            .fmt(&[&clipboard_blacklist_count.to_string()]),
+                    ),
+                    ui::chip_with_id(
+                        p,
+                        s,
+                        "clipboard-blacklist-open",
+                        clipboard_blacklist_count.to_string(),
+                        store::read(|rt| rt.app_list_dialog == Some(BlacklistKind::Clipboard)),
+                        || store::toggle_blacklist_dialog(BlacklistKind::Clipboard),
+                    ),
+                )
+                .into_element(),
+            ],
+        ))
 }
 
 fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
-    let (main, quick, plain, quick_enabled, quick_sync, win_v, win_v_quick) =
+    let (main, quick, plain, quick_enabled, quick_sync, win_v, win_v_quick, hotkey_blacklist_count) =
         store::with_settings(|settings| {
             (
                 settings.hotkey.clone(),
@@ -739,6 +802,7 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                 settings.quick_window_sync_filters,
                 settings.replace_system_win_v,
                 settings.win_v_opens_quick_window,
+                settings.hotkey_blacklist.len(),
             )
         });
     view()
@@ -854,6 +918,31 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                                 });
                             },
                         )),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupHotkeyLists.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::HotkeyBlacklist.text(),
+                    Some(
+                        &I18nKey::ClipboardAppBlacklistCount
+                            .fmt(&[&hotkey_blacklist_count.to_string()]),
+                    ),
+                    ui::chip_with_id(
+                        p,
+                        s,
+                        "hotkey-blacklist-open",
+                        hotkey_blacklist_count.to_string(),
+                        store::read(|rt| rt.app_list_dialog == Some(BlacklistKind::Hotkey)),
+                        || store::toggle_blacklist_dialog(BlacklistKind::Hotkey),
+                    ),
                 )
                 .into_element(),
             ],

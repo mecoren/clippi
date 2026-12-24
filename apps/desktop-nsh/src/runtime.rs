@@ -179,6 +179,7 @@ struct Services {
     last_system: (bool, Option<(u8, u8, u8)>),
     toast_since: Option<std::time::Instant>,
     applied: AppliedHotkeys,
+    hotkey_registered: bool,
 }
 
 thread_local! {
@@ -347,6 +348,7 @@ pub fn start() {
             ),
             toast_since: None,
             applied,
+            hotkey_registered: true,
         });
     });
     set_interval(Duration::from_millis(200), tick);
@@ -377,6 +379,17 @@ fn toggle_main() {
             show_main();
         }
     }
+}
+
+/// 应用剪贴板应用黑名单；热键黑名单由轮询按前台应用即时切换注册。
+pub fn apply_blacklists() {
+    let clipboard_blacklist =
+        store::with_settings(|settings| settings.clipboard_app_blacklist.clone());
+    SERVICES.with(|cell| {
+        if let Some(services) = cell.borrow().as_ref() {
+            services.clipboard.set_app_blacklist(clipboard_blacklist);
+        }
+    });
 }
 
 /// 设置页改动后同步全局热键注册（只更新发生变化的项）。
@@ -707,6 +720,33 @@ fn tick() {
                     }
                 }
                 _ => {}
+            }
+        }
+        // 快捷键黑名单：前台应用命中时注销全局热键，离开后恢复。
+        if store::read(|rt| rt.hotkey_record.is_none()) {
+            let blacklist = store::with_settings(|settings| settings.hotkey_blacklist.clone());
+            let blocked = if blacklist.is_empty() {
+                false
+            } else {
+                let foreground = clippi_core::platform::focus::get_foreground_app_info()
+                    .map(|info| info.app_name)
+                    .unwrap_or_default();
+                !foreground.is_empty()
+                    && clippi_core::core::settings::is_app_in_list(&blacklist, &foreground)
+            };
+            let want_registered = !blocked;
+            if services.hotkey_registered != want_registered {
+                if let Some(hotkey) = services.hotkey.as_mut() {
+                    if want_registered {
+                        hotkey.register();
+                        let _ = hotkey.set_win_v_takeover(store::with_settings(|settings| {
+                            settings.replace_system_win_v
+                        }));
+                    } else {
+                        hotkey.unregister();
+                    }
+                }
+                services.hotkey_registered = want_registered;
             }
         }
         let tray_action = services.tray.as_ref().and_then(|tray| tray.poll());
