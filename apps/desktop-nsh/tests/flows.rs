@@ -1,0 +1,80 @@
+//! NSH 无头流程测试：真实引擎渲染根组件并操作界面；数据目录重定向到临时目录。
+
+use clippi_core::core::paths;
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::Headless;
+use std::sync::Mutex;
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn start() -> (
+    Headless,
+    tempfile::TempDir,
+    std::sync::MutexGuard<'static, ()>,
+) {
+    let guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = tempfile::tempdir().expect("temp data dir");
+    paths::set_data_dir_override(Some(dir.path().to_path_buf()));
+    // SAFETY: 测试进程串行执行，避免启动真实托盘/剪贴板服务。
+    unsafe {
+        std::env::set_var("CLIPPI_NSH_HEADLESS", "1");
+    }
+    let app = Headless::start(EngineConfig::new(Root::of::<clippi_nsh::App>())).unwrap();
+    (app, dir, guard)
+}
+
+#[test]
+fn main_window_renders_shell_and_empty_state() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    assert!(app.screen().shows("Clippi"));
+    assert!(app.screen().shows("暂无条目") || app.screen().shows("No items yet"));
+    assert!(app.screen().shows("＋ 新建条目") || app.screen().shows("+ New entry"));
+}
+
+#[test]
+fn creates_an_item_from_the_new_entry_panel() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("＋ 新建条目").unwrap();
+    app.wait_for("新建条目").unwrap();
+    app.type_text("text:内容...", "hello from nsh flow")
+        .unwrap();
+    app.press("保存").unwrap();
+    app.wait_for("hello from nsh flow").unwrap();
+    assert!(app.screen().shows("hello from nsh flow"));
+}
+
+fn create_item(app: &mut Headless, text: &str) {
+    app.press("＋ 新建条目").unwrap();
+    app.wait_for("新建条目").unwrap();
+    app.type_text("text:内容...", text).unwrap();
+    app.press("保存").unwrap();
+    app.wait_for(text).unwrap();
+}
+
+#[test]
+fn search_filters_items_and_keeps_typing_working() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "alpha item");
+    create_item(&mut app, "beta item");
+    app.type_text("text:搜索剪贴板...", "alpha").unwrap();
+    app.wait_for_gone("beta item", std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(app.screen().shows("alpha item"));
+}
+
+#[test]
+fn settings_route_opens_and_returns() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    assert!(app.screen().shows("外观"));
+    app.press("←").unwrap();
+    app.wait_for("＋ 新建条目").unwrap();
+    assert!(app.screen().shows("＋ 新建条目"));
+}

@@ -127,7 +127,7 @@ git push origin wait
 ### 6.4 依赖与构建配置
 
 - 项目没有 Cargo features，不要为分支逻辑新增 feature flag；平台差异写在 `[target.'cfg(target_os = "…")'.dependencies]`。
-- 目录结构参考 orbit 的 apps/crates 布局：根 `Cargo.toml` 是只管理 `crates/clippi-core` 的虚拟 workspace（`members = ["crates/clippi-core"]`）；`apps/desktop-gpui`（gpui 壳，发布主链路）与 `apps/desktop-rune` 各自是独立 workspace，自带 `Cargo.lock` 与 `rust-toolchain.toml`，不在根 workspace 里。根目录的 `cargo test` / `cargo clippy` 只覆盖 `clippi-core`，gpui 壳的命令要在 `apps/desktop-gpui` 下跑。
+- 目录结构参考 orbit 的 apps/crates 布局：根 `Cargo.toml` 是只管理 `crates/clippi-core` 的虚拟 workspace（`members = ["crates/clippi-core"]`）；`apps/desktop-gpui`（gpui 壳，发布主链路）、`apps/desktop-rune` 与 `apps/desktop-nsh`（Native Shell 壳）各自是独立 workspace，自带 `Cargo.lock` 与 `rust-toolchain.toml`，不在根 workspace 里。根目录的 `cargo test` / `cargo clippy` 只覆盖 `clippi-core`，各壳的命令要在对应 `apps/desktop-*` 下跑。
 - `crates/clippi-core` 不得依赖任何 UI 框架（gpui、rune 等）；需要窗口句柄等原生对象时，由壳取出后以 `isize` 传入（见 `platform::{accent,drag_out,window_frame}`）。
 - 新增依赖需在提交正文说明理由；不得改动 gpui 壳 `apps/desktop-gpui/Cargo.toml` 的 `[profile.release]`（`opt-level = "s"`、`lto`、`strip`）与 `[profile.dist]`。
 - 日常验证用 `cargo check`；`--release` 带 LTO，仅发布与最终验收时使用。
@@ -175,7 +175,7 @@ git push origin wait
 
 ## 8. 提交前校验
 
-全部通过才算完成；`cargo fmt`、`cargo check`、`cargo test` 必须零失败，`cargo clippy` 以不新增告警为准（历史遗留告警不在合并任务范围内，顺手修也可以，但不要为此扩大改动面）。根 workspace 只含 `crates/clippi-core`，gpui 壳是 `apps/desktop-gpui` 独立 workspace，两处都要跑：
+全部通过才算完成；`cargo fmt`、`cargo check`、`cargo test` 必须零失败，`cargo clippy` 以不新增告警为准（历史遗留告警不在合并任务范围内，顺手修也可以，但不要为此扩大改动面）。根 workspace 只含 `crates/clippi-core`；gpui 壳在 `apps/desktop-gpui`、NSH 壳在 `apps/desktop-nsh`，改动涉及哪处就跑到哪处，推送 `wait` 时三处都由 CI 覆盖：
 
 ```bash
 # 根 workspace（clippi-core）
@@ -190,13 +190,20 @@ cargo fmt --all
 cargo clippy --all-targets
 cargo check
 cargo test
+
+# NSH 壳（独立 workspace，Rust 1.100）
+cd apps/desktop-nsh
+cargo fmt --all
+cargo clippy --all-targets
+cargo check
+cargo test
 ```
 
 另外：
 
 - 主验证平台为 Windows，涉及平台差异的改动需说明另一平台是否受影响。
 - 本次改动涉及 UI（新增按钮、菜单项、tooltip、空态、设置项等）时，按 6.2 的「新增功能时的国际化清单」逐项过一遍：文案已登记、动作名与 tooltip 映射同时补齐、中英文都不留空。
-- 推送 `wait`（或向 `wait` 开 PR）会触发 `.github/workflows/ci.yml`：`windows-latest` 上分两个 job——根 workspace（`crates/clippi-core`）与 `apps/desktop-gpui` 独立 workspace——各跑 `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。它是上面那份校验的远端版本，红了就是没完成；工具链在文件里锁版本（新 stable 会带来新 clippy lint），调整时与本地同步。
+- 推送 `wait`（或向 `wait` 开 PR）会触发 `.github/workflows/ci.yml`：`windows-latest` 上分三个 job——根 workspace（`crates/clippi-core`）、`apps/desktop-gpui` 与 `apps/desktop-nsh` 独立 workspace——各跑 `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。它是上面那份校验的远端版本，红了就是没完成；工具链在文件里锁版本（新 stable 会带来新 clippy lint），调整时与本地同步。
 - 合并后执行一次 `git diff --stat wait@{1} wait`，确认改动规模与预期一致，没有意外的大面积回退。
 - 不要提交 `target/`、临时脚本、调试输出、测试截图/录屏与含真实剪贴板数据的文件（忽略规则见 6.7）。
 
@@ -228,7 +235,7 @@ GUI 无法自动测试，合并后必须人工过一遍，并在此清单上逐�
 ### 10.1 单一事实来源
 
 - **更新日志只有 `RELEASES.md` 一份**：`release.yml` 用 `scripts/extract_release_notes.sh` 取该版本段当 GitHub Release 正文，`crates/clippi-core/src/core/changelog.rs` 用 `include_str!` 内嵌同一份给应用内「版本」页。只改这一处，不在 Rust、README 里另抄一份。
-- **版本号真值**在 `apps/desktop-gpui/Cargo.toml` 的 `[package] version`。gpui 壳内显示取 `env!("CARGO_PKG_VERSION")`；共享 crate 里的显示/上报（`core::channel`、托盘、更新检查、配置快照、User-Agent）取 `env!("CLIPPI_APP_VERSION")`——它由 `crates/clippi-core/build.rs`（以及 `apps/desktop-rune/build.rs`）在构建期解析 `apps/desktop-gpui/Cargo.toml` 的 `[package] version` 注入（`clippi-core` 自己的 `version = "0.0.0"` 不参与任何逻辑，不是副本）。**禁止新增版本字面量**；注释里的举例也写 `vX.Y.Z` 占位，不要写具体版本（已有的会随发版过期，不为它单独改）。
+- **版本号真值**在 `apps/desktop-gpui/Cargo.toml` 的 `[package] version`。gpui 壳内显示取 `env!("CARGO_PKG_VERSION")`；共享 crate 里的显示/上报（`core::channel`、托盘、更新检查、配置快照、User-Agent）取 `env!("CLIPPI_APP_VERSION")`——它由 `crates/clippi-core/build.rs`（以及 `apps/desktop-rune/build.rs`、`apps/desktop-nsh/build.rs`）在构建期解析 `apps/desktop-gpui/Cargo.toml` 的 `[package] version` 注入（`clippi-core` 自己的 `version = "0.0.0"` 不参与任何逻辑，不是副本）。**禁止新增版本字面量**；注释里的举例也写 `vX.Y.Z` 占位，不要写具体版本（已有的会随发版过期，不为它单独改）。
 - **版本号不是只有一处，是「一处真值 + 若干必须同步的副本」**，不要误以为只改 `apps/desktop-gpui/Cargo.toml` 就够了：
 
   | 位置 | 关系 | 漏改后果 |

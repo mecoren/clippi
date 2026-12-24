@@ -100,3 +100,32 @@ jobs:
 
       - name: Test
         run: cargo test
+
+  nsh:
+    # Native Shell shell (`apps/desktop-nsh`), an independent Cargo workspace.
+    # Headless UI tests run the real NSH engine against a temporary data dir.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop-nsh
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Pin Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-nsh
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test

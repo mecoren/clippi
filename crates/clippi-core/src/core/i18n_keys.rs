@@ -519,6 +519,7 @@ define_i18n! {
     ToastDataMaintenanceFailed: ("数据维护操作失败", "Data maintenance failed"),
     // ─── Context menu ───
     CtxCopy:            ("复制", "Copy"),
+    CtxClose:           ("关闭", "Close"),
     CtxPreview:         ("预览", "Preview"),
     CtxPaste:           ("粘贴", "Paste"),
     CtxPastePlain:      ("粘贴纯文本", "Paste Plain Text"),

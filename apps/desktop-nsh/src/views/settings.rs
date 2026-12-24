@@ -1,0 +1,1112 @@
+//! 设置页：通用 / 剪贴板 / 快捷键 / 数据 / 同步 / 版本 六个标签。
+
+use clippi_core::core::changelog;
+use clippi_core::core::i18n_keys::I18nKey;
+use nsh_core::prelude::*;
+
+use crate::store;
+use crate::theme::{Palette, radius, space};
+use crate::ui;
+
+const TABS: [(usize, I18nKey); 6] = [
+    (0, I18nKey::TabGeneral),
+    (1, I18nKey::TabClipboard),
+    (2, I18nKey::TabHotkey),
+    (3, I18nKey::TabData),
+    (4, I18nKey::TabSync),
+    (5, I18nKey::TabVersion),
+];
+
+pub fn screen() -> impl IntoElement {
+    let p = store::current_palette();
+    let s = store::current_font_scale();
+    let tab = store::read(|rt| rt.settings_tab);
+    view()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(space::SM * s))
+                .px(px(space::MD * s))
+                .h(px(44.0 * s))
+                .border_b_1()
+                .border_color(p.stroke)
+                .bg(p.layer)
+                .child(
+                    text("←")
+                        .text_size(px(15.0 * s))
+                        .text_color(p.ink_2)
+                        .px(px(6.0 * s))
+                        .py(px(4.0 * s))
+                        .rounded(px(radius::SM * s))
+                        .hover(move |style| style.bg(p.hover))
+                        .on_press(|| store::set_route(store::Route::Main)),
+                )
+                .child(
+                    text(I18nKey::SettingsTitle.text())
+                        .text_size(px(13.0 * s))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.ink),
+                )
+                .child(view().flex_1())
+                .child(
+                    text(format!("v{}", env!("CLIPPI_APP_VERSION")))
+                        .text_size(px(10.5 * s))
+                        .text_color(p.ink_3),
+                ),
+        )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0 * s))
+                .px(px(space::MD * s))
+                .py(px(space::SM * s))
+                .children(TABS.into_iter().map(|(index, label)| {
+                    ui::chip(p, s, label.text().to_owned(), tab == index, move || {
+                        store::update(|rt| rt.settings_tab = index);
+                    })
+                    .into_element()
+                })),
+        )
+        .child(
+            scroll().flex_1().min_h(px(0.0)).w_full().child(
+                view()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::MD * s))
+                    .p(px(space::MD * s))
+                    .child(match tab {
+                        0 => general_tab(p, s).into_element(),
+                        1 => clipboard_tab(p, s).into_element(),
+                        2 => hotkey_tab(p, s).into_element(),
+                        3 => data_tab(p, s).into_element(),
+                        4 => sync_tab(p, s).into_element(),
+                        _ => version_tab(p, s).into_element(),
+                    }),
+            ),
+        )
+}
+
+fn row(
+    p: Palette,
+    s: f32,
+    label: &str,
+    desc: Option<&str>,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(space::MD * s))
+        .px(px(space::LG * s))
+        .py(px(space::MD * s))
+        .border_b_1()
+        .border_color(p.stroke)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0 * s))
+                .child(
+                    text(label.to_owned())
+                        .text_size(px(12.5 * s))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .number_of_lines(1),
+                )
+                .when_some(desc, |col, desc| {
+                    col.child(
+                        text(desc.to_owned())
+                            .text_size(px(10.5 * s))
+                            .text_color(p.ink_3)
+                            .number_of_lines(2),
+                    )
+                }),
+        )
+        .child(view().flex_none().child(control))
+}
+
+fn toggle_row(
+    p: Palette,
+    s: f32,
+    label: &str,
+    desc: Option<&str>,
+    on: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    row(
+        p,
+        s,
+        label,
+        desc,
+        ui::toggle_chip(
+            p,
+            s,
+            if on {
+                I18nKey::ToggleOn.text().to_owned()
+            } else {
+                I18nKey::ToggleOff.text().to_owned()
+            },
+            on,
+            on_press,
+        ),
+    )
+}
+
+fn group(p: Palette, s: f32, title: &str, rows: Vec<AnyElement>) -> impl IntoElement {
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::SM * s))
+        .child(
+            text(title.to_owned())
+                .text_size(px(11.0 * s))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink_3),
+        )
+        .child(
+            view()
+                .flex()
+                .flex_col()
+                .rounded(px(radius::LG * s))
+                .bg(p.layer)
+                .border_1()
+                .border_color(p.stroke)
+                .overflow_hidden()
+                .children(rows),
+        )
+}
+
+fn general_tab(p: Palette, s: f32) -> impl IntoElement {
+    let theme = store::with_settings(|settings| settings.theme.clone());
+    let language = store::with_settings(|settings| settings.language.clone());
+    let scale = store::with_settings(|settings| settings.font_size_scale.unwrap_or(1.0));
+    let emoji = store::with_settings(|settings| settings.emoji_panel_enabled);
+    let show_source = store::with_settings(|settings| {
+        settings.show_source_app && settings.source_app_filter_enabled
+    });
+    let always_reset = store::with_settings(|settings| settings.always_reset_to_clipboard);
+    let auto_hide = store::with_settings(|settings| settings.auto_hide);
+    let silent_start = store::with_settings(|settings| settings.silent_start);
+    let confirm_delete = store::with_settings(|settings| settings.confirm_delete);
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupAppearance.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingTheme.text(),
+                    None,
+                    view()
+                        .flex_row()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::ThemeSystem.text().to_owned(),
+                            theme.is_empty() || theme == "system",
+                            || store::set_theme("system"),
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::ThemeLight.text().to_owned(),
+                            theme == "light",
+                            || store::set_theme("light"),
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::ThemeDark.text().to_owned(),
+                            theme == "dark",
+                            || store::set_theme("dark"),
+                        )),
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingFontSize.text(),
+                    None,
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0 * s))
+                        .child(ui::chip(p, s, "−".to_owned(), false, || {
+                            let current = store::with_settings(|settings| {
+                                settings.font_size_scale.unwrap_or(1.0)
+                            });
+                            store::set_font_scale((current - 0.1).clamp(0.85, 1.5));
+                        }))
+                        .child(
+                            text(format!("{:.0}%", scale * 100.0))
+                                .text_size(px(11.0 * s))
+                                .text_color(p.ink_2),
+                        )
+                        .child(ui::chip(p, s, "＋".to_owned(), false, || {
+                            let current = store::with_settings(|settings| {
+                                settings.font_size_scale.unwrap_or(1.0)
+                            });
+                            store::set_font_scale((current + 0.1).clamp(0.85, 1.5));
+                        })),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupLanguage.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingLanguage.text(),
+                    Some(I18nKey::DescLanguage.text()),
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::LangSystem.text().to_owned(),
+                            language.is_empty(),
+                            || store::set_language(""),
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::LangZh.text().to_owned(),
+                            language == "zh_CN",
+                            || store::set_language("zh_CN"),
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::LangEn.text().to_owned(),
+                            language == "en",
+                            || store::set_language("en"),
+                        )),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupWindow.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingAutoHide.text(),
+                    None,
+                    auto_hide,
+                    move || {
+                        store::save_settings(|settings| settings.auto_hide = !auto_hide);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingSilentStart.text(),
+                    None,
+                    silent_start,
+                    move || {
+                        store::save_settings(|settings| settings.silent_start = !silent_start);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingAlwaysResetToClipboard.text(),
+                    None,
+                    always_reset,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.always_reset_to_clipboard = !always_reset;
+                        });
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::EmojiFeatureGroup.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::EmojiEnable.text(),
+                    Some(I18nKey::EmojiEnableDesc.text()),
+                    emoji,
+                    move || {
+                        store::save_settings(|settings| settings.emoji_panel_enabled = !emoji);
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupListDisplay.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingShowSource.text(),
+                    None,
+                    show_source,
+                    move || {
+                        store::save_settings(|settings| settings.show_source_app = !show_source);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingConfirmDelete.text(),
+                    None,
+                    confirm_delete,
+                    move || {
+                        store::save_settings(|settings| settings.confirm_delete = !confirm_delete);
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+}
+
+fn clipboard_tab(p: Palette, s: f32) -> impl IntoElement {
+    let record_images = store::with_settings(|settings| settings.record_images);
+    let record_files = store::with_settings(|settings| settings.record_files);
+    let ocr = store::with_settings(|settings| settings.ocr_enabled);
+    let qr = store::with_settings(|settings| settings.qr_enabled);
+    let copy_plain = store::with_settings(|settings| settings.copy_as_plain_text);
+    let preview = store::with_settings(|settings| settings.preview_hover_enabled);
+    let auto_save = store::with_settings(|settings| settings.edit_auto_save);
+    let plain_preview = store::with_settings(|settings| settings.plain_content_preview);
+    let sort_created = store::with_settings(|settings| settings.sort_by_created);
+    let fav_first = store::with_settings(|settings| settings.search_favorites_first);
+    let show_original = store::with_settings(|settings| settings.show_original_on_hover);
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::TabClipboard.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingRecordImages.text(),
+                    Some(I18nKey::DescRecordImagesOn.text()),
+                    record_images,
+                    move || {
+                        store::save_settings(|settings| settings.record_images = !record_images);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingRecordFiles.text(),
+                    Some(I18nKey::DescRecordFilesOn.text()),
+                    record_files,
+                    move || {
+                        store::save_settings(|settings| settings.record_files = !record_files);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingOcr.text(),
+                    Some(if ocr {
+                        I18nKey::DescOcrOn.text()
+                    } else {
+                        I18nKey::DescOcrOff.text()
+                    }),
+                    ocr,
+                    move || {
+                        store::save_settings(|settings| settings.ocr_enabled = !ocr);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingQr.text(),
+                    Some(if qr {
+                        I18nKey::DescQrOn.text()
+                    } else {
+                        I18nKey::DescQrOff.text()
+                    }),
+                    qr,
+                    move || {
+                        store::save_settings(|settings| settings.qr_enabled = !qr);
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupListDisplay.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingSortCreated.text(),
+                    None,
+                    sort_created,
+                    move || {
+                        store::save_settings(|settings| settings.sort_by_created = !sort_created);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingSearchFavoritesFirst.text(),
+                    None,
+                    fav_first,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.search_favorites_first = !fav_first;
+                        });
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingPlainContent.text(),
+                    None,
+                    plain_preview,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.plain_content_preview = !plain_preview;
+                        });
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingShowOriginal.text(),
+                    None,
+                    show_original,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.show_original_on_hover = !show_original;
+                        });
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupCopyPaste.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingCopyPlain.text(),
+                    Some(if copy_plain {
+                        I18nKey::DescCopyPlainOn.text()
+                    } else {
+                        I18nKey::DescCopyPlainOff.text()
+                    }),
+                    copy_plain,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.copy_as_plain_text = !copy_plain;
+                        });
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingEditAutoSave.text(),
+                    Some(if auto_save {
+                        I18nKey::DescEditAutoSaveOn.text()
+                    } else {
+                        I18nKey::DescEditAutoSaveOff.text()
+                    }),
+                    auto_save,
+                    move || {
+                        store::save_settings(|settings| settings.edit_auto_save = !auto_save);
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupPreview.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingPreviewHover.text(),
+                    Some(if preview {
+                        I18nKey::DescPreviewHoverOn.text()
+                    } else {
+                        I18nKey::DescPreviewHoverOff.text()
+                    }),
+                    preview,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.preview_hover_enabled = !preview;
+                        });
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+}
+
+fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
+    let (main, quick, plain, quick_enabled, win_v, win_v_quick) =
+        store::with_settings(|settings| {
+            (
+                settings.hotkey.clone(),
+                settings.quick_hotkey.clone(),
+                settings.paste_plain_hotkey.clone(),
+                settings.quick_hotkey_enabled,
+                settings.replace_system_win_v,
+                settings.win_v_opens_quick_window,
+            )
+        });
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupHotkeys.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::HotkeyTabTitle.text(),
+                    None,
+                    keycap(p, s, &main),
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::QuickHotkeyLabel.text(),
+                    None,
+                    quick_enabled,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.quick_hotkey_enabled = !quick_enabled;
+                        });
+                    },
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::QuickHotkeyLabel.text(),
+                    None,
+                    keycap(p, s, &quick),
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::HotkeyPastePlainLabel.text(),
+                    Some(I18nKey::HotkeyPastePlainDesc.text()),
+                    keycap(p, s, &plain),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupWinVTakeover.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::WinVTakeoverLabel.text(),
+                    Some(I18nKey::WinVTakeoverDesc.text()),
+                    win_v,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.replace_system_win_v = !win_v;
+                        });
+                    },
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::WinVTargetLabel.text(),
+                    None,
+                    view()
+                        .flex_row()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::WinVTargetQuick.text().to_owned(),
+                            win_v_quick,
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.win_v_opens_quick_window = true;
+                                });
+                            },
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::WinVTargetMain.text().to_owned(),
+                            !win_v_quick,
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.win_v_opens_quick_window = false;
+                                });
+                            },
+                        )),
+                )
+                .into_element(),
+            ],
+        ))
+}
+
+fn keycap(p: Palette, s: f32, value: &str) -> impl IntoElement {
+    text(if value.is_empty() {
+        I18nKey::Unlimited.text().to_owned()
+    } else {
+        value.to_owned()
+    })
+    .text_size(px(11.5 * s))
+    .text_color(p.ink)
+    .px(px(space::SM * s))
+    .py(px(4.0 * s))
+    .rounded(px(radius::SM * s))
+    .bg(p.hover)
+    .border_1()
+    .border_color(p.stroke)
+}
+
+fn data_tab(p: Palette, s: f32) -> impl IntoElement {
+    let (db_path, max_items, retention_days, cleanup_interval, sync_enabled) =
+        store::with_settings(|settings| {
+            (
+                settings.resolve_db_path().display().to_string(),
+                settings.max_items,
+                settings.retention_days,
+                settings.cleanup_interval.clone(),
+                settings.sync_enabled,
+            )
+        });
+    let _ = sync_enabled;
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupStorage.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::GroupStorage.text(),
+                    Some(db_path.as_str()),
+                    ui::chip(
+                        p,
+                        s,
+                        I18nKey::CtxOpenFolder.text().to_owned(),
+                        false,
+                        move || {
+                            let path = store::with_settings(|settings| settings.resolve_db_path());
+                            if let Some(parent) = path.parent() {
+                                let _ = clippi_core::platform::open_target::open(
+                                    &parent.display().to_string(),
+                                );
+                            }
+                        },
+                    ),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupRetention.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingMaxItems.text(),
+                    Some(I18nKey::DescMaxItems.text()),
+                    step_control(p, s, max_items.to_string(), "max", |delta: i64| {
+                        store::save_settings(|settings| {
+                            settings.max_items =
+                                (settings.max_items as i64 + delta).clamp(0, 1_000_000) as u32;
+                        });
+                    }),
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingRetentionDays.text(),
+                    Some(I18nKey::DescRetentionDays.text()),
+                    step_control(p, s, retention_days.to_string(), "days", |delta: i64| {
+                        store::save_settings(|settings| {
+                            settings.retention_days =
+                                (settings.retention_days as i64 + delta).clamp(0, 36_500) as u32;
+                        });
+                    }),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupCleanup.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingCleanup.text(),
+                    Some(I18nKey::DescCleanup.text()),
+                    view()
+                        .flex_row()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::CleanupIntervalDaily.text().to_owned(),
+                            cleanup_interval == "daily",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.cleanup_interval = "daily".to_owned();
+                                });
+                            },
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::CleanupIntervalWeekly.text().to_owned(),
+                            cleanup_interval == "weekly",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.cleanup_interval = "weekly".to_owned();
+                                });
+                            },
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::CleanupIntervalNever.text().to_owned(),
+                            cleanup_interval == "never" || cleanup_interval.is_empty(),
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.cleanup_interval = "never".to_owned();
+                                });
+                            },
+                        )),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupDanger.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingClearData.text(),
+                    Some(I18nKey::DescClearData.text()),
+                    ui::action_button(
+                        p,
+                        s,
+                        I18nKey::BtnClearData.text(),
+                        false,
+                        true,
+                        true,
+                        store::request_clear_data,
+                    ),
+                )
+                .into_element(),
+            ],
+        ))
+}
+
+fn step_control(
+    p: Palette,
+    s: f32,
+    value: String,
+    _key: &'static str,
+    on_step: impl Fn(i64) + Copy + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0 * s))
+        .child(ui::chip(p, s, "−".to_owned(), false, move || {
+            on_step(-10)
+        }))
+        .child(text(value).text_size(px(11.5 * s)).text_color(p.ink))
+        .child(ui::chip(p, s, "＋".to_owned(), false, move || on_step(10)))
+}
+
+fn sync_tab(p: Palette, s: f32) -> impl IntoElement {
+    let auto = store::with_settings(|settings| settings.sync_auto_enabled);
+    let enabled = store::with_settings(|settings| settings.sync_enabled);
+    let fav = store::with_settings(|settings| settings.sync_favorites_only);
+    let images = store::with_settings(|settings| settings.sync_include_images);
+    let backends = store::with_settings(|settings| settings.sync_backends.clone());
+    let mut backend_rows: Vec<AnyElement> = Vec::new();
+    if backends.is_empty() {
+        backend_rows.push(
+            row(
+                p,
+                s,
+                I18nKey::GroupBackends.text(),
+                Some(I18nKey::SyncNeverSynced.text()),
+                text("—").text_size(px(11.0 * s)).text_color(p.ink_3),
+            )
+            .into_element(),
+        );
+    } else {
+        for backend in backends {
+            backend_rows.push(
+                row(
+                    p,
+                    s,
+                    &backend.name,
+                    Some(if backend.backend_type == "webdav" {
+                        backend.webdav_url.as_str()
+                    } else {
+                        backend.folder_path.as_str()
+                    }),
+                    text(if backend.enabled {
+                        I18nKey::ToggleOn.text()
+                    } else {
+                        I18nKey::ToggleOff.text()
+                    })
+                    .text_size(px(11.0 * s))
+                    .text_color(if backend.enabled { p.ok } else { p.ink_3 }),
+                )
+                .into_element(),
+            );
+        }
+    }
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupSyncMaster.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::TabSync.text(),
+                    Some(I18nKey::DescSyncAuto.text()),
+                    enabled,
+                    move || {
+                        store::save_settings(|settings| settings.sync_enabled = !enabled);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::TabSync.text(),
+                    Some(I18nKey::DescSyncAuto.text()),
+                    auto,
+                    move || {
+                        store::save_settings(|settings| settings.sync_auto_enabled = !auto);
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupSyncOptions.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SyncFavoritesOnly.text(),
+                    Some(I18nKey::DescSyncFavorites.text()),
+                    fav,
+                    move || {
+                        store::save_settings(|settings| settings.sync_favorites_only = !fav);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SyncIncludeImages.text(),
+                    Some(I18nKey::DescSyncIncludeImages.text()),
+                    images,
+                    move || {
+                        store::save_settings(|settings| settings.sync_include_images = !images);
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(p, s, I18nKey::GroupBackends.text(), backend_rows))
+}
+
+fn version_tab(p: Palette, s: f32) -> impl IntoElement {
+    let versions = changelog::versions();
+    let current = changelog::version(env!("CLIPPI_APP_VERSION"));
+    let auto_check = store::with_settings(|settings| settings.auto_check_updates);
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupUpdate.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    &format!(
+                        "{} v{}",
+                        clippi_core::core::channel::display_name(),
+                        env!("CLIPPI_APP_VERSION")
+                    ),
+                    None,
+                    ui::action_button(
+                        p,
+                        s,
+                        I18nKey::VersionCheckNow.text(),
+                        true,
+                        false,
+                        true,
+                        store::recheck_update,
+                    ),
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingAutoCheckUpdate.text(),
+                    None,
+                    auto_check,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.auto_check_updates = !auto_check;
+                        });
+                    },
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::VersionCurrentReleaseNotes.text(),
+            vec![
+                view()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0 * s))
+                    .px(px(space::LG * s))
+                    .py(px(space::MD * s))
+                    .child(
+                        text(
+                            current
+                                .map(|entry| entry.body.to_owned())
+                                .unwrap_or_else(|| I18nKey::PreviewEmpty.text().to_owned()),
+                        )
+                        .text_size(px(11.5 * s))
+                        .text_color(p.ink_2),
+                    )
+                    .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::Changelog.text(),
+            versions
+                .iter()
+                .take(8)
+                .map(|entry| {
+                    row(
+                        p,
+                        s,
+                        &format!(
+                            "v{}{}",
+                            entry.version,
+                            entry
+                                .date
+                                .map(|date| format!(" · {date}"))
+                                .unwrap_or_default()
+                        ),
+                        None,
+                        text(if current.is_some_and(|cur| cur.version == entry.version) {
+                            I18nKey::TabVersion.text()
+                        } else {
+                            ""
+                        })
+                        .text_size(px(10.5 * s))
+                        .text_color(p.ink_3),
+                    )
+                    .into_element()
+                })
+                .collect(),
+        ))
+}

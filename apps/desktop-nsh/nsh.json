@@ -1,0 +1,40 @@
+{
+  "name": "Clippi NSH",
+  "id": "cn.wait.clippi.nsh",
+  "version": "0.6.4",
+  "build": 1,
+  "rust": ".",
+  "root": "App",
+  "icon": "assets/icon.png",
+  "appearance": "system",
+  "nsh": ">=0.11",
+  "application": {
+    "quitMode": "explicit"
+  },
+  "capabilities": {
+    "windows": {
+      "overlay": true
+    },
+    "application": true
+  },
+  "window": {
+    "title": "Clippi",
+    "defaultSize": {
+      "width": 480,
+      "height": 720
+    },
+    "minSize": {
+      "width": 324,
+      "height": 480
+    },
+    "maxSize": {
+      "width": 1164,
+      "height": 1200
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 44,
+      "controls": "app"
+    }
+  }
+}
