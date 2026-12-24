@@ -28,6 +28,7 @@ struct Services {
     hotkey: Option<Box<dyn HotkeyListener>>,
     tray: Option<TrayManager>,
     last_system: (bool, Option<(u8, u8, u8)>),
+    toast_since: Option<std::time::Instant>,
 }
 
 thread_local! {
@@ -99,6 +100,7 @@ pub fn start() {
                 clippi_core::core::settings::is_system_dark_mode(),
                 clippi_core::platform::accent::read_system_accent(),
             ),
+            toast_since: None,
         });
     });
     set_interval(Duration::from_millis(200), tick);
@@ -229,9 +231,19 @@ fn tick() {
                 TrayAction::Quit => quit(),
             }
         }
-        let app_toast = store::with_app(|app| app.toast_message.clone()).flatten();
-        if app_toast.is_some() {
-            dirty = true;
+        // 提示条 3 秒自动消失；期间不让轮询每拍都触发重绘。
+        let has_toast = store::with_app(|app| app.toast_message.is_some()).unwrap_or(false);
+        if has_toast {
+            let since = *services
+                .toast_since
+                .get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= std::time::Duration::from_secs(3) {
+                store::app_update(|app| app.clear_toast());
+                services.toast_since = None;
+                dirty = true;
+            }
+        } else {
+            services.toast_since = None;
         }
     });
     if dirty || appearance_changed {

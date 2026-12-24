@@ -35,11 +35,11 @@
 | B04 | 新建条目按钮 | `search_row` → 编辑面板 | T | ✅ |
 | B05 | 8 类型筛选胶囊（配置顺序/显隐） | `store::visible_type_keys` + `filter_row` | T, M | ✅ |
 | B06 | 收藏筛选 / 清除筛选 / 空态 | 同上 + `list_area` | T, M | ✅ |
-| B07 | 标签筛选 / 来源应用筛选行 | 来源行已接；标签筛选未接 | C | 🟡 |
+| B07 | 标签筛选 / 来源应用筛选行 | `store::tags` 标签胶囊 + OR/AND 切换；来源应用行 | C, M | ✅ |
 | B08 | 虚拟化列表、分页加载、空态、加载错误态 | `list` + 无限滚动未接 + `store::item_count` | T, M | 🟡（未接自动翻页） |
 | B09 | 卡片：文本/富文本/图片/文件/链接/路径/邮箱/电话/密钥/颜色/到期标记 | 类型角标 + 预览文本；数据来自 `item.display_kind()` | T, M | 🟡（无缩略图/favicon/来源图标） |
 | B10 | 卡片头：类型、置顶、收藏、时间、选中序号；底部：标签/备注/来源 | `card_row` | T, M | ✅ |
-| B11 | 卡片工具栏（复制/粘贴/编辑/收藏/置顶/预览/删除） | 卡片内按钮 | C, M | ✅ |
+| B11 | 卡片悬停/选中工具栏（复制/粘贴/编辑/收藏/置顶/预览/删除） | 行内局部 hover 信号 + `when(selected || hovered)` 显示的 `card_actions` | T, M | ✅ |
 | B12 | 底栏版本与计数、Toast | `bottom_bar`、`toast_view` | C, M | ✅ |
 | B13 | 主题亮/暗/跟随系统、强调色、字号缩放、语言 | `theme/`、`store::set_*` | C, M | 🟡（无字体族选择/主题色自定义） |
 | B14 | i18n 中英文切换 | `I18nKey` 全量 + 设置页切换 | C, M | ✅ |
@@ -48,11 +48,11 @@
 
 | ID | 功能点 | NSH 实现 | 验证 | 状态 |
 |---|---|---|---|---|
-| C01 | 悬停高亮、单击选中、Ctrl 加选、Shift 区间、序号角标、全选/清空 | `store::select_item` / `focus_next` / `select_all` | C, M | ✅ |
+| C01 | 悬停高亮、单击选中、Ctrl 加选、Shift 区间、序号角标、全选/清空 | `store::select_item` / `focus_next` / `select_all`；悬停工具栏按行局部信号显隐 | C, M | ✅ |
 | C02 | 双击默认粘贴、Enter 粘贴、Ctrl+P 预览、F2 编辑 | `card_row` / `search_row.on_submit` / 快捷键 | T, M | ✅ |
 | C03 | 复制 / 粘贴 / 粘贴纯文本 / 编辑 / 收藏 / 置顶 / 预览 / 删除 | 卡片按钮 + 编辑保存 | T, M | ✅ |
 | C04 | 批量粘贴 / 合并 / 收藏 / 置顶 / 删除 | 批量工具条 | C | ✅ |
-| C05 | 右键菜单（单条 26 项、批量、更多、清洗 5 项） | 未接 | — | ⬜ |
+| C05 | 右键菜单（单条 26 项、批量、更多、清洗 5 项） | 已接 NSH 原生 `popup_menu_at`：复制/粘贴/纯文本粘贴/预览/编辑/收藏/置顶/打开位置/提取链接/清理 5 变换/删除（单条子集，批量/更多/HTML 等完整 26 项待补） | C, M | 🟡 |
 | C06 | 列表快捷键：↑↓、Space、Shift+Enter、Ctrl+Enter、Ctrl+Shift+Enter、Ctrl+C/D/E/T/A/F/P、Tab | 已接 ↑↓、Delete、F2、Ctrl+N、Ctrl+P、Ctrl+C（已删，避免与输入冲突）；其余未接 | C, M | 🟡 |
 | C07 | Esc 链（确认 → 预览 → 清搜索 → 清选择 / 页面返回 / 编辑自动保存） | `lib.rs::bind_keys` | C, M | ✅ |
 | C08 | Alt 提示与 Alt+E/T/D/H、Alt+1–9 | 未接 | — | ⬜ |
@@ -104,4 +104,11 @@
 
 ## G. 已知与 gpui 共享的核心改动
 
-- `crates/clippi-core/src/core/i18n_keys.rs`：新增 `CtxClose`（关闭 / Close），用于预览浮层关闭钮的无障碍标签/提示。
+- `crates/clippi-core/src/core/i18n_keys.rs`：新增 `CtxClose`（关闭 / Close）与 `EditCharCount`（{0} 字符 / {0} chars）。
+
+## H. 阶段二 / 三已落（持续更新）
+
+- **响应式粒度**：路由使用独立 `Signal<Route>`，页面只在路由切换时挂载；搜索/编辑/Emoji 输入用稳定静态壳 + 局部信号，避免输入焦点被数据刷新打断；卡片悬停工具栏用行内局部信号，不触发整页重算。
+- **空闲刷新**：Toast 3 秒自动清除，轮询期间不再每拍触发重绘。
+- **无头流程**：`tests/flows.rs` 6 条通过（首屏、新建、搜索过滤与连续输入、编辑已有条目、设置往返、语言实时切换）。
+- **真实窗口冒烟**：dev 构建启动无 panic；剪贴板轮询采集合成文本入列；虚拟列表、卡片工具栏渲染正常（本地 `.out/` 截图）。

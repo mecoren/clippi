@@ -614,6 +614,7 @@ fn card_row(at: Position) -> impl IntoElement {
     let s = store::current_font_scale();
     let selected = store::read(|rt| rt.is_selected(item.id));
     let position = store::read(|rt| rt.selection_position(item.id));
+    let hovered = signal(false);
     let id = item.id;
     let bg = if selected { p.selected } else { p.layer };
     let preview = content_preview(&item);
@@ -630,15 +631,8 @@ fn card_row(at: Position) -> impl IntoElement {
     } else {
         None
     };
-    let item_for_press = item.clone();
-    let item_for_edit = item.clone();
-    let item_for_fav = item.clone();
-    let item_for_pin = item.clone();
-    let item_for_link = item.clone();
-    let item_for_preview = item.clone();
     let pinned = item.pinned;
     let favorite = item.is_favorite;
-    let kind = item.display_kind();
     let mut card = view()
         .relative()
         .w_full()
@@ -649,6 +643,8 @@ fn card_row(at: Position) -> impl IntoElement {
         .border_color(if selected { p.accent } else { p.stroke })
         .overflow_hidden()
         .hover(move |style| style.bg(if selected { p.selected } else { p.hover }))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |event: &ContextMenuEvent| {
             store::select_item(id, false, false);
             open_card_menu(id, event.page_position, pinned, favorite);
@@ -662,7 +658,6 @@ fn card_row(at: Position) -> impl IntoElement {
             } else {
                 store::select_item(id, ctrl, shift);
             }
-            let _ = &item_for_press;
         });
     if let Some(color) = edge_color {
         card = card.child(view().w(px(3.0)).flex_none().bg(color));
@@ -751,8 +746,26 @@ fn card_row(at: Position) -> impl IntoElement {
                 .bg(p.tag_bg),
         );
     }
-    meta = meta
-        .child(view().flex_1())
+    meta = meta.child(view().flex_1());
+    body = body.child(meta);
+    body = body.child(when(
+        move || selected || hovered.get(),
+        move || card_actions(p, s, id, favorite, pinned),
+    ));
+    view()
+        .w_full()
+        .px(px(space::MD * s))
+        .pb(px(space::SM * s))
+        .child(card.child(body))
+        .into_element()
+}
+
+fn card_actions(p: Palette, s: f32, id: i64, favorite: bool, pinned: bool) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0 * s))
+        .justify_end()
         .child(
             text(I18nKey::CtxCopy.text())
                 .text_size(px(10.5 * s))
@@ -781,7 +794,7 @@ fn card_row(at: Position) -> impl IntoElement {
                 .py(px(2.0 * s))
                 .rounded(px(radius::SM * s))
                 .bg(p.hover)
-                .on_press(move || store::open_edit(item_for_edit.id)),
+                .on_press(move || store::open_edit(id)),
         )
         .child(
             text("★")
@@ -791,7 +804,7 @@ fn card_row(at: Position) -> impl IntoElement {
                 .py(px(2.0 * s))
                 .rounded(px(radius::SM * s))
                 .bg(p.hover)
-                .on_press(move || store::toggle_favorite(item_for_fav.id)),
+                .on_press(move || store::toggle_favorite(id)),
         )
         .child(
             text("⚲")
@@ -801,7 +814,7 @@ fn card_row(at: Position) -> impl IntoElement {
                 .py(px(2.0 * s))
                 .rounded(px(radius::SM * s))
                 .bg(p.hover)
-                .on_press(move || store::toggle_pin(item_for_pin.id)),
+                .on_press(move || store::toggle_pin(id)),
         )
         .child(
             text("⤢")
@@ -811,7 +824,7 @@ fn card_row(at: Position) -> impl IntoElement {
                 .py(px(2.0 * s))
                 .rounded(px(radius::SM * s))
                 .bg(p.hover)
-                .on_press(move || store::open_preview(item_for_preview.id)),
+                .on_press(move || store::open_preview(id)),
         )
         .child(
             text("🗑")
@@ -822,17 +835,7 @@ fn card_row(at: Position) -> impl IntoElement {
                 .rounded(px(radius::SM * s))
                 .bg(p.hover)
                 .on_press(move || store::request_delete(id)),
-        );
-    if kind == DisplayKind::Link && !item.full_text.is_empty() {
-        let _ = item_for_link;
-    }
-    body = body.child(meta);
-    view()
-        .w_full()
-        .px(px(space::MD * s))
-        .pb(px(space::SM * s))
-        .child(card.child(body))
-        .into_element()
+        )
 }
 
 fn open_card_menu(id: i64, at: nsh_core::Point<nsh_core::Points>, pinned: bool, favorite: bool) {
