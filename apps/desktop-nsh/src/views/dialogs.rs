@@ -435,3 +435,178 @@ pub fn font_picker_overlay(p: Palette, s: f32) -> AnyElement {
         )
         .into_element()
 }
+
+pub fn data_dialog_overlay(p: Palette, s: f32) -> AnyElement {
+    let Some(dialog) = store::read(|rt| rt.data_dialog.clone()) else {
+        return view().into_element();
+    };
+    let restoring = dialog.kind == store::DataDialogKind::Restore;
+    let title = if restoring {
+        I18nKey::RestoreContents.text()
+    } else {
+        I18nKey::BackupContents.text()
+    };
+    let action_label = if restoring {
+        I18nKey::RestoreSelectedAction.text()
+    } else {
+        I18nKey::BtnLocalBackup.text()
+    };
+    let row = |label: I18nKey,
+               checked: bool,
+               available: bool,
+               which: u8,
+               id: &str,
+               p: Palette,
+               s: f32| {
+        view()
+            .w_full()
+            .h(px(32.0 * s))
+            .flex_row()
+            .items_center()
+            .gap(px(space::SM * s))
+            .px(px(space::SM * s))
+            .rounded(px(radius::MD * s))
+            .bg(if checked { p.accent_soft } else { p.hover })
+            .opacity(if available { 1.0 } else { 0.4 })
+            .test_id(id)
+            .when(available, |el| {
+                el.on_press(move || store::toggle_data_dialog_component(which))
+            })
+            .child(
+                text(if checked { "✓" } else { "○" })
+                    .w(px(16.0 * s))
+                    .text_size(px(12.0 * s))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(if checked { p.accent } else { p.ink_3 }),
+            )
+            .child(
+                text(label.text())
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(12.0 * s))
+                    .text_color(if checked { p.accent } else { p.ink }),
+            )
+    };
+    let confirm_enabled = !dialog.busy && dialog.ready && (dialog.settings || dialog.data);
+    let body = if dialog.busy {
+        view()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .py(px(space::LG * s))
+            .child(
+                text(I18nKey::LocalBackupBusy.text())
+                    .text_size(px(12.0 * s))
+                    .text_color(p.ink_2),
+            )
+            .into_element()
+    } else {
+        view()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.0 * s))
+            .child(row(
+                I18nKey::BackupSettings,
+                dialog.settings,
+                dialog.available_settings,
+                0,
+                "backup-settings",
+                p,
+                s,
+            ))
+            .child(row(
+                I18nKey::BackupData,
+                dialog.data,
+                dialog.available_data,
+                1,
+                "backup-data",
+                p,
+                s,
+            ))
+            .into_element()
+    };
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .w(relative(1.0))
+        .h(relative(1.0))
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x00000040))
+        .child(
+            view()
+                .w(relative(0.9))
+                .max_w(px(340.0 * s))
+                .flex()
+                .flex_col()
+                .gap(px(space::SM * s))
+                .p(px(space::MD * s))
+                .rounded(px(radius::LG * s))
+                .bg(p.flyout)
+                .border_1()
+                .border_color(p.stroke)
+                .test_id("data-dialog")
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::SM * s))
+                        .child(
+                            text(title)
+                                .text_size(px(13.0 * s))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.ink),
+                        )
+                        .child(view().flex_1())
+                        .child(ui::icon_button(
+                            p,
+                            s,
+                            "✕",
+                            "data-dialog-close",
+                            false,
+                            store::close_data_dialog,
+                        )),
+                )
+                .child(ui::hairline(&p))
+                .child(body)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(space::SM * s))
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            "data-dialog-cancel",
+                            I18nKey::BtnCancel.text().to_owned(),
+                            false,
+                            store::close_data_dialog,
+                        ))
+                        .child(
+                            view()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .px(px(space::MD * s))
+                                .h(px(30.0 * s))
+                                .rounded(px(radius::SM * s))
+                                .bg(p.accent)
+                                .opacity(if confirm_enabled { 1.0 } else { 0.45 })
+                                .test_id("data-dialog-confirm")
+                                .when(confirm_enabled, |el| {
+                                    el.on_press(store::confirm_data_dialog)
+                                })
+                                .child(
+                                    text(action_label)
+                                        .text_size(px(12.0 * s))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.on_accent),
+                                ),
+                        ),
+                ),
+        )
+        .into_element()
+}

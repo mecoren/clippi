@@ -24,6 +24,11 @@ thread_local! {
     static MENU_OPENED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
     static FONT_FAMILIES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static BACKEND_FORM: RefCell<BackendForm> = const { RefCell::new(BackendForm::new()) };
+    static PREPARED_RESTORE: RefCell<Option<clippi_core::core::backup::PreparedRestore>> =
+        const { RefCell::new(None) };
+    static PENDING_DB_PATH: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    static PENDING_RESTORE_SELECTION: RefCell<Option<clippi_core::core::backup::BackupContents>> =
+        const { RefCell::new(None) };
 }
 
 static BACKEND_TEST_RESULT: std::sync::Mutex<Option<Result<(), String>>> =
@@ -139,6 +144,8 @@ pub enum ConfirmKind {
     ClearData,
     DeleteTransfer(u64),
     DeleteTag(i64),
+    RestoreBackup,
+    MigrateDb,
 }
 
 #[derive(Clone)]
@@ -246,6 +253,30 @@ pub struct BackendEditor {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DataDialogKind {
+    Backup,
+    Restore,
+}
+
+#[derive(Clone)]
+pub struct DataDialogState {
+    pub kind: DataDialogKind,
+    pub settings: bool,
+    pub data: bool,
+    pub available_settings: bool,
+    pub available_data: bool,
+    pub busy: bool,
+    pub ready: bool,
+}
+
+enum DataOpResult {
+    Backup(Result<(), String>),
+    RestorePrepared(Result<clippi_core::core::backup::PreparedRestore, String>),
+}
+
+static DATA_RESULT: std::sync::Mutex<Option<DataOpResult>> = std::sync::Mutex::new(None);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BlacklistKind {
     Clipboard,
     Hotkey,
@@ -281,6 +312,7 @@ pub struct Runtime {
     pub app_list_dialog: Option<BlacklistKind>,
     pub font_picker_open: bool,
     pub backend_editor: Option<BackendEditor>,
+    pub data_dialog: Option<DataDialogState>,
     pub alt_pressed: bool,
 }
 
@@ -314,6 +346,7 @@ impl Default for Runtime {
             app_list_dialog: None,
             font_picker_open: false,
             backend_editor: None,
+            data_dialog: None,
             alt_pressed: false,
         };
         ensure_app();
@@ -578,6 +611,7 @@ pub fn set_route(route: Route) {
         rt.app_list_dialog = None;
         rt.font_picker_open = false;
         rt.backend_editor = None;
+        rt.data_dialog = None;
     });
     sync_route(route);
 }
@@ -597,6 +631,7 @@ pub fn open_settings(tab: usize) {
         rt.app_list_dialog = None;
         rt.font_picker_open = false;
         rt.backend_editor = None;
+        rt.data_dialog = None;
     });
     sync_route(Route::Settings);
 }
@@ -1209,6 +1244,20 @@ pub fn confirm_proceed() {
                 }
             }
         }
+        ConfirmKind::RestoreBackup => {
+            if step == 1 {
+                advance_hold_confirm();
+            } else {
+                finish_restore_backup();
+            }
+        }
+        ConfirmKind::MigrateDb => {
+            if step == 1 {
+                advance_hold_confirm();
+            } else {
+                finish_migrate_db();
+            }
+        }
         ConfirmKind::DeleteTransfer(index) => {
             let hash = with_app(|app| {
                 app.transfer_entries
@@ -1228,6 +1277,16 @@ pub fn confirm_proceed() {
 }
 
 pub fn confirm_cancel() {
+    let kind = read(|rt| rt.confirm.as_ref().map(|confirm| confirm.kind));
+    match kind {
+        Some(ConfirmKind::RestoreBackup) => {
+            PENDING_RESTORE_SELECTION.with(|slot| *slot.borrow_mut() = None);
+        }
+        Some(ConfirmKind::MigrateDb) => {
+            PENDING_DB_PATH.with(|slot| *slot.borrow_mut() = None);
+        }
+        _ => {}
+    }
     update(|rt| {
         rt.confirm = None;
         rt.confirm_token += 1;
@@ -2592,6 +2651,510 @@ pub fn save_sync_settings<F: FnOnce(&mut AppSettings)>(change: F) {
     });
     crate::runtime::reload_sync_service();
     notify();
+}
+
+// ── 数据页：备份/恢复、迁移与清理 ────────────────────────────────────────
+
+fn begin_hold_confirm(kind: ConfirmKind) {
+    update(|rt| {
+        rt.confirm_token += 1;
+        let token = rt.confirm_token;
+        rt.confirm = Some(ConfirmState {
+            kind,
+            step: 1,
+            ready: false,
+            token,
+            hold_until: Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS)),
+        });
+    });
+}
+
+fn advance_hold_confirm() {
+    update(|rt| {
+        rt.confirm_token += 1;
+        let token = rt.confirm_token;
+        if let Some(confirm) = rt.confirm.as_mut() {
+            confirm.step = 2;
+            confirm.ready = false;
+            confirm.token = token;
+            confirm.hold_until =
+                Some(std::time::Instant::now() + Duration::from_secs(HOLD_SECONDS));
+        }
+    });
+}
+
+pub fn open_backup_dialog() {
+    update(|rt| {
+        rt.data_dialog = Some(DataDialogState {
+            kind: DataDialogKind::Backup,
+            settings: true,
+            data: true,
+            available_settings: true,
+            available_data: true,
+            busy: false,
+            ready: true,
+        });
+    });
+}
+
+pub fn open_restore_flow() {
+    if read(|rt| rt.data_dialog.as_ref().is_some_and(|dialog| dialog.busy)) {
+        return;
+    }
+    update(|rt| {
+        rt.data_dialog = Some(DataDialogState {
+            kind: DataDialogKind::Restore,
+            settings: false,
+            data: false,
+            available_settings: true,
+            available_data: true,
+            busy: true,
+            ready: false,
+        });
+    });
+    spawn(async move {
+        let answer = file_dialog()
+            .title(
+                clippi_core::core::i18n_keys::I18nKey::BtnLocalRestore
+                    .text()
+                    .to_owned(),
+            )
+            .button_label(
+                clippi_core::core::i18n_keys::I18nKey::BtnLocalRestore
+                    .text()
+                    .to_owned(),
+            )
+            .filter(FileFilter::new("Clippi ZIP", ["zip"]))
+            .open_file()
+            .await;
+        match answer {
+            Ok(Some(path)) => {
+                std::thread::spawn(move || {
+                    let result = clippi_core::core::backup::prepare_restore(&path);
+                    if let Ok(mut slot) = DATA_RESULT.lock() {
+                        *slot = Some(DataOpResult::RestorePrepared(result));
+                    }
+                });
+            }
+            Ok(None) => update(|rt| rt.data_dialog = None),
+            Err(error) => {
+                log::warn!("restore file dialog failed: {error}");
+                update(|rt| rt.data_dialog = None);
+                show_warning_toast(
+                    clippi_core::core::i18n_keys::I18nKey::LocalRestoreFailed.text(),
+                );
+            }
+        }
+    });
+}
+
+pub fn toggle_data_dialog_component(which: u8) {
+    update(|rt| {
+        if let Some(dialog) = rt.data_dialog.as_mut() {
+            match which {
+                0 if dialog.available_settings => dialog.settings = !dialog.settings,
+                1 if dialog.available_data => dialog.data = !dialog.data,
+                _ => {}
+            }
+        }
+    });
+}
+
+pub fn close_data_dialog() {
+    update(|rt| rt.data_dialog = None);
+}
+
+pub fn pending_restore_selection_labels() -> String {
+    use clippi_core::core::i18n_keys::I18nKey;
+    PENDING_RESTORE_SELECTION.with(|slot| {
+        slot.borrow()
+            .map(|contents| {
+                let mut parts = Vec::new();
+                if contents.settings {
+                    parts.push(I18nKey::BackupSettings.text());
+                }
+                if contents.data {
+                    parts.push(I18nKey::BackupData.text());
+                }
+                parts.join(" · ")
+            })
+            .unwrap_or_default()
+    })
+}
+
+pub fn confirm_data_dialog() {
+    let Some(dialog) = read(|rt| rt.data_dialog.clone()) else {
+        return;
+    };
+    if dialog.busy {
+        return;
+    }
+    let contents = clippi_core::core::backup::BackupContents {
+        settings: dialog.settings,
+        data: dialog.data,
+    };
+    if contents.is_empty() {
+        show_toast_info(clippi_core::core::i18n_keys::I18nKey::BackupSelectRequired.text());
+        return;
+    }
+    match dialog.kind {
+        DataDialogKind::Backup => {
+            update(|rt| {
+                if let Some(dialog) = rt.data_dialog.as_mut() {
+                    dialog.busy = true;
+                }
+            });
+            let settings = with_settings(|settings| settings.clone());
+            spawn(async move {
+                let answer = file_dialog()
+                    .title(
+                        clippi_core::core::i18n_keys::I18nKey::BtnLocalBackup
+                            .text()
+                            .to_owned(),
+                    )
+                    .button_label(
+                        clippi_core::core::i18n_keys::I18nKey::BtnLocalBackup
+                            .text()
+                            .to_owned(),
+                    )
+                    .file_name(format!(
+                        "clippi-backup-{}.zip",
+                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    ))
+                    .filter(FileFilter::new("Clippi ZIP", ["zip"]))
+                    .save_file()
+                    .await;
+                match answer {
+                    Ok(Some(path)) => {
+                        std::thread::spawn(move || {
+                            let result = clippi_core::core::backup::create_selected(
+                                &settings, &path, contents,
+                            );
+                            if let Ok(mut slot) = DATA_RESULT.lock() {
+                                *slot = Some(DataOpResult::Backup(result));
+                            }
+                        });
+                    }
+                    Ok(None) => update(|rt| {
+                        if let Some(dialog) = rt.data_dialog.as_mut() {
+                            dialog.busy = false;
+                        }
+                    }),
+                    Err(error) => {
+                        log::warn!("backup file dialog failed: {error}");
+                        update(|rt| {
+                            if let Some(dialog) = rt.data_dialog.as_mut() {
+                                dialog.busy = false;
+                            }
+                        });
+                        show_warning_toast(
+                            clippi_core::core::i18n_keys::I18nKey::LocalBackupFailed.text(),
+                        );
+                    }
+                }
+            });
+        }
+        DataDialogKind::Restore => {
+            if !dialog.ready {
+                return;
+            }
+            PENDING_RESTORE_SELECTION.with(|slot| *slot.borrow_mut() = Some(contents));
+            begin_hold_confirm(ConfirmKind::RestoreBackup);
+        }
+    }
+}
+
+pub fn poll_data_ops() {
+    let result = DATA_RESULT.lock().ok().and_then(|mut slot| slot.take());
+    match result {
+        Some(DataOpResult::Backup(Ok(()))) => {
+            update(|rt| rt.data_dialog = None);
+            show_toast_info(clippi_core::core::i18n_keys::I18nKey::LocalBackupDone.text());
+        }
+        Some(DataOpResult::Backup(Err(error))) => {
+            log::error!("local backup failed: {error}");
+            update(|rt| {
+                if let Some(dialog) = rt.data_dialog.as_mut() {
+                    dialog.busy = false;
+                }
+            });
+            show_warning_toast(clippi_core::core::i18n_keys::I18nKey::LocalBackupFailed.text());
+        }
+        Some(DataOpResult::RestorePrepared(Ok(prepared))) => {
+            let contents = prepared.contents();
+            PREPARED_RESTORE.with(|slot| *slot.borrow_mut() = Some(prepared));
+            update(|rt| {
+                rt.data_dialog = Some(DataDialogState {
+                    kind: DataDialogKind::Restore,
+                    settings: contents.settings,
+                    data: contents.data,
+                    available_settings: contents.settings,
+                    available_data: contents.data,
+                    busy: false,
+                    ready: true,
+                });
+            });
+        }
+        Some(DataOpResult::RestorePrepared(Err(error))) => {
+            log::error!("local restore prepare failed: {error}");
+            update(|rt| rt.data_dialog = None);
+            if error == clippi_core::core::backup::PLATFORM_MISMATCH {
+                show_warning_toast(
+                    clippi_core::core::i18n_keys::I18nKey::LocalRestorePlatformMismatch.text(),
+                );
+            } else {
+                show_warning_toast(
+                    clippi_core::core::i18n_keys::I18nKey::LocalRestoreFailed.text(),
+                );
+            }
+        }
+        None => {}
+    }
+}
+
+fn finish_restore_backup() {
+    let prepared = PREPARED_RESTORE.with(|slot| slot.borrow_mut().take());
+    let selection = PENDING_RESTORE_SELECTION.with(|slot| slot.borrow_mut().take());
+    let (Some(prepared), Some(selection)) = (prepared, selection) else {
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    };
+    let previous = with_settings(|settings| settings.clone());
+    let outcome = prepared.restore(&previous, selection);
+    let failure: bool;
+    match outcome {
+        Ok(mut settings) => {
+            if !selection.settings {
+                let restored_path = settings.db_path.clone();
+                settings = previous.clone();
+                settings.db_path = restored_path;
+            } else if !selection.data {
+                settings.db_path = previous.db_path.clone();
+            }
+            let commit = settings
+                .save_atomic_to(&clippi_core::core::paths::config_path())
+                .and_then(|()| clippi_core::core::settings::spawn_new_process());
+            match commit {
+                Ok(()) => {
+                    app_update(|app| app.settings = settings);
+                    update(|rt| {
+                        rt.confirm = None;
+                        rt.confirm_token += 1;
+                        rt.data_dialog = None;
+                    });
+                    nsh_core::element::desktop::quit();
+                    return;
+                }
+                Err(error) => {
+                    log::error!("local restore commit/restart failed: {error}");
+                    if let Err(rollback) =
+                        previous.save_atomic_to(&clippi_core::core::paths::config_path())
+                    {
+                        log::error!("restore settings rollback failed: {rollback}");
+                    }
+                    failure = true;
+                }
+            }
+        }
+        Err(error) => {
+            log::error!("local restore failed: {error}");
+            failure = true;
+        }
+    }
+    update(|rt| {
+        rt.confirm = None;
+        rt.confirm_token += 1;
+        if let Some(dialog) = rt.data_dialog.as_mut() {
+            dialog.busy = false;
+        }
+    });
+    if failure {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::LocalRestoreFailed.text());
+    }
+}
+
+pub fn start_change_db_flow() {
+    spawn(async move {
+        let answer = file_dialog()
+            .title(
+                clippi_core::core::i18n_keys::I18nKey::BtnChange
+                    .text()
+                    .to_owned(),
+            )
+            .file_name("clippi.db")
+            .filter(FileFilter::new("Clippi DB", ["db"]))
+            .save_file()
+            .await;
+        match answer {
+            Ok(Some(path)) => {
+                let old = with_settings(|settings| settings.resolve_db_path());
+                if old == path {
+                    show_toast_info(clippi_core::core::i18n_keys::I18nKey::ErrSamePath.text());
+                    return;
+                }
+                PENDING_DB_PATH.with(|slot| *slot.borrow_mut() = Some(path));
+                begin_hold_confirm(ConfirmKind::MigrateDb);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("choose database path failed: {error}");
+                show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ErrDataOp.text());
+            }
+        }
+    });
+}
+
+fn finish_migrate_db() {
+    let Some(new_path) = PENDING_DB_PATH.with(|slot| slot.borrow_mut().take()) else {
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    };
+    let previous = with_settings(|settings| settings.clone());
+    let old = previous.resolve_db_path();
+    if old == new_path {
+        show_toast_info(clippi_core::core::i18n_keys::I18nKey::ErrSamePath.text());
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    }
+    if !clippi_core::services::usage_touch::flush() {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ErrUsagePending.text());
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    }
+    let checkpointed = app_update(|app| app.db.checkpoint_for_migration().is_ok()).unwrap_or(false);
+    if !checkpointed {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ErrDataOp.text());
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    }
+    if let Err(error) = clippi_core::core::settings::migrate_database(&old, &new_path) {
+        log::error!("migrate database failed: {error}");
+        show_warning_toast(&error);
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    }
+    let mut migrated = previous.clone();
+    migrated.db_path = new_path.to_string_lossy().to_string();
+    if let Err(error) = migrated.save_result() {
+        log::error!("save migrated settings failed: {error}");
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ErrDataOp.text());
+        update(|rt| {
+            rt.confirm = None;
+            rt.confirm_token += 1;
+        });
+        return;
+    }
+    match clippi_core::core::settings::spawn_new_process() {
+        Ok(()) => {
+            app_update(|app| app.settings = migrated);
+            update(|rt| {
+                rt.confirm = None;
+                rt.confirm_token += 1;
+            });
+            nsh_core::element::desktop::quit();
+        }
+        Err(error) => {
+            log::error!("restart after database migration failed: {error}");
+            if let Err(rollback) = previous.save_result() {
+                log::error!("database migration rollback failed: {rollback}");
+            }
+            show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ToastRestartFailed.text());
+            update(|rt| {
+                rt.confirm = None;
+                rt.confirm_token += 1;
+            });
+        }
+    }
+}
+
+pub fn cleanup_now() {
+    use clippi_core::core::cache_cleanup::{CleanupOptions, CleanupSyncScope};
+    let (interval, retention_days, clean_stale, include_images, favorites_only) =
+        with_settings(|settings| {
+            (
+                settings.cleanup_interval.clone(),
+                settings.retention_days,
+                settings.cleanup_stale_items,
+                settings.sync_include_images,
+                settings.sync_favorites_only,
+            )
+        });
+    let options = CleanupOptions {
+        clean_orphan_cache: true,
+        clean_expired_tombstones: true,
+        retention_days: (retention_days > 0).then_some(retention_days),
+        clean_stale_items: clean_stale,
+    };
+    let scope = CleanupSyncScope {
+        include_images,
+        favorites_only,
+        device_name: clippi_core::services::backends::local_folder::hostname(),
+    };
+    let Some(stats) = with_app(|app| {
+        clippi_core::core::cache_cleanup::run_cleanup_with_options(&app.db, &options, Some(&scope))
+    }) else {
+        show_warning_toast(
+            clippi_core::core::i18n_keys::I18nKey::ToastDataMaintenanceFailed.text(),
+        );
+        return;
+    };
+    for id in &stats.deleted_hotkey_item_ids {
+        crate::runtime::unregister_item_hotkey(*id);
+    }
+    let today = chrono::Local::now().date_naive();
+    let complete = stats.scan_complete && stats.cache_remove_failed == 0 && !stats.retention_failed;
+    if complete {
+        let cache_marker = match interval.as_str() {
+            "weekly" => {
+                let week = chrono::Datelike::iso_week(&today);
+                Some(format!("{}-W{:02}", week.year(), week.week()))
+            }
+            "never" | "" => None,
+            _ => Some(today.format("%Y-%m-%d").to_string()),
+        };
+        let retention_marker = (retention_days > 0).then(|| today.format("%Y-%m-%d").to_string());
+        save_settings(|settings| {
+            if let Some(marker) = cache_marker {
+                settings.cleanup_last_date = marker;
+            }
+            if let Some(marker) = retention_marker {
+                settings.retention_cleanup_last_date = marker;
+            }
+        });
+    }
+    if stats.sync_dirty {
+        app_update(|app| {
+            app.sync_dirty
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    app_update(|app| app.reload_items());
+    update(|rt| rt.sync_selection());
+    if !complete {
+        show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ToastCleanupFailed.text());
+    } else if stats.is_empty() {
+        show_toast_info(clippi_core::core::i18n_keys::I18nKey::ToastCleanupNone.text());
+    } else {
+        show_toast_info(clippi_core::core::i18n_keys::I18nKey::ToastCleanupDone.text());
+    }
 }
 
 // ── 传输站 ────────────────────────────────────────────────────────────────

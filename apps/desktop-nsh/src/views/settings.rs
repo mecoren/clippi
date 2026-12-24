@@ -1157,7 +1157,7 @@ fn keycap(p: Palette, s: f32, value: &str) -> impl IntoElement {
 }
 
 fn data_tab(p: Palette, s: f32) -> impl IntoElement {
-    let (db_path, max_items, retention_days, cleanup_interval, sync_enabled) =
+    let (db_path, max_items, retention_days, cleanup_interval, sync_enabled, cleanup_stale) =
         store::with_settings(|settings| {
             (
                 settings.resolve_db_path().display().to_string(),
@@ -1165,6 +1165,7 @@ fn data_tab(p: Palette, s: f32) -> impl IntoElement {
                 settings.retention_days,
                 settings.cleanup_interval.clone(),
                 settings.sync_enabled,
+                settings.cleanup_stale_items,
             )
         });
     let _ = sync_enabled;
@@ -1180,22 +1181,69 @@ fn data_tab(p: Palette, s: f32) -> impl IntoElement {
                 row(
                     p,
                     s,
-                    I18nKey::GroupStorage.text(),
+                    I18nKey::SettingDbPath.text(),
                     Some(db_path.as_str()),
-                    ui::chip(
-                        p,
-                        s,
-                        I18nKey::CtxOpenFolder.text().to_owned(),
-                        false,
-                        move || {
-                            let path = store::with_settings(|settings| settings.resolve_db_path());
-                            if let Some(parent) = path.parent() {
-                                let _ = clippi_core::platform::open_target::open(
-                                    &parent.display().to_string(),
-                                );
-                            }
-                        },
-                    ),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::CtxOpenFolder.text().to_owned(),
+                            false,
+                            move || {
+                                let path =
+                                    store::with_settings(|settings| settings.resolve_db_path());
+                                if let Some(parent) = path.parent() {
+                                    let _ = clippi_core::platform::open_target::open(
+                                        &parent.display().to_string(),
+                                    );
+                                }
+                            },
+                        ))
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            "change-db-path",
+                            I18nKey::BtnChange.text().to_owned(),
+                            false,
+                            store::start_change_db_flow,
+                        )),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupLocalBackup.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::GroupLocalBackup.text(),
+                    Some(I18nKey::DescLocalBackup.text()),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            "backup-open",
+                            I18nKey::BtnLocalBackup.text().to_owned(),
+                            true,
+                            store::open_backup_dialog,
+                        ))
+                        .child(ui::chip_with_id(
+                            p,
+                            s,
+                            "restore-open",
+                            I18nKey::BtnLocalRestore.text().to_owned(),
+                            false,
+                            store::open_restore_flow,
+                        )),
                 )
                 .into_element(),
             ],
@@ -1279,6 +1327,34 @@ fn data_tab(p: Palette, s: f32) -> impl IntoElement {
                                 });
                             },
                         )),
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingCleanupStaleItems.text(),
+                    Some(I18nKey::DescCleanupStaleItems.text()),
+                    cleanup_stale,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.cleanup_stale_items = !cleanup_stale;
+                        });
+                    },
+                )
+                .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::BtnCleanupNow.text(),
+                    None,
+                    ui::chip_with_id(
+                        p,
+                        s,
+                        "cleanup-now",
+                        I18nKey::BtnCleanupNow.text().to_owned(),
+                        true,
+                        store::cleanup_now,
+                    ),
                 )
                 .into_element(),
             ],

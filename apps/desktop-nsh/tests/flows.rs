@@ -319,6 +319,28 @@ fn sync_backend_crud_test_and_actions() {
 }
 
 #[test]
+fn data_tab_backup_dialog_and_cleanup_now() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    app.press("数据").unwrap();
+    app.wait_for("存储位置").unwrap();
+    for text in ["本地备份与恢复", "立即清理", "更改"] {
+        assert!(app.screen().shows(text), "missing data text: {text}");
+    }
+    app.press("id:backup-open").unwrap();
+    app.wait_for("id:data-dialog").unwrap();
+    assert!(app.screen().shows("选择备份内容"));
+    app.press("id:backup-data").unwrap();
+    app.press("id:data-dialog-cancel").unwrap();
+    app.wait_for_gone("id:data-dialog", std::time::Duration::from_secs(3))
+        .unwrap();
+    app.press("id:cleanup-now").unwrap();
+    app.wait_for("没有需要清理的数据").unwrap();
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();

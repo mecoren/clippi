@@ -1483,6 +1483,7 @@ pub fn overlays_root() -> Vec<AnyElement> {
     out.push(crate::views::dialogs::blacklist_overlay(p, s));
     out.push(crate::views::dialogs::font_picker_overlay(p, s));
     out.push(crate::views::backend_editor::overlay(p, s));
+    out.push(crate::views::dialogs::data_dialog_overlay(p, s));
     if let Some(confirm) = confirm {
         out.push(confirm_dialog(p, s, confirm).into_element());
     }
@@ -1541,6 +1542,44 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
                 I18nKey::BtnClearData.text().to_owned()
             };
         }
+        ConfirmKind::RestoreBackup => {
+            title = if step == 1 {
+                I18nKey::RestoreConfirmStep1Title.text().to_owned()
+            } else {
+                I18nKey::RestoreConfirmStep2Title.text().to_owned()
+            };
+            message = if step == 1 {
+                format!(
+                    "{} {}",
+                    I18nKey::RestoreConfirmStep1Msg.text(),
+                    store::pending_restore_selection_labels()
+                )
+            } else {
+                I18nKey::RestoreConfirmStep2Msg.text().to_owned()
+            };
+            action_label = if step == 1 {
+                I18nKey::DialogStepContinue.text().to_owned()
+            } else {
+                I18nKey::RestoreConfirmFinalLabel.text().to_owned()
+            };
+        }
+        ConfirmKind::MigrateDb => {
+            title = if step == 1 {
+                I18nKey::ConfirmMoveDbStep1Title.text().to_owned()
+            } else {
+                I18nKey::ConfirmMoveDbStep2Title.text().to_owned()
+            };
+            message = if step == 1 {
+                I18nKey::ConfirmMoveDbMsg.text().to_owned()
+            } else {
+                I18nKey::ConfirmMoveDbStep2Msg.text().to_owned()
+            };
+            action_label = if step == 1 {
+                I18nKey::DialogStepContinue.text().to_owned()
+            } else {
+                I18nKey::DialogConfirm.text().to_owned()
+            };
+        }
         ConfirmKind::DeleteTag(id) => {
             let name = store::tags()
                 .into_iter()
@@ -1565,7 +1604,13 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
     if hold > 0 {
         action_label = I18nKey::DialogHoldLabel.fmt(&[&action_label, &hold.to_string()]);
     }
-    let needs_hold = matches!(kind, ConfirmKind::ClearData | ConfirmKind::DeleteTag(_));
+    let needs_hold = matches!(
+        kind,
+        ConfirmKind::ClearData
+            | ConfirmKind::DeleteTag(_)
+            | ConfirmKind::RestoreBackup
+            | ConfirmKind::MigrateDb
+    );
     let options = with_clear_options();
     view()
         .absolute()
@@ -1659,6 +1704,7 @@ fn confirm_dialog(p: Palette, s: f32, confirm: store::ConfirmState) -> impl Into
                                 ConfirmKind::DeleteItem(_)
                                     | ConfirmKind::DeleteTransfer(_)
                                     | ConfirmKind::DeleteTag(_)
+                                    | ConfirmKind::RestoreBackup
                             ),
                             ready,
                             store::confirm_proceed,
@@ -1707,7 +1753,10 @@ fn confirm_hold_seconds(confirm: &store::ConfirmState) -> u64 {
     if confirm.ready
         || !matches!(
             confirm.kind,
-            ConfirmKind::ClearData | ConfirmKind::DeleteTag(_)
+            ConfirmKind::ClearData
+                | ConfirmKind::DeleteTag(_)
+                | ConfirmKind::RestoreBackup
+                | ConfirmKind::MigrateDb
         )
     {
         return 0;

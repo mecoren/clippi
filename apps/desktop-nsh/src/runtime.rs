@@ -807,6 +807,7 @@ fn tick() {
         dirty = true;
     }
     store::poll_backend_test();
+    store::poll_data_ops();
     let alt_enabled = store::with_settings(|settings| settings.alt_shortcuts_enabled);
     let alt_down = alt_enabled && clippi_core::platform::hotkey::alt_is_down();
     if store::read(|rt| rt.alt_pressed) != alt_down {
