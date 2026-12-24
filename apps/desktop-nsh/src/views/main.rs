@@ -730,6 +730,7 @@ fn list_area(p: Palette, s: f32, load_error: Option<String>) -> impl IntoElement
             .into_element();
     }
     list(store::item_count, card_row)
+        .test_id("clipboard-list")
         .keys(|| store::read(|rt| rt.item_ids()))
         .on_load_more(store::load_more_items)
         .load_more_threshold(3.0)

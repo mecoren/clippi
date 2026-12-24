@@ -52,6 +52,24 @@ pub fn trim_process_working_set() {
     // --- no-op on unsupported platforms ---
 }
 
+/// 当前进程工作集大小（字节），用于隐藏/释放资源后的内存回落验证与诊断。
+#[cfg(target_os = "windows")]
+pub fn process_working_set_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    (ok != 0).then_some(counters.WorkingSetSize as u64)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn process_working_set_bytes() -> Option<u64> {
+    None
+}
+
 /// Set when a background WAL checkpoint finished and the process should trim
 /// its working set once that thread is gone.
 ///

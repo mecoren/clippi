@@ -45,6 +45,7 @@ pub fn hide_main() {
     {
         window.hide();
         store::release_hidden_resources();
+        clippi_core::platform::util::trim_process_working_set();
     }
 }
 
@@ -1121,6 +1122,9 @@ fn tick() {
         || clippi_core::services::file_status::take_status_changed()
     {
         dirty = true;
+    }
+    if clippi_core::platform::util::take_working_set_trim_request() {
+        clippi_core::platform::util::trim_process_working_set();
     }
     if store::read(|rt| rt.quick_open) {
         for key in clippi_core::platform::keyboard_hook::take_events() {
