@@ -118,13 +118,31 @@ fn main_ready() -> bool {
 
 fn bind_keys() {
     on_key("up", |_| {
-        if main_ready() {
+        if store::read(|rt| rt.route) == store::Route::Emoji {
+            store::emoji_move_vertical(false);
+        } else if main_ready() {
             store::focus_next(-1);
         }
     });
     on_key("down", |_| {
-        if main_ready() {
+        if store::read(|rt| rt.route) == store::Route::Emoji {
+            store::emoji_move_vertical(true);
+        } else if main_ready() {
             store::focus_next(1);
+        }
+    });
+    on_key("left", |_| {
+        if store::read(|rt| rt.route) == store::Route::Emoji
+            && store::read(|rt| rt.emoji_keyboard_nav)
+        {
+            store::emoji_move_horizontal(-1);
+        }
+    });
+    on_key("right", |_| {
+        if store::read(|rt| rt.route) == store::Route::Emoji
+            && store::read(|rt| rt.emoji_keyboard_nav)
+        {
+            store::emoji_move_horizontal(1);
         }
     });
     on_key("enter", |_| {
@@ -150,6 +168,10 @@ fn bind_keys() {
             } else {
                 store::cancel_hotkey_recording();
             }
+            return;
+        }
+        if store::read(|rt| rt.route) == store::Route::Emoji {
+            store::emoji_paste_selected();
             return;
         }
         if main_ready() {

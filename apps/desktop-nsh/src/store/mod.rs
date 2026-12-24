@@ -3,6 +3,7 @@
 
 use clippi_core::core::emoji::{EmojiEntry, emojis, extra_entries};
 use clippi_core::core::i18n::set_language as set_i18n_language;
+use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::settings::AppSettings;
 use clippi_core::core::types::{
     ClipboardItem, ContentType, DisplayKind, FileData, HotkeyPasteFormat,
@@ -302,8 +303,12 @@ pub struct Runtime {
     pub editor: Option<EditorState>,
     pub preview_id: Option<i64>,
     pub emoji_tab: usize,
+    pub emoji_category: usize,
     pub emoji_query: String,
     pub emoji_items: Vec<EmojiCell>,
+    pub emoji_recent_len: usize,
+    pub emoji_selected: usize,
+    pub emoji_keyboard_nav: bool,
     pub confirm: Option<ConfirmState>,
     confirm_token: u64,
     pub load_error: Option<String>,
@@ -342,8 +347,12 @@ impl Default for Runtime {
             editor: None,
             preview_id: None,
             emoji_tab: 0,
+            emoji_category: 1,
             emoji_query: String::new(),
             emoji_items: Vec::new(),
+            emoji_recent_len: 0,
+            emoji_selected: 0,
+            emoji_keyboard_nav: false,
             confirm: None,
             confirm_token: 0,
             load_error: None,
@@ -448,6 +457,127 @@ pub fn notify() {
     runtime().update(|rt| rt.rev = rt.rev.wrapping_add(1));
 }
 
+pub const EMOJI_COLUMNS: usize = 8;
+
+const EMOJI_CATEGORIES: [I18nKey; 9] = [
+    I18nKey::EmojiCategorySmileys,
+    I18nKey::EmojiCategoryPeople,
+    I18nKey::EmojiCategoryNature,
+    I18nKey::EmojiCategoryFood,
+    I18nKey::EmojiCategoryTravel,
+    I18nKey::EmojiCategoryActivities,
+    I18nKey::EmojiCategoryObjects,
+    I18nKey::EmojiSymbols,
+    I18nKey::EmojiCategoryFlags,
+];
+
+/// 当前标签栏的分类键：索引 0 为「最近使用」，其后为各类型数据集分类。
+pub fn emoji_category_labels(tab: usize) -> Vec<I18nKey> {
+    let mut keys = vec![I18nKey::EmojiRecent];
+    match tab {
+        1 => keys.extend(
+            clippi_core::core::kaomoji::CATEGORIES
+                .iter()
+                .map(|(key, _)| *key),
+        ),
+        2 => keys.extend(
+            clippi_core::core::symbols::CATEGORIES
+                .iter()
+                .map(|(key, _)| *key),
+        ),
+        _ => keys.extend(EMOJI_CATEGORIES),
+    }
+    keys
+}
+
+fn build_emoji_items(
+    tab: usize,
+    category: usize,
+    query: &str,
+    recent: &[String],
+) -> (Vec<EmojiCell>, usize) {
+    let query = query.trim().to_lowercase();
+    let data: &[EmojiEntry] = match tab {
+        1 => extra_entries(true),
+        2 => extra_entries(false),
+        _ => emojis(),
+    };
+    let searching = !query.is_empty();
+    let mut items: Vec<EmojiCell> = Vec::new();
+    let mut recent_len = 0;
+    if !searching && (category == 0 || (tab == 0 && category == 1)) {
+        for text in recent {
+            if let Some(entry) = data.iter().find(|entry| entry.text == *text)
+                && !items.iter().any(|cell| cell.text == entry.text)
+            {
+                items.push(EmojiCell {
+                    text: entry.text.clone(),
+                    label: entry.label().to_owned(),
+                });
+            }
+        }
+        if category == 1 {
+            items.truncate(EMOJI_COLUMNS);
+        }
+        recent_len = items.len();
+    }
+    if searching || category != 0 {
+        let category_index = category.saturating_sub(1);
+        for entry in data {
+            if searching {
+                if !entry.matches(&query) {
+                    continue;
+                }
+            } else if tab == 2 {
+                if !clippi_core::core::symbols::in_category(entry, category_index) {
+                    continue;
+                }
+            } else if tab == 1 {
+                if !clippi_core::core::kaomoji::in_category(entry, category_index) {
+                    continue;
+                }
+            } else if entry.variant
+                || entry.group != clippi_core::core::emoji::PICKER_GROUPS[category_index]
+            {
+                continue;
+            }
+            if items.iter().any(|cell| cell.text == entry.text) {
+                continue;
+            }
+            items.push(EmojiCell {
+                text: entry.text.clone(),
+                label: entry.label().to_owned(),
+            });
+        }
+        if tab == 2 && category == 1 && !searching {
+            items.sort_by_key(|cell| {
+                clippi_core::core::symbols::COMMON
+                    .find(cell.text.as_str())
+                    .unwrap_or(usize::MAX)
+            });
+        }
+    }
+    (items, recent_len)
+}
+
+/// 上下切换选中项：最近使用行可能不满一行，按实际列数落位。
+pub fn emoji_vertical_target(
+    selected: usize,
+    down: bool,
+    tab: usize,
+    category: usize,
+    query: &str,
+    recent_len: usize,
+    len: usize,
+) -> usize {
+    let recent = if tab == 0 && category == 1 && query.trim().is_empty() {
+        recent_len
+    } else {
+        0
+    };
+    clippi_core::core::emoji::vertical_selection(selected, down, EMOJI_COLUMNS, recent, len)
+}
+
 impl Runtime {
     pub fn item_ids(&self) -> Vec<i64> {
         with_app(|app| app.items.iter().map(|item| item.id).collect()).unwrap_or_default()
@@ -476,48 +606,26 @@ impl Runtime {
     }
 
     fn refresh_emoji(&mut self) {
-        let query = self.emoji_query.trim().to_lowercase();
-        let (recent, data): (Vec<String>, &[EmojiEntry]) = match self.emoji_tab {
-            1 => (
-                with_settings(|s| s.recent_kaomojis.clone()),
-                extra_entries(true),
-            ),
-            2 => (
-                with_settings(|s| s.recent_symbols.clone()),
-                extra_entries(false),
-            ),
-            _ => (with_settings(|s| s.recent_emojis.clone()), emojis()),
+        let max_category = emoji_category_labels(self.emoji_tab)
+            .len()
+            .saturating_sub(1);
+        if self.emoji_category > max_category {
+            self.emoji_category = max_category;
+        }
+        let recent: Vec<String> = match self.emoji_tab {
+            1 => with_settings(|s| s.recent_kaomojis.clone()),
+            2 => with_settings(|s| s.recent_symbols.clone()),
+            _ => with_settings(|s| s.recent_emojis.clone()),
         };
-        let mut items = Vec::new();
-        if query.is_empty() {
-            for text in recent.iter().take(24) {
-                let label = data
-                    .iter()
-                    .find(|entry| entry.text == *text)
-                    .map(|entry| entry.label().to_owned())
-                    .unwrap_or_default();
-                items.push(EmojiCell {
-                    text: text.clone(),
-                    label,
-                });
-            }
-        }
-        for entry in data {
-            if !query.is_empty() && !entry.matches(&query) {
-                continue;
-            }
-            if items.iter().any(|cell| cell.text == entry.text) {
-                continue;
-            }
-            items.push(EmojiCell {
-                text: entry.text.clone(),
-                label: entry.label().to_owned(),
-            });
-            if items.len() >= 336 {
-                break;
-            }
-        }
+        let (items, recent_len) = build_emoji_items(
+            self.emoji_tab,
+            self.emoji_category,
+            &self.emoji_query,
+            &recent,
+        );
         self.emoji_items = items;
+        self.emoji_recent_len = recent_len;
+        self.emoji_selected = 0;
     }
 }
 
@@ -632,6 +740,11 @@ pub fn set_route(route: Route) {
         rt.font_picker_open = false;
         rt.backend_editor = None;
         rt.data_dialog = None;
+        rt.emoji_selected = 0;
+        rt.emoji_keyboard_nav = false;
+        if route == Route::Emoji {
+            rt.refresh_emoji();
+        }
     });
     sync_route(route);
 }
@@ -2142,8 +2255,20 @@ pub fn editor_tool_text(tool: &str, text: &str) -> String {
 
 pub fn emoji_set_tab(tab: usize) {
     update(|rt| {
-        rt.emoji_tab = tab;
+        rt.emoji_tab = tab.min(2);
+        rt.emoji_category = 1;
         rt.emoji_query.clear();
+        rt.emoji_keyboard_nav = false;
+        rt.refresh_emoji();
+    });
+}
+
+pub fn emoji_set_category(category: usize) {
+    update(|rt| {
+        let max = emoji_category_labels(rt.emoji_tab).len().saturating_sub(1);
+        rt.emoji_category = category.min(max);
+        rt.emoji_query.clear();
+        rt.emoji_keyboard_nav = false;
         rt.refresh_emoji();
     });
 }
@@ -2151,8 +2276,50 @@ pub fn emoji_set_tab(tab: usize) {
 pub fn emoji_set_query(query: String) {
     update(|rt| {
         rt.emoji_query = query;
+        rt.emoji_keyboard_nav = false;
         rt.refresh_emoji();
     });
+}
+
+pub fn emoji_move_vertical(down: bool) {
+    update(|rt| {
+        let len = rt.emoji_items.len();
+        if len == 0 {
+            return;
+        }
+        rt.emoji_selected = emoji_vertical_target(
+            rt.emoji_selected,
+            down,
+            rt.emoji_tab,
+            rt.emoji_category,
+            &rt.emoji_query,
+            rt.emoji_recent_len,
+            len,
+        );
+        rt.emoji_keyboard_nav = true;
+    });
+}
+
+pub fn emoji_move_horizontal(delta: i64) {
+    update(|rt| {
+        let len = rt.emoji_items.len();
+        if len == 0 {
+            return;
+        }
+        rt.emoji_selected = (rt.emoji_selected as i64 + delta).clamp(0, len as i64 - 1) as usize;
+        rt.emoji_keyboard_nav = true;
+    });
+}
+
+pub fn emoji_paste_selected() {
+    let text = read(|rt| {
+        rt.emoji_items
+            .get(rt.emoji_selected)
+            .map(|cell| cell.text.clone())
+    });
+    if let Some(text) = text {
+        emoji_pick(text);
+    }
 }
 
 pub fn emoji_pick(text: String) {
@@ -2356,6 +2523,9 @@ pub fn release_hidden_resources() {
         rt.alt_pressed = false;
         rt.emoji_items = Vec::new();
         rt.emoji_items.shrink_to_fit();
+        rt.emoji_recent_len = 0;
+        rt.emoji_selected = 0;
+        rt.emoji_keyboard_nav = false;
     });
     app_update(|app| {
         app.items.clear();
@@ -3560,5 +3730,70 @@ mod tests {
         );
         assert_eq!(parse_hotkey_format(""), HotkeyPasteFormat::Default);
         assert_eq!(parse_hotkey_format("unknown"), HotkeyPasteFormat::Default);
+    }
+
+    #[test]
+    fn emoji_categories_cover_all_kinds() {
+        assert_eq!(emoji_category_labels(0).len(), 10);
+        assert_eq!(
+            emoji_category_labels(1).len(),
+            1 + clippi_core::core::kaomoji::CATEGORIES.len()
+        );
+        assert_eq!(
+            emoji_category_labels(2).len(),
+            1 + clippi_core::core::symbols::CATEGORIES.len()
+        );
+        assert_eq!(emoji_category_labels(0)[0], I18nKey::EmojiRecent);
+    }
+
+    #[test]
+    fn emoji_items_split_recent_and_unicode_groups() {
+        let (empty, recent) = build_emoji_items(0, 0, "", &[]);
+        assert!(empty.is_empty());
+        assert_eq!(recent, 0);
+
+        let (items, recent) = build_emoji_items(0, 1, "", &["😂".to_owned()]);
+        assert_eq!(recent, 1);
+        assert_eq!(items[0].text, "😂");
+        assert!(
+            items
+                .iter()
+                .any(|cell| cell.text == "👋" || cell.text == "😀")
+        );
+
+        let (recent_only, recent) =
+            build_emoji_items(0, 0, "", &["😂".to_owned(), "👋".to_owned()]);
+        assert_eq!(recent, 2);
+        assert_eq!(recent_only.len(), 2);
+        assert_eq!(recent_only[0].text, "😂");
+
+        let (people, _) = build_emoji_items(0, 2, "", &[]);
+        assert!(people.iter().any(|cell| cell.text == "👋"));
+        assert!(!people.iter().any(|cell| cell.text == "😂"));
+    }
+
+    #[test]
+    fn emoji_search_spans_categories_and_kinds() {
+        let (joy, recent) = build_emoji_items(0, 3, "joy", &[]);
+        assert_eq!(recent, 0);
+        assert!(joy.iter().any(|cell| cell.text == "😂"));
+
+        let kaomoji = "(╯°□°)╯︵ ┻━┻";
+        let (recent_kaomoji, recent) = build_emoji_items(1, 0, "", &[kaomoji.to_owned()]);
+        assert_eq!(recent, 1);
+        assert_eq!(recent_kaomoji[0].text, kaomoji);
+
+        let (symbols, _) = build_emoji_items(2, 1, "", &[]);
+        assert_eq!(symbols.first().map(|cell| cell.text.as_str()), Some("✓"));
+    }
+
+    #[test]
+    fn emoji_vertical_navigation_uses_recent_row() {
+        assert_eq!(emoji_vertical_target(0, true, 0, 1, "", 3, 50), 3);
+        assert_eq!(emoji_vertical_target(3, false, 0, 1, "", 3, 50), 0);
+        assert_eq!(emoji_vertical_target(3, true, 0, 1, "", 3, 50), 11);
+        assert_eq!(emoji_vertical_target(11, false, 0, 1, "", 3, 50), 3);
+        assert_eq!(emoji_vertical_target(0, true, 0, 0, "", 3, 50), 8);
+        assert_eq!(emoji_vertical_target(0, true, 0, 1, "joy", 3, 50), 8);
     }
 }

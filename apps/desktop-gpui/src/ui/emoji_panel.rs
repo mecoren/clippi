@@ -8,7 +8,7 @@ use super::design::palette::Palette;
 use super::filter_bar::{filter_chip, filter_toolbar};
 use super::font::fs;
 use super::widgets;
-use clippi_core::core::emoji::{self, EmojiEntry};
+use clippi_core::core::emoji::{self, vertical_selection, EmojiEntry};
 use clippi_core::core::i18n_keys::I18nKey;
 use clippi_core::core::{kaomoji, symbols};
 use clippi_core::state::app::AppState;
@@ -25,33 +25,6 @@ const EMOJI_CATEGORIES: &[(I18nKey, &str)] = &[
     (I18nKey::EmojiSymbols, "HashIcon"),
     (I18nKey::EmojiCategoryFlags, "FlagIcon"),
 ];
-
-// The recent row can be shorter than the regular grid and has a heading below it.
-fn vertical_selection(
-    index: usize,
-    down: bool,
-    columns: usize,
-    recent: usize,
-    len: usize,
-) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    let next = if recent > 0 && index < recent {
-        if down && recent < len {
-            recent + index
-        } else {
-            index
-        }
-    } else if recent > 0 && index < recent + columns && !down {
-        (index - recent).min(recent - 1)
-    } else if down {
-        index.saturating_add(columns)
-    } else {
-        index.saturating_sub(columns)
-    };
-    next.min(len - 1)
-}
 
 pub enum EmojiPanelEvent {
     Back,
@@ -584,29 +557,9 @@ impl Render for EmojiPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{vertical_selection, EMOJI_CATEGORIES};
+    use super::EMOJI_CATEGORIES;
     use clippi_core::core::i18n_keys::I18nKey;
     use clippi_core::core::{kaomoji, symbols};
-
-    #[test]
-    fn vertical_navigation_respects_partial_recent_row() {
-        assert_eq!(vertical_selection(0, true, 8, 1, 25), 1);
-        assert_eq!(vertical_selection(1, false, 8, 1, 25), 0);
-        assert_eq!(vertical_selection(8, false, 8, 1, 25), 0);
-        assert_eq!(vertical_selection(2, true, 8, 3, 25), 5);
-        assert_eq!(vertical_selection(5, false, 8, 3, 25), 2);
-        assert_eq!(vertical_selection(3, true, 8, 3, 25), 11);
-        assert_eq!(vertical_selection(11, false, 8, 3, 25), 3);
-    }
-
-    #[test]
-    fn vertical_navigation_handles_regular_and_empty_grids() {
-        assert_eq!(vertical_selection(0, true, 8, 0, 25), 8);
-        assert_eq!(vertical_selection(8, false, 8, 0, 25), 0);
-        assert_eq!(vertical_selection(24, true, 8, 0, 25), 24);
-        assert_eq!(vertical_selection(0, true, 8, 0, 0), 0);
-        assert_eq!(vertical_selection(0, true, 8, 1, 1), 0);
-    }
 
     #[test]
     fn picker_category_labels_are_registered_i18n_keys() {

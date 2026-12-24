@@ -577,3 +577,30 @@ fn tag_picker_creates_and_assigns_a_tag() {
     app.wait_for_gone("搜索或创建标签", std::time::Duration::from_secs(3))
         .unwrap();
 }
+
+#[test]
+fn emoji_panel_categories_tabs_and_search() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press_key("alt+e").unwrap();
+    app.wait_for("id:emoji-cat-0").unwrap();
+    assert!(app.screen().shows("笑脸与情感"));
+    app.press("id:emoji-cat-0").unwrap();
+    app.wait_for("还没有最近使用").unwrap();
+    app.press("id:emoji-kind-1").unwrap();
+    app.wait_for("id:emoji-cat-1").unwrap();
+    assert!(app.screen().shows("可爱"));
+    app.press_key("down").unwrap();
+    app.press_key("right").unwrap();
+    app.type_text("text:搜索颜文字…", "笑").unwrap();
+    app.settle();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|text| text.starts_with("搜索结果")),
+        "missing search results title: {texts:?}"
+    );
+    app.press_key("down").unwrap();
+    app.press_key("up").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("＋ 新建条目").unwrap();
+}
