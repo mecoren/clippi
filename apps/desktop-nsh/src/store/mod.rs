@@ -366,6 +366,8 @@ pub struct Runtime {
     pub hover_preview_anchor_x: f32,
     pub hover_preview_anchor_y: f32,
     pub hover_preview_hold: bool,
+    pub search_pending: Option<String>,
+    pub search_debounce_token: u64,
 }
 
 impl Default for Runtime {
@@ -429,6 +431,8 @@ impl Default for Runtime {
             hover_preview_anchor_x: 0.0,
             hover_preview_anchor_y: 0.0,
             hover_preview_hold: false,
+            search_pending: None,
+            search_debounce_token: 0,
         };
         ensure_app();
         runtime.load_error = LOAD_ERROR.with(|error| error.borrow().clone());
@@ -860,13 +864,62 @@ pub fn open_settings(tab: usize) {
     sync_route(Route::Settings);
 }
 
-pub fn set_search(keyword: String) {
+pub const SEARCH_DEBOUNCE_MS: u64 = 150;
+
+/// 输入框即时更新，过滤延迟 150ms；空查询立即生效。
+pub fn set_search_debounced(keyword: String) -> Option<(u64, u64)> {
+    if keyword.trim().is_empty() {
+        apply_search_keyword(keyword);
+        return None;
+    }
+    let token = update(|rt| {
+        rt.search = keyword.clone();
+        rt.search_pending = Some(keyword);
+        rt.search_debounce_token = rt.search_debounce_token.wrapping_add(1);
+        rt.preview_id = None;
+        rt.search_debounce_token
+    });
+    Some((token, SEARCH_DEBOUNCE_MS))
+}
+
+pub fn commit_search(token: u64) {
+    let keyword = update(|rt| {
+        if rt.search_debounce_token != token {
+            return None;
+        }
+        rt.search_pending.take()
+    });
+    if let Some(keyword) = keyword {
+        app_update(|app| app.set_keyword(&keyword));
+        update(|rt| rt.sync_selection());
+    }
+}
+
+/// 粘贴前落定尚未触发的延迟查询，避免回车读到旧列表。
+pub fn flush_search() {
+    let keyword = update(|rt| {
+        rt.search_debounce_token = rt.search_debounce_token.wrapping_add(1);
+        rt.search_pending.take()
+    });
+    if let Some(keyword) = keyword {
+        app_update(|app| app.set_keyword(&keyword));
+        update(|rt| rt.sync_selection());
+    }
+}
+
+fn apply_search_keyword(keyword: String) {
     app_update(|app| app.set_keyword(&keyword));
     update(|rt| {
         rt.search = keyword;
+        rt.search_pending = None;
+        rt.search_debounce_token = rt.search_debounce_token.wrapping_add(1);
         rt.preview_id = None;
         rt.sync_selection();
     });
+}
+
+pub fn set_search(keyword: String) {
+    apply_search_keyword(keyword);
 }
 
 pub fn toggle_type_filter(key: &'static str) {
@@ -1027,6 +1080,7 @@ pub fn paste_item_plain(id: i64) {
 }
 
 pub fn paste_selected_default() {
+    flush_search();
     let id = read(|rt| rt.selected_id);
     if let Some(id) = id {
         paste_item_default(id);
@@ -2751,6 +2805,8 @@ pub fn release_hidden_resources() {
         rt.hover_preview_pending = None;
         rt.hover_preview_token = rt.hover_preview_token.wrapping_add(1);
         rt.hover_preview_hold = false;
+        rt.search_pending = None;
+        rt.search_debounce_token = rt.search_debounce_token.wrapping_add(1);
         rt.quick_open = false;
         rt.quick_search_armed = false;
         rt.tag_picker = None;

@@ -777,3 +777,19 @@ fn quick_window_opens_from_settings_and_hides_again() {
         .unwrap();
     assert!(app.screen().shows("同步筛选状态"));
 }
+
+#[test]
+fn search_debounces_before_filtering() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    create_item(&mut app, "alpha debounce");
+    create_item(&mut app, "beta debounce");
+    app.type_text("text:搜索剪贴板...", "alpha").unwrap();
+    assert!(app.screen().shows("beta debounce"));
+    app.run_for(std::time::Duration::from_millis(60)).unwrap();
+    assert!(app.screen().shows("beta debounce"));
+    app.run_for(std::time::Duration::from_millis(120)).unwrap();
+    app.wait_for_gone("beta debounce", std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(app.screen().shows("alpha debounce"));
+}

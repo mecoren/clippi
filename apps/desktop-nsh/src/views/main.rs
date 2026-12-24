@@ -303,7 +303,15 @@ fn search_row(p: Palette, s: f32) -> impl IntoElement {
                     input()
                         .element_ref(&search_ref)
                         .value(move || store::read(|rt| rt.search.clone()))
-                        .on_change(move |value: &str| store::set_search(value.to_owned()))
+                        .on_change(move |value: &str| {
+                            if let Some((token, delay)) =
+                                store::set_search_debounced(value.to_owned())
+                            {
+                                set_timeout(std::time::Duration::from_millis(delay), move || {
+                                    store::commit_search(token)
+                                });
+                            }
+                        })
                         .on_submit(move |_: &str| store::paste_selected_default())
                         .placeholder(I18nKey::SearchPlaceholderFull.text().to_owned())
                         .placeholder_color(p.ink_3)
