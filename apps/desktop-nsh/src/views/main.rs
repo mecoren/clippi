@@ -1306,6 +1306,7 @@ fn open_card_menu(id: i64, at: nsh_core::Point<nsh_core::Points>) {
         Some("delete"),
         move || store::request_delete(id),
     ));
+    store::mark_menu_opened();
     drop(popup_menu_at(items, at));
 }
 
@@ -1355,6 +1356,7 @@ fn open_batch_menu(at: nsh_core::Point<nsh_core::Points>) {
         Some("delete"),
         store::request_delete_selected,
     ));
+    store::mark_menu_opened();
     drop(popup_menu_at(items, at));
 }
 
@@ -1403,6 +1405,7 @@ fn open_card_more_menu(id: i64, at: nsh_core::Point<nsh_core::Points>) {
         Some("mod+t"),
         move || store::open_tag_picker_for_item(id),
     ));
+    store::mark_menu_opened();
     drop(popup_menu_at(items, at));
 }
 
@@ -1416,6 +1419,7 @@ fn open_clean_menu(id: i64, at: nsh_core::Point<nsh_core::Points>) {
             })
         })
         .collect();
+    store::mark_menu_opened();
     drop(popup_menu_at(items, at));
 }
 

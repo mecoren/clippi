@@ -9,6 +9,7 @@ pub mod store;
 mod theme;
 pub mod ui;
 mod views;
+mod window_position;
 
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{current_window, quit, window as app_window};

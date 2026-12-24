@@ -192,6 +192,8 @@ fn group(p: Palette, s: f32, title: &str, rows: Vec<AnyElement>) -> impl IntoEle
 
 fn general_tab(p: Palette, s: f32) -> impl IntoElement {
     let theme = store::with_settings(|settings| settings.theme.clone());
+    let theme_color = store::with_settings(|settings| settings.theme_color.clone());
+    let position_mode = store::with_settings(|settings| settings.window_position_mode.clone());
     let language = store::with_settings(|settings| settings.language.clone());
     let scale = store::with_settings(|settings| settings.font_size_scale.unwrap_or(1.0));
     let emoji = store::with_settings(|settings| settings.emoji_panel_enabled);
@@ -202,10 +204,29 @@ fn general_tab(p: Palette, s: f32) -> impl IntoElement {
     let auto_hide = store::with_settings(|settings| settings.auto_hide);
     let silent_start = store::with_settings(|settings| settings.silent_start);
     let confirm_delete = store::with_settings(|settings| settings.confirm_delete);
+    let auto_start = store::with_settings(|settings| settings.auto_start);
+    let hide_taskbar = store::with_settings(|settings| settings.hide_taskbar_icon);
+    let block_sys = store::with_settings(|settings| settings.block_system_window_behaviors);
     view()
         .flex()
         .flex_col()
         .gap(px(space::MD * s))
+        .child(group(
+            p,
+            s,
+            I18nKey::GroupStartup.text(),
+            vec![
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingAutoStart.text(),
+                    Some(I18nKey::DescAutoStart.text()),
+                    auto_start,
+                    move || store::set_auto_start_enabled(!auto_start),
+                )
+                .into_element(),
+            ],
+        ))
         .child(group(
             p,
             s,
@@ -270,6 +291,38 @@ fn general_tab(p: Palette, s: f32) -> impl IntoElement {
                         })),
                 )
                 .into_element(),
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingThemeColor.text(),
+                    Some(I18nKey::DescThemeColor.text()),
+                    view()
+                        .flex_row()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::ThemeColorDefault.text().to_owned(),
+                            theme_color != "system",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.theme_color = "default".to_owned();
+                                });
+                            },
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::ThemeColorSystem.text().to_owned(),
+                            theme_color == "system",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.theme_color = "system".to_owned();
+                                });
+                            },
+                        )),
+                )
+                .into_element(),
             ],
         ))
         .child(group(
@@ -314,16 +367,92 @@ fn general_tab(p: Palette, s: f32) -> impl IntoElement {
         .child(group(
             p,
             s,
+            I18nKey::GroupPosition.text(),
+            vec![
+                row(
+                    p,
+                    s,
+                    I18nKey::SettingPosition.text(),
+                    Some(I18nKey::DescPosition.text()),
+                    view()
+                        .flex_row()
+                        .gap(px(4.0 * s))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::PosCenter.text().to_owned(),
+                            position_mode.is_empty() || position_mode == "center",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.window_position_mode = "center".to_owned();
+                                });
+                            },
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::PosFollow.text().to_owned(),
+                            position_mode == "follow",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.window_position_mode = "follow".to_owned();
+                                });
+                            },
+                        ))
+                        .child(ui::chip(
+                            p,
+                            s,
+                            I18nKey::PosRemember.text().to_owned(),
+                            position_mode == "remember",
+                            || {
+                                store::save_settings(|settings| {
+                                    settings.window_position_mode = "remember".to_owned();
+                                });
+                            },
+                        )),
+                )
+                .into_element(),
+            ],
+        ))
+        .child(group(
+            p,
+            s,
             I18nKey::GroupWindow.text(),
             vec![
                 toggle_row(
                     p,
                     s,
                     I18nKey::SettingAutoHide.text(),
-                    None,
+                    Some(I18nKey::DescAutoHide.text()),
                     auto_hide,
                     move || {
                         store::save_settings(|settings| settings.auto_hide = !auto_hide);
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingHideTaskbar.text(),
+                    Some(I18nKey::DescHideTaskbar.text()),
+                    hide_taskbar,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.hide_taskbar_icon = !hide_taskbar;
+                        });
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingBlockSysBehavior.text(),
+                    Some(I18nKey::DescBlockSysBehavior.text()),
+                    block_sys,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.block_system_window_behaviors = !block_sys;
+                        });
                     },
                 )
                 .into_element(),
@@ -600,13 +729,14 @@ fn clipboard_tab(p: Palette, s: f32) -> impl IntoElement {
 }
 
 fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
-    let (main, quick, plain, quick_enabled, win_v, win_v_quick) =
+    let (main, quick, plain, quick_enabled, quick_sync, win_v, win_v_quick) =
         store::with_settings(|settings| {
             (
                 settings.hotkey.clone(),
                 settings.quick_hotkey.clone(),
                 settings.paste_plain_hotkey.clone(),
                 settings.quick_hotkey_enabled,
+                settings.quick_window_sync_filters,
                 settings.replace_system_win_v,
                 settings.win_v_opens_quick_window,
             )
@@ -631,12 +761,29 @@ fn hotkey_tab(p: Palette, s: f32) -> impl IntoElement {
                 toggle_row(
                     p,
                     s,
-                    I18nKey::QuickHotkeyLabel.text(),
-                    None,
+                    I18nKey::SettingQuickWindow.text(),
+                    Some(I18nKey::DescQuickWindow.text()),
                     quick_enabled,
                     move || {
                         store::save_settings(|settings| {
                             settings.quick_hotkey_enabled = !quick_enabled;
+                        });
+                    },
+                )
+                .into_element(),
+                toggle_row(
+                    p,
+                    s,
+                    I18nKey::SettingQuickSyncFilters.text(),
+                    Some(if quick_sync {
+                        I18nKey::DescQuickSyncFiltersOn.text()
+                    } else {
+                        I18nKey::DescQuickSyncFiltersOff.text()
+                    }),
+                    quick_sync,
+                    move || {
+                        store::save_settings(|settings| {
+                            settings.quick_window_sync_filters = !quick_sync;
                         });
                     },
                 )

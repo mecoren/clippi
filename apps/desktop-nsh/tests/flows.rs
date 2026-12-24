@@ -178,6 +178,32 @@ world"
 }
 
 #[test]
+fn settings_general_shows_window_and_startup_controls() {
+    let (mut app, _dir, _guard) = start();
+    app.wait_for("Clippi").unwrap();
+    app.press("⚙").unwrap();
+    app.wait_for("外观").unwrap();
+    for text in [
+        "开机自启",
+        "主题色",
+        "跟随系统",
+        "弹出位置",
+        "居中",
+        "跟随鼠标",
+        "记住位置",
+        "自动隐藏",
+        "隐藏任务栏图标",
+        "屏蔽系统窗口行为",
+    ] {
+        assert!(app.screen().shows(text), "missing settings text: {text}");
+    }
+    app.press("快捷键").unwrap();
+    app.wait_for("全局快捷键").unwrap();
+    assert!(app.screen().shows("快速粘贴窗口"));
+    assert!(app.screen().shows("同步筛选状态"));
+}
+
+#[test]
 fn clear_data_dialog_opens_and_cancel_keeps_items() {
     let (mut app, _dir, _guard) = start();
     app.wait_for("Clippi").unwrap();

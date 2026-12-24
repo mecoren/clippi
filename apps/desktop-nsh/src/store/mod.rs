@@ -21,6 +21,19 @@ thread_local! {
     static ROUTE_SIGNAL: RefCell<Option<Signal<Route>>> = const { RefCell::new(None) };
     static SEARCH_REF: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
     static EDIT_FIND: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+    static MENU_OPENED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
+}
+
+/// 原生弹出菜单打开时标记，失焦自动隐藏在此期间不触发。
+pub fn mark_menu_opened() {
+    MENU_OPENED.with(|slot| *slot.borrow_mut() = Some(std::time::Instant::now()));
+}
+
+pub fn menu_recently_opened() -> bool {
+    MENU_OPENED.with(|slot| {
+        slot.borrow()
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(1200))
+    })
 }
 
 pub fn editor_find_state() -> (String, String) {
@@ -1810,6 +1823,7 @@ pub fn save_settings<F: FnOnce(&mut AppSettings)>(change: F) {
         app.settings.save();
     });
     crate::runtime::apply_hotkey_settings();
+    crate::runtime::apply_window_preferences();
     notify();
 }
 
@@ -1836,6 +1850,86 @@ pub fn clear_toast() {
 pub fn recheck_update() {
     app_update(|app| app.show_toast("Update check is handled by the background runtime."));
     notify();
+}
+
+/// 保存主窗口几何（设置页「记住位置」使用）。
+pub fn save_window_geometry(x: f32, y: f32, width: f32, height: f32) {
+    if width <= 0.0 || height <= 0.0 || !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    app_update(|app| {
+        app.settings.saved_window_x = x.round() as i32;
+        app.settings.saved_window_y = y.round() as i32;
+        app.settings.saved_window_width = width;
+        app.settings.saved_window_height = height;
+        app.settings.save();
+    });
+}
+
+/// 窗口隐藏后释放列表/预览/Emoji 等缓存，显示时重新加载。
+pub fn release_hidden_resources() {
+    update(|rt| {
+        rt.preview_id = None;
+        rt.tag_picker = None;
+        rt.note_edit = None;
+        rt.hotkey_record = None;
+        rt.tag_panel_open = false;
+        rt.tag_edit = None;
+        rt.type_config_open = false;
+        rt.editor_find_open = false;
+        rt.alt_pressed = false;
+        rt.emoji_items = Vec::new();
+        rt.emoji_items.shrink_to_fit();
+    });
+    app_update(|app| {
+        app.items.clear();
+        app.items.shrink_to_fit();
+        app.tags.shrink_to_fit();
+    });
+}
+
+/// 窗口从隐藏重新显示时恢复列表与 Emoji 缓存。
+pub fn restore_after_show() {
+    app_update(|app| app.reload_items());
+    update(|rt| {
+        rt.sync_selection();
+        rt.refresh_emoji();
+    });
+}
+
+/// 注册/取消开机自启；失败与降级路径给出提示。
+pub fn set_auto_start_enabled(enabled: bool) {
+    use clippi_core::core::settings::{AutoStartChange, set_auto_start};
+    let outcome = match set_auto_start(enabled) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            log::error!("Failed to set auto-start: {error}");
+            show_warning_toast(clippi_core::core::i18n_keys::I18nKey::ToastAutoStartFailed.text());
+            return;
+        }
+    };
+    save_settings(|settings| settings.auto_start = enabled);
+    match outcome {
+        AutoStartChange::Applied => {}
+        #[cfg(target_os = "windows")]
+        AutoStartChange::AppliedWithoutElevation => {
+            show_warning_toast(
+                clippi_core::core::i18n_keys::I18nKey::ToastAutoStartWithoutElevation.text(),
+            );
+        }
+        #[cfg(target_os = "windows")]
+        AutoStartChange::KeptElevatedTask => {
+            show_warning_toast(
+                clippi_core::core::i18n_keys::I18nKey::ToastAutoStartKeptElevatedTask.text(),
+            );
+        }
+        #[cfg(target_os = "windows")]
+        AutoStartChange::LeftoverElevatedTask => {
+            show_warning_toast(
+                clippi_core::core::i18n_keys::I18nKey::ToastAutoStartLeftoverTask.text(),
+            );
+        }
+    }
 }
 
 // ── 传输站 ────────────────────────────────────────────────────────────────

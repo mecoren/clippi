@@ -10,9 +10,11 @@ use clippi_core::platform::tray::{TrayAction, TrayManager};
 use clippi_core::services::gpui_clipboard::GpuiClipboardService;
 use clippi_core::services::gpui_sync::GpuiSyncService;
 use clippi_core::services::transfer_station::GpuiTransferService;
+use nsh_core::desktop::{WindowAttributes, WindowFrame, WindowMode};
 use nsh_core::element::desktop::{WindowRef, quit};
 
 use crate::store;
+use crate::window_position::{self, WorkArea};
 use nsh_core::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,9 +32,131 @@ pub fn request_show() {
     SHOW_REQUESTED.store(true, Ordering::SeqCst);
 }
 
+fn headless() -> bool {
+    std::env::var_os("CLIPPI_NSH_HEADLESS").is_some()
+}
+
 pub fn hide_main() {
-    if let Some(window) = main_window() {
+    if let Some(window) = main_window()
+        && window.state().is_some_and(|state| state.visible)
+    {
         window.hide();
+        store::release_hidden_resources();
+    }
+}
+
+/// 应用任务栏图标与系统窗口行为设置。
+pub fn apply_window_preferences() {
+    let Some(window) = main_window() else {
+        return;
+    };
+    let (hide_taskbar, block_system) = store::with_settings(|settings| {
+        (
+            settings.hide_taskbar_icon,
+            settings.block_system_window_behaviors,
+        )
+    });
+    let mut attributes = WindowAttributes::default();
+    attributes.taskbar = Some(!hide_taskbar);
+    attributes.maximizable = Some(!block_system);
+    window.set(attributes);
+}
+
+fn display_area_at(x: f32, y: f32) -> Option<WorkArea> {
+    let displays = nsh_core::element::desktop::displays();
+    let display = displays
+        .iter()
+        .find(|display| {
+            let bounds = display.visible_bounds;
+            x >= bounds.origin.x.0
+                && x <= bounds.origin.x.0 + bounds.size.width.0
+                && y >= bounds.origin.y.0
+                && y <= bounds.origin.y.0 + bounds.size.height.0
+        })
+        .or_else(|| displays.iter().find(|display| display.primary))
+        .or_else(|| displays.first())?;
+    let bounds = display.visible_bounds;
+    Some(WorkArea {
+        x: bounds.origin.x.0,
+        y: bounds.origin.y.0,
+        width: bounds.size.width.0,
+        height: bounds.size.height.0,
+    })
+}
+
+fn position_main_window(window: &WindowRef) {
+    let (mode, saved_x, saved_y, saved_w, saved_h) = store::with_settings(|settings| {
+        (
+            settings.window_position_mode.clone(),
+            settings.saved_window_x,
+            settings.saved_window_y,
+            settings.saved_window_width,
+            settings.saved_window_height,
+        )
+    });
+    let (win_w, win_h) = window
+        .state()
+        .map(|state| {
+            (
+                state.content_bounds.size.width.0.max(324.0),
+                state.content_bounds.size.height.0.max(480.0),
+            )
+        })
+        .unwrap_or((480.0, 720.0));
+    match mode.as_str() {
+        "follow" => {
+            let Some((cursor_x, cursor_y)) = clippi_core::platform::monitor::get_cursor_pos()
+            else {
+                return;
+            };
+            let scale =
+                clippi_core::platform::monitor::get_scale_factor(cursor_x, cursor_y).max(0.1);
+            let (cx, cy) = (cursor_x as f32 / scale, cursor_y as f32 / scale);
+            let Some(area) = display_area_at(cx, cy) else {
+                return;
+            };
+            let (x, y) = window_position::follow_position(cx, cy, win_w, win_h, area);
+            window.set_bounds(WindowFrame {
+                x: Some(px(x)),
+                y: Some(px(y)),
+                ..WindowFrame::default()
+            });
+        }
+        "remember" => {
+            let area = display_area_at(saved_x as f32, saved_y as f32)
+                .or_else(|| display_area_at(0.0, 0.0));
+            if let Some(area) = area {
+                if let Some((x, y, w, h)) = window_position::remember_position(
+                    saved_x as f32,
+                    saved_y as f32,
+                    saved_w,
+                    saved_h,
+                    area,
+                ) {
+                    window.set_bounds(WindowFrame {
+                        x: Some(px(x)),
+                        y: Some(px(y)),
+                        width: Some(px(w)),
+                        height: Some(px(h)),
+                        animated: Some(false),
+                    });
+                } else {
+                    let w = if saved_w > 0.0 { saved_w } else { win_w };
+                    let h = if saved_h > 0.0 { saved_h } else { win_h };
+                    let (x, y) = window_position::center_position(w, h, area);
+                    window.set_bounds(WindowFrame {
+                        x: Some(px(x)),
+                        y: Some(px(y)),
+                        width: Some(px(w)),
+                        height: Some(px(h)),
+                        animated: Some(false),
+                    });
+                }
+                return;
+            }
+            window.center(None);
+        }
+        _ => window.center(None),
     }
 }
 
@@ -71,15 +195,73 @@ pub fn bind_window(window: WindowRef) {
             .as_ref()
             .is_none_or(|existing| existing.id() != window.id());
         if replace {
-            let close_window = window.clone();
             window.on_close_press(move |_| {
                 if tray_available() {
-                    close_window.hide();
+                    hide_main();
                 } else {
                     quit();
                 }
             });
-            *cell.borrow_mut() = Some(window);
+            let bounds_window = window.clone();
+            window.on_bounds_change(move |bounds| {
+                if bounds_window
+                    .state()
+                    .is_some_and(|state| state.visible && state.mode == WindowMode::Normal)
+                {
+                    store::save_window_geometry(
+                        bounds.origin.x.0,
+                        bounds.origin.y.0,
+                        bounds.size.width.0,
+                        bounds.size.height.0,
+                    );
+                }
+            });
+            if !headless() {
+                let focus_window = window.clone();
+                window.on_focus_change(move |focused| {
+                    if focused {
+                        return;
+                    }
+                    if !store::with_settings(|settings| settings.auto_hide)
+                        || store::menu_recently_opened()
+                    {
+                        return;
+                    }
+                    if store::read(|rt| rt.route != store::Route::Main || rt.confirm.is_some()) {
+                        return;
+                    }
+                    let pending_window = focus_window.clone();
+                    set_timeout(Duration::from_millis(140), move || {
+                        if !store::with_settings(|settings| settings.auto_hide)
+                            || store::menu_recently_opened()
+                        {
+                            return;
+                        }
+                        if store::read(|rt| rt.route != store::Route::Main || rt.confirm.is_some())
+                        {
+                            return;
+                        }
+                        if pending_window
+                            .state()
+                            .is_some_and(|state| state.visible && !state.focused)
+                        {
+                            hide_main();
+                        }
+                    });
+                });
+            }
+            *cell.borrow_mut() = Some(window.clone());
+            apply_window_preferences();
+            if !headless() {
+                set_timeout(Duration::from_millis(30), move || {
+                    if window
+                        .state()
+                        .is_some_and(|state| state.visible && state.mode == WindowMode::Normal)
+                    {
+                        position_main_window(&window);
+                    }
+                });
+            }
         }
     });
 }
@@ -176,6 +358,9 @@ fn main_window() -> Option<WindowRef> {
 
 fn show_main() {
     if let Some(window) = main_window() {
+        store::restore_after_show();
+        apply_window_preferences();
+        position_main_window(&window);
         window.show();
         window.focus();
     }
@@ -187,10 +372,9 @@ fn toggle_main() {
             .state()
             .is_some_and(|state| state.visible && state.focused);
         if showing {
-            window.hide();
+            hide_main();
         } else {
-            window.show();
-            window.focus();
+            show_main();
         }
     }
 }
