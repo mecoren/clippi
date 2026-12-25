@@ -288,6 +288,14 @@ impl Attachment {
         unsafe { IsWindowVisible(self.flyout as HWND) != 0 }
     }
 
+    /// Windows hosts the flyout in a fixed work-area canvas, so the connector
+    /// line can be painted in the same surface as the card. One swapchain
+    /// keeps the line glued to the panel edge and avoids resizing a second
+    /// native overlay during the grow/shrink animation.
+    pub fn connector_in_canvas(&self) -> bool {
+        true
+    }
+
     fn scale(&self) -> f32 {
         (unsafe { GetDpiForWindow(self.main as HWND) } as f32 / 96.).max(0.5)
     }

@@ -241,4 +241,11 @@ impl Attachment {
     pub fn is_shown(&self) -> bool {
         self.flyout.isVisible()
     }
+
+    /// On macOS the flyout window tracks the card rect instead of spanning the
+    /// work area, so the connector still needs its separate overlay window.
+    /// 未在 macOS 实测。
+    pub fn connector_in_canvas(&self) -> bool {
+        false
+    }
 }

@@ -789,8 +789,19 @@ impl Render for PreviewWindowView {
             _ => self.render_text_body(&model, &p),
         };
 
-        // The flyout canvas is transparent and frameless; the card draws its
-        // own rounded edge, stroke and shadow so they move with the content.
+        let radius = if self.embedded {
+            Radius::Lg.scaled()
+        } else {
+            px(clippi_core::core::frontend::PANEL_RADIUS)
+        };
+        let frame_bg = if self.embedded {
+            p.flyout
+        } else {
+            p.background
+        };
+        // The flyout canvas is transparent and frameless; the embedded view
+        // matches the compact sheet's flyout surface (8 px radius) so the
+        // compact→expanded transition never changes the card's frame style.
         div()
             .id(ElementId::Name(
                 format!("preview-window-root-{model_id}").into(),
@@ -800,9 +811,9 @@ impl Render for PreviewWindowView {
             .flex_col()
             .overflow_hidden()
             .text_color(p.ink)
-            .rounded(px(clippi_core::core::frontend::PANEL_RADIUS))
+            .rounded(radius)
             .when(self.draw_frame, |root| {
-                root.bg(p.background)
+                root.bg(frame_bg)
                     .border(px(1.))
                     .border_color(p.stroke)
                     .when(cfg!(target_os = "windows"), |root| {

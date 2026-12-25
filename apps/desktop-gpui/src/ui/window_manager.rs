@@ -92,18 +92,26 @@ fn flyout_anchor(
 }
 
 /// One flyout rect animation, stepped once per rendered frame. Carried between
-/// `on_next_frame` callbacks; the generation token lets a retarget or hide stop
-/// the previous animation without a cancellable task handle. The spring chases
-/// `target`, so a retarget only replaces the goal: position and velocity carry
-/// over and pointer motion never restarts the motion.
+/// `on_next_frame` callbacks; the generation token lets a hide or direct
+/// placement stop the loop. Retargets while the loop is running only rewrite
+/// the shared `target` cell, so the spring keeps its clock and velocity and
+/// pointer motion never restarts the motion or drops elapsed time.
 struct FlyoutAnim {
     attachment: Rc<clippi_core::platform::preview_flyout::Attachment>,
     wm: Entity<WindowManager>,
-    target: clippi_core::platform::preview_flyout::LogicalRect,
+    /// Shared goal rect; retargets rewrite it between frames.
+    target: Rc<Cell<[f32; 4]>>,
+    /// Shared logical (unrounded) position. The spring integrates this instead
+    /// of re-reading the pixel-snapped native rect, whose 1 px rounding would
+    /// keep the position error above the settle threshold forever.
+    position: Rc<Cell<Option<[f32; 4]>>>,
     /// Shared with the WindowManager so a retarget inherits the velocity.
     velocity: Rc<Cell<[f32; 4]>>,
+    /// Whether a spring loop is currently scheduled. Cleared on settle so a
+    /// stationary flyout stops requesting frames.
+    running: Rc<Cell<bool>>,
     last: Instant,
-    /// Native canvas origin seen so far; `None` until the first place.
+    /// Native canvas origin seen so far.
     canvas_origin: Option<(f32, f32)>,
     generation: Rc<Cell<u64>>,
     my_generation: u64,
@@ -116,36 +124,38 @@ struct FlyoutAnim {
 /// fed the same rect each step.
 fn flyout_anim_step(window: &mut Window, cx: &mut App, mut anim: FlyoutAnim) {
     if anim.generation.get() != anim.my_generation {
+        // A newer generation owns the shared state now; leave `running`,
+        // position and velocity untouched or we would clobber that loop.
         return;
     }
-    let Some(current) = anim.attachment.current_rect() else {
+    let current = anim.position.get().or_else(|| {
+        anim.attachment
+            .current_rect()
+            .map(|rect| [rect.0, rect.1, rect.2, rect.3])
+    });
+    let Some(current) = current else {
+        anim.running.set(false);
         return;
     };
     let dt = anim.last.elapsed().as_secs_f32();
     anim.last = Instant::now();
-    let target = [anim.target.0, anim.target.1, anim.target.2, anim.target.3];
-    let mut axes = [current.0, current.1, current.2, current.3];
-    let mut velocity = anim.velocity.get();
-    for (axis, value) in axes.iter_mut().enumerate() {
-        let (x, v) =
-            crate::ui::design::motion::spring_step(*value, velocity[axis], target[axis], dt);
-        *value = x;
-        velocity[axis] = v;
-    }
-    let settled = (0..4).all(|axis| {
-        crate::ui::design::motion::spring_settled(axes[axis], velocity[axis], target[axis])
-    });
-    let rect = if settled {
-        anim.velocity.set([0.; 4]);
-        anim.target
-    } else {
-        anim.velocity.set(velocity);
-        (axes[0], axes[1], axes[2], axes[3])
-    };
-    if !anim.attachment.place(rect) {
+    let target = anim.target.get();
+    let (axes, velocity, settled) = spring_step_rect(current, anim.velocity.get(), target, dt);
+    let rect = if settled { target } else { axes };
+    let rect_tuple = (rect[0], rect[1], rect[2], rect[3]);
+    anim.velocity.set(if settled { [0.; 4] } else { velocity });
+    anim.position.set(Some(rect));
+    if !anim.attachment.place(rect_tuple) {
+        anim.running.set(false);
+        if let Some(view) = anim.wm.read(cx).preview_flyout_view.clone() {
+            view.update(cx, |view, cx| view.set_anim_size(None, cx));
+        }
         return;
     }
-    let origin = anim.attachment.canvas_origin().unwrap_or((rect.0, rect.1));
+    let origin = anim
+        .attachment
+        .canvas_origin()
+        .unwrap_or((rect[0], rect[1]));
     if anim.canvas_origin != Some(origin) {
         anim.canvas_origin = Some(origin);
         // The first place creates the work-area canvas; its re-entrant
@@ -155,19 +165,45 @@ fn flyout_anim_step(window: &mut Window, cx: &mut App, mut anim: FlyoutAnim) {
         window.bounds_changed(cx);
     }
     if let Some(view) = anim.wm.read(cx).preview_flyout_view.clone() {
-        view.update(cx, |view, cx| view.set_card_screen_rect(origin, rect, cx));
+        view.update(cx, |view, cx| {
+            view.set_card_screen_rect(origin, rect_tuple, cx)
+        });
     }
     if let Some(connector) = anim.wm.read(cx).preview_connector_view.clone() {
-        connector.update(cx, |view, cx| view.set_target_rect(rect, cx));
+        connector.update(cx, |view, cx| view.set_target_rect(rect_tuple, cx));
     }
     if settled {
-        // Hand the frame back to the settled card's content view.
+        // Hand the frame back to the settled card's content view and stop
+        // requesting frames until the next retarget.
+        anim.running.set(false);
         if let Some(view) = anim.wm.read(cx).preview_flyout_view.clone() {
             view.update(cx, |view, cx| view.set_anim_size(None, cx));
         }
         return;
     }
     window.on_next_frame(move |window, cx| flyout_anim_step(window, cx, anim));
+}
+
+/// One spring step across the four rect axes. Pure so the convergence and
+/// mid-flight retarget behavior can be unit tested without a window.
+fn spring_step_rect(
+    current: [f32; 4],
+    velocity: [f32; 4],
+    target: [f32; 4],
+    dt: f32,
+) -> ([f32; 4], [f32; 4], bool) {
+    let mut axes = current;
+    let mut next_velocity = velocity;
+    for (axis, value) in axes.iter_mut().enumerate() {
+        let (x, v) =
+            crate::ui::design::motion::spring_step(*value, next_velocity[axis], target[axis], dt);
+        *value = x;
+        next_velocity[axis] = v;
+    }
+    let settled = (0..4).all(|axis| {
+        crate::ui::design::motion::spring_settled(axes[axis], next_velocity[axis], target[axis])
+    });
+    (axes, next_velocity, settled)
 }
 
 /// UI-thread-only, scoped suspension for native dialogs. Separate from the
@@ -720,13 +756,21 @@ pub struct WindowManager {
     preview_flyout_expanded: bool,
     /// The flyout's native handle; owner of the connector overlay window.
     preview_flyout_native: Option<isize>,
-    /// Generation token for the flyout rect animation: each retarget bumps it
-    /// so the previous frame-stepped callback stops instead of fighting the new
-    /// one. The animation runs on `on_next_frame`, not a free-running timer.
+    /// Generation token for the flyout rect animation: hide and direct
+    /// placements bump it so the previous frame-stepped callback stops instead
+    /// of fighting the new one. Retargets keep the running loop and only
+    /// rewrite the shared goal.
     preview_flyout_anim_gen: Rc<Cell<u64>>,
     /// Flyout spring velocity, shared across retargets so the motion never
     /// restarts while the pointer moves between (or within) cards.
     preview_flyout_spring_velocity: Rc<Cell<[f32; 4]>>,
+    /// Shared goal rect for the running spring loop.
+    preview_flyout_anim_target: Rc<Cell<[f32; 4]>>,
+    /// Logical (unrounded) card rect; the spring integrates this instead of
+    /// the pixel-snapped native rect.
+    preview_flyout_logical_rect: Rc<Cell<Option<[f32; 4]>>>,
+    /// Whether a spring loop is currently scheduled.
+    preview_flyout_anim_running: Rc<Cell<bool>>,
     /// In-flight first placement of the flyout window (native window move).
     /// Kept alive while it runs; dropping cancels a placement that has not
     /// started yet. See [`Self::place_preview_flyout_deferred`].
@@ -964,6 +1008,9 @@ impl WindowManager {
             preview_flyout_native: None,
             preview_flyout_anim_gen: Rc::new(Cell::new(0)),
             preview_flyout_spring_velocity: Rc::new(Cell::new([0.; 4])),
+            preview_flyout_anim_target: Rc::new(Cell::new([0.; 4])),
+            preview_flyout_logical_rect: Rc::new(Cell::new(None)),
+            preview_flyout_anim_running: Rc::new(Cell::new(false)),
             preview_flyout_place_task: None,
             _preview_flyout_closed_subscription: None,
             preview_connector_window: None,
@@ -5104,6 +5151,16 @@ impl WindowManager {
                 return;
             };
             view.update(cx, |view, cx| view.expand(item, cx));
+            // The enlarged sheet swapped items while staying in place; keep
+            // the connector attached to the newly hovered card.
+            let card = screen_rect_of(&target.card);
+            if let Some(current) = self
+                .preview_flyout_attachment
+                .as_ref()
+                .and_then(|attachment| attachment.current_rect())
+            {
+                self.update_connector(Some(card), current, false, cx);
+            }
             return;
         }
         if self.preview_flyout_window.is_none()
@@ -5111,7 +5168,6 @@ impl WindowManager {
         {
             return;
         }
-        log::info!("preview flyout show: panel visible, window ready");
         // A stale compact show must never shrink an expanded flyout, but a
         // wrapper still in full mode without the flag is reset to compact.
         if let Some(view) = &self.preview_flyout_view {
@@ -5134,13 +5190,20 @@ impl WindowManager {
         };
         // The first show jumps into place; every retarget springs.
         let animate = attachment.is_shown();
+        if !animate {
+            log::info!("preview flyout show: panel visible, window ready");
+        }
         self.update_connector(Some(card), docked, animate, cx);
         self.animate_flyout_to(docked, animate, cx);
     }
 
     pub fn hide_preview_flyout(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = &self.preview_flyout_view {
-            view.update(cx, |view, cx| view.collapse(cx));
+            let view = view.clone();
+            view.update(cx, |view, cx| {
+                view.collapse(cx);
+                view.clear_source_card(cx);
+            });
         }
         self.preview_flyout_expanded = false;
         self.cancel_flyout_anim();
@@ -5175,7 +5238,7 @@ impl WindowManager {
         };
         self.preview_flyout_expanded = false;
         if let Some(view) = &self.preview_flyout_view {
-            view.update(cx, |view, cx| view.collapse(cx));
+            view.update(cx, |view, cx| view.begin_collapse(cx));
         }
         self.update_connector(Some(card), docked, true, cx);
         self.animate_flyout_to(docked, true, cx);
@@ -5251,43 +5314,80 @@ impl WindowManager {
             .as_ref()
             .is_some_and(|view| view.read(cx).is_expanded());
         attachment.set_wheel_to_main(!expanded);
-        let from = attachment.current_rect().unwrap_or(to);
+        let from = self
+            .preview_flyout_logical_rect
+            .get()
+            .map(|rect| (rect[0], rect[1], rect[2], rect[3]))
+            .or_else(|| attachment.current_rect())
+            .unwrap_or(to);
         let Some(flyout_handle) = self.preview_flyout_window else {
             return;
         };
-        // Bumping the generation stops any in-flight animation; the new one
-        // starts from wherever the window currently is.
-        let generation = self.preview_flyout_anim_gen.clone();
-        let my_generation = generation.get().wrapping_add(1);
-        generation.set(my_generation);
+        let to_array = [to.0, to.1, to.2, to.3];
 
-        let resting = from == to && self.preview_flyout_spring_velocity.get() == [0.; 4];
-        // 首次展示（原生窗口还没有画布）或本次直接吸附时，窗口摆放必须回到
-        // 任务体里执行：`SetWindowPos` 会同步派发 WM_MOVE / WM_SIZE /
+        // 首次展示（原生窗口还没有画布）、关闭动态或本次直接吸附时，窗口摆放
+        // 必须回到任务体里执行：`SetWindowPos` 会同步派发 WM_MOVE / WM_SIZE /
         // WM_DISPLAYCHANGE，显示变化的回调会再次借用 App（`AsyncApp::update`），
         // 在借用内移动原生窗口会 panic（release 偶发闪退）。
-        if !animate || resting || cx.reduce_motion() || attachment.canvas_origin().is_none() {
+        if !animate || cx.reduce_motion() || attachment.canvas_origin().is_none() {
+            let generation = self.preview_flyout_anim_gen.clone();
+            generation.set(generation.get().wrapping_add(1));
+            self.preview_flyout_anim_running.set(false);
             self.preview_flyout_spring_velocity.set([0.; 4]);
+            self.preview_flyout_anim_target.set(to_array);
+            self.preview_flyout_logical_rect.set(Some(to_array));
             self.place_preview_flyout_deferred(to, cx);
             return;
         }
 
+        // A running spring only swaps its goal and the clip layout size; its
+        // clock, position and velocity carry straight through, so pointer
+        // retargets advance by the full frame interval instead of restarting.
+        if self.preview_flyout_anim_running.get() {
+            self.preview_flyout_anim_target.set(to_array);
+            if let Some(view) = self.preview_flyout_view.clone() {
+                view.update(cx, |view, cx| view.set_anim_size(Some((to.2, to.3)), cx));
+            }
+            return;
+        }
+
+        if from == to && self.preview_flyout_spring_velocity.get() == [0.; 4] {
+            self.preview_flyout_anim_target.set(to_array);
+            self.preview_flyout_logical_rect.set(Some(to_array));
+            return;
+        }
+
+        let generation = self.preview_flyout_anim_gen.clone();
+        let my_generation = generation.get().wrapping_add(1);
+        generation.set(my_generation);
+        self.preview_flyout_anim_target.set(to_array);
+        self.preview_flyout_logical_rect
+            .set(Some([from.0, from.1, from.2, from.3]));
+        self.preview_flyout_anim_running.set(true);
         let anim = FlyoutAnim {
+            canvas_origin: attachment.canvas_origin(),
             attachment,
             wm: cx.entity(),
-            target: to,
+            target: self.preview_flyout_anim_target.clone(),
+            position: self.preview_flyout_logical_rect.clone(),
             velocity: self.preview_flyout_spring_velocity.clone(),
+            running: self.preview_flyout_anim_running.clone(),
             last: Instant::now(),
-            canvas_origin: None,
             generation,
             my_generation,
         };
         if let Some(view) = self.preview_flyout_view.clone() {
             view.update(cx, |view, cx| view.set_anim_size(Some((to.2, to.3)), cx));
         }
-        let _ = cx.update_window(flyout_handle, move |_, window, _| {
-            window.on_next_frame(move |window, cx| flyout_anim_step(window, cx, anim));
-        });
+        let running = self.preview_flyout_anim_running.clone();
+        if cx
+            .update_window(flyout_handle, move |_, window, _| {
+                window.on_next_frame(move |window, cx| flyout_anim_step(window, cx, anim));
+            })
+            .is_err()
+        {
+            running.set(false);
+        }
     }
 
     /// Move the native flyout window to `to` from a task body.
@@ -5308,6 +5408,9 @@ impl WindowManager {
         let Some(flyout_handle) = self.preview_flyout_window else {
             return;
         };
+        let to_array = [to.0, to.1, to.2, to.3];
+        self.preview_flyout_anim_target.set(to_array);
+        self.preview_flyout_logical_rect.set(Some(to_array));
         let view = self.preview_flyout_view.clone();
         let connector = self.preview_connector_view.clone();
         let generation = self.preview_flyout_anim_gen.clone();
@@ -5347,12 +5450,14 @@ impl WindowManager {
         self.preview_connector_region = None;
     }
 
-    /// Retarget the connector line. The overlay is a vertical band spanning
-    /// the card and the flyout (full work-area height, x padded for the
-    /// bezier's bulge). The band only ever grows, so pointer retargets merely
-    /// update view state: moving/resizing the transparent native window per
-    /// mouse move rebuilt its swapchain and read as stutter, while a full
-    /// work-area surface paid the composite cost on every frame.
+    /// Retarget the connector line. On Windows the line lives in the flyout
+    /// canvas (see [`Self::update_connector`]); the overlay path below serves
+    /// macOS, where the flyout window tracks the card rect. The overlay is a
+    /// vertical band spanning the card and the flyout (full work-area height,
+    /// x padded for the bezier's bulge). The band only ever grows, so pointer
+    /// retargets merely update view state: moving/resizing the transparent
+    /// native window per mouse move rebuilt its swapchain and read as stutter,
+    /// while a full work-area surface paid the composite cost on every frame.
     fn update_connector(
         &mut self,
         card: Option<crate::ui::preview::connector::ScreenRect>,
@@ -5360,12 +5465,22 @@ impl WindowManager {
         animate: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.ensure_connector_window(cx) {
-            return;
-        }
         let Some(attachment) = self.preview_flyout_attachment.clone() else {
             return;
         };
+        // Windows paints the connector inside the fixed work-area flyout
+        // canvas: the line and the card share one surface and one frame, so
+        // there is no second native window to resize on expand or keep in
+        // sync every animation frame.
+        if attachment.connector_in_canvas() {
+            if let (Some(card), Some(view)) = (card, self.preview_flyout_view.clone()) {
+                view.update(cx, |view, cx| view.set_source_card(card, cx));
+            }
+            return;
+        }
+        if !self.ensure_connector_window(cx) {
+            return;
+        }
         let Some(work) = attachment.work_area() else {
             return;
         };
@@ -5659,6 +5774,8 @@ impl WindowManager {
         let gen = self.preview_flyout_anim_gen.get().wrapping_add(1);
         self.preview_flyout_anim_gen.set(gen);
         self.preview_flyout_spring_velocity.set([0.; 4]);
+        self.preview_flyout_anim_running.set(false);
+        self.preview_flyout_logical_rect.set(None);
         // 取消尚未执行的首次摆放；已排队的任务看到旧 generation 会直接返回。
         self.preview_flyout_place_task = None;
     }
@@ -8197,5 +8314,71 @@ mod native_dialog_tests {
         drop(next);
         let until = state.resume_after.get().unwrap();
         assert!(!state.is_suppressed(until + Duration::from_millis(1)));
+    }
+}
+
+#[cfg(test)]
+mod preview_flyout_spring_tests {
+    use super::spring_step_rect;
+
+    #[test]
+    fn spring_rect_settles_on_the_unrounded_state() {
+        let target = [100., 40., 340., 300.];
+        let mut position = [0., 0., 340., 200.];
+        let mut velocity = [0.; 4];
+        let mut settled_frames = None;
+        for frame in 1..=120 {
+            let (axes, next_velocity, settled) =
+                spring_step_rect(position, velocity, target, 1. / 60.);
+            position = if settled { target } else { axes };
+            velocity = if settled { [0.; 4] } else { next_velocity };
+            if settled {
+                settled_frames = Some(frame);
+                break;
+            }
+        }
+        let frames = settled_frames.expect("spring must settle");
+        assert!(frames <= 45, "settled after {frames} frames");
+        assert_eq!(position, target);
+        assert_eq!(velocity, [0.; 4]);
+    }
+
+    #[test]
+    fn mid_flight_retarget_keeps_position_and_velocity() {
+        let first = [100., 100., 100., 100.];
+        let mut position = [0., 0., 0., 0.];
+        let mut velocity = [0.; 4];
+        for _ in 0..4 {
+            let (axes, next_velocity, settled) =
+                spring_step_rect(position, velocity, first, 1. / 60.);
+            assert!(!settled);
+            position = axes;
+            velocity = next_velocity;
+        }
+        let before_retarget = position;
+        // Pointer reversal mid-flight: only the goal changes; the next step
+        // starts from the current position and velocity instead of zero.
+        let second = [-40., -40., 40., 40.];
+        let (after_one, v1, _) = spring_step_rect(position, velocity, second, 1. / 60.);
+        assert!(
+            after_one[0] > before_retarget[0] - 20.,
+            "no jump back to zero"
+        );
+        assert!(v1 != [0.; 4]);
+        let mut position = after_one;
+        let mut velocity = v1;
+        let mut settled = false;
+        for _ in 0..120 {
+            let (axes, next_velocity, done) =
+                spring_step_rect(position, velocity, second, 1. / 60.);
+            position = if done { second } else { axes };
+            velocity = if done { [0.; 4] } else { next_velocity };
+            if done {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "retargeted spring must settle");
+        assert_eq!(position, second);
     }
 }

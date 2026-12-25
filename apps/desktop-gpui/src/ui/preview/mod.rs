@@ -23,8 +23,8 @@ pub use window::{PreviewWindowEvent, PreviewWindowView};
 ///
 /// `card_top` is the hovered card's top edge in the main window's content
 /// space; `card` and `pointer` are in logical **screen** pixels (the list
-/// adds the main window's origin) so the connector overlay can use them
-/// directly.
+/// adds the main window's origin) so the connector and the flyout card can
+/// use them directly.
 #[derive(Clone)]
 pub struct PreviewFlyoutTarget {
     pub panel: Entity<PreviewPanelView>,

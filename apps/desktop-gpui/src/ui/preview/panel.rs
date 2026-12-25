@@ -102,6 +102,9 @@ pub struct PreviewPanelView {
     /// Whether hovering the sheet may promote it to the full preview: text
     /// that already fits the compact sheet stays small.
     auto_expand: bool,
+    /// While the flyout card animates, the card owns the rounded surface,
+    /// stroke and shadow and clips this view; at rest the sheet draws them.
+    draw_frame: bool,
     _copy_task: Option<Task<()>>,
     generation: u64,
 }
@@ -119,8 +122,18 @@ impl PreviewPanelView {
             hovered: false,
             copied: false,
             auto_expand: true,
+            draw_frame: true,
             _copy_task: None,
             generation: 0,
+        }
+    }
+
+    /// Hand the frame (surface, stroke, shadow) to the flyout card while its
+    /// rect animates so the animated card and the resting sheet look identical.
+    pub fn set_draw_frame(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.draw_frame != on {
+            self.draw_frame = on;
+            cx.notify();
         }
     }
 
@@ -213,6 +226,7 @@ impl PreviewPanelView {
         self.html_lines = None;
         self.auto_expand = true;
         self.copied = false;
+        self.draw_frame = true;
         self._copy_task = None;
         // Thumbnails are small, but the panel can stay hidden for hours; let
         // the decoded texture go with the rest of the preview state.
@@ -401,14 +415,17 @@ impl Render for PreviewPanelView {
             .id(("preview-panel", self.generation))
             .size_full()
             .occlude()
-            .bg(p.flyout)
             .rounded(Radius::Lg.scaled())
-            .border(px(1.))
-            .border_color(p.stroke)
-            .when(cfg!(target_os = "windows"), |panel| {
-                panel.shadow(widgets::flyout_shadow(p.dark))
-            })
             .opacity(opacity)
+            .when(self.draw_frame, |panel| {
+                panel
+                    .bg(p.flyout)
+                    .border(px(1.))
+                    .border_color(p.stroke)
+                    .when(cfg!(target_os = "windows"), |panel| {
+                        panel.shadow(widgets::flyout_shadow(p.dark))
+                    })
+            })
             .flex()
             .flex_col()
             .overflow_hidden()

@@ -129,6 +129,10 @@ impl Attachment {
         false
     }
 
+    pub fn connector_in_canvas(&self) -> bool {
+        false
+    }
+
     pub fn hide(&self) {}
 }
 

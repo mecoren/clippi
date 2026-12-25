@@ -1,21 +1,21 @@
-//! Transparent click-through overlay that paints the card → flyout connector.
+//! Connector line between the hovered list card and the preview flyout.
 //!
-//! The overlay is a separate native window owned by the flyout (see
-//! `platform::preview_overlay`) covering the region between the hovered card
-//! and the preview panel. It only paints the EcoPaste-style bezier line and
-//! its two endpoint dots; input falls through to the windows underneath.
+//! Windows paints the line inside the flyout's fixed work-area canvas (see
+//! [`connector_canvas`]), so the card and the line share one surface and one
+//! frame; macOS/unsupported hosts still use [`PreviewConnectorView`] in a
+//! transparent click-through overlay window owned by the flyout.
 //!
-//! Coordinates: everything the view receives is logical **screen** pixels;
-//! `origin` (the overlay window's top-left) translates into window-local
-//! paint coordinates. The view owns no animation of its own: the flyout
-//! spring feeds the panel rect frame by frame, and the source anchor rides
-//! the panel's center line (unclamped, so it never snaps ahead to the next
-//! card). Both ends share one clock and one height, so the line stays a
-//! straight, steady segment that arrives at both ends together.
+//! Coordinates: everything is logical **screen** pixels; `origin` (the canvas
+//! or overlay window's top-left) translates into window-local paint
+//! coordinates. The view owns no animation of its own: the flyout spring feeds
+//! the panel rect frame by frame, and the source anchor rides the panel's
+//! center line (unclamped, so it never snaps ahead to the next card). Both
+//! ends share one clock and one height, so the line stays a straight, steady
+//! segment that arrives at both ends together.
 
 use gpui::{
-    canvas, div, point, px, Context, EventEmitter, IntoElement, ParentElement, PathBuilder, Pixels,
-    Render, Styled, Window,
+    canvas, div, point, px, Context, EventEmitter, Hsla, IntoElement, ParentElement, PathBuilder,
+    Pixels, Render, Styled, Window,
 };
 
 use crate::ui::design::palette::Palette;
@@ -107,41 +107,60 @@ impl Render for PreviewConnectorView {
         let Some(geometry) = self.derived_geometry() else {
             return div();
         };
-        let origin = self.origin;
         let palette = Palette::current(cx);
-        let line_color = palette.accent;
-        let dot_core_color = palette.flyout;
-        div().size_full().child(canvas(
-            move |_, _, _| {},
-            move |_, _, window, _| {
-                let local = |p: ScreenPoint| point(px(p.0 - origin.0), px(p.1 - origin.1));
-                // The curve itself: one stroked cubic Bezier.
-                let mut line = PathBuilder::stroke(px(STROKE));
-                line.move_to(local(geometry.source));
-                line.cubic_bezier_to(
-                    local(geometry.target),
-                    local(geometry.control1),
-                    local(geometry.control2),
-                );
-                // Endpoint dots: an accent ring with a panel-colored core.
-                let mut dots = PathBuilder::fill();
-                let mut cores = PathBuilder::fill();
-                for center in [geometry.source, geometry.target] {
-                    let center = local(center);
-                    circle_subpath(&mut dots, center, DOT_RADIUS + STROKE / 2.);
-                    circle_subpath(&mut cores, center, DOT_CORE);
-                }
-                if let Ok(line) = line.build() {
-                    window.paint_path(line, line_color);
-                }
-                if let Ok(dots) = dots.build() {
-                    window.paint_path(dots, line_color);
-                }
-                if let Ok(cores) = cores.build() {
-                    window.paint_path(cores, dot_core_color);
-                }
-            },
-        ))
+        connector_canvas(geometry, self.origin, palette.accent, palette.flyout)
+    }
+}
+
+/// Paintable connector line + endpoint dots in a `size_full` element. Shared
+/// by the overlay window and the in-canvas Windows flyout so both surfaces
+/// render exactly the same geometry.
+pub fn connector_canvas(
+    geometry: ConnectorGeometry,
+    origin: ScreenPoint,
+    line_color: Hsla,
+    dot_core_color: Hsla,
+) -> gpui::Div {
+    div().size_full().child(canvas(
+        move |_, _, _| {},
+        move |_, _, window, _| {
+            paint_connector(window, geometry, origin, line_color, dot_core_color);
+        },
+    ))
+}
+
+fn paint_connector(
+    window: &mut Window,
+    geometry: ConnectorGeometry,
+    origin: ScreenPoint,
+    line_color: Hsla,
+    dot_core_color: Hsla,
+) {
+    let local = |p: ScreenPoint| point(px(p.0 - origin.0), px(p.1 - origin.1));
+    // The curve itself: one stroked cubic Bezier.
+    let mut line = PathBuilder::stroke(px(STROKE));
+    line.move_to(local(geometry.source));
+    line.cubic_bezier_to(
+        local(geometry.target),
+        local(geometry.control1),
+        local(geometry.control2),
+    );
+    // Endpoint dots: an accent ring with a panel-colored core.
+    let mut dots = PathBuilder::fill();
+    let mut cores = PathBuilder::fill();
+    for center in [geometry.source, geometry.target] {
+        let center = local(center);
+        circle_subpath(&mut dots, center, DOT_RADIUS + STROKE / 2.);
+        circle_subpath(&mut cores, center, DOT_CORE);
+    }
+    if let Ok(line) = line.build() {
+        window.paint_path(line, line_color);
+    }
+    if let Ok(dots) = dots.build() {
+        window.paint_path(dots, line_color);
+    }
+    if let Ok(cores) = cores.build() {
+        window.paint_path(cores, dot_core_color);
     }
 }
 
