@@ -10,7 +10,7 @@ Clippi 的主桌面界面（包名 `clippi`，发布渠道的构建目标）。�
 ```
 apps/desktop-gpui/
 ├── Cargo.toml / Cargo.lock        # 独立 workspace；包名 clippi，版本号唯一真值
-├── rust-toolchain.toml            # 与 CI 门禁同档 1.96.0
+├── rust-toolchain.toml            # 1.100.0（macOS 的 gpui-pre 需要 ≥1.98）
 ├── build.rs                       # Windows 图标资源、构建身份（CLIPPI_BUILD_ID/EPOCH）
 ├── installer.nsi                  # Windows NSIS 安装包脚本（版本由 -DVERSION 传入）
 └── src/
@@ -29,7 +29,7 @@ apps/desktop-gpui/
 
 ## 构建与验证
 
-在本目录下执行（`rust-toolchain.toml` 自动选择 1.96.0）：
+在本目录下执行（`rust-toolchain.toml` 自动选择 1.100.0）：
 
 ```sh
 cargo check

@@ -85,8 +85,8 @@ jobs:
 
       - name: Pin Rust toolchain
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --component rustfmt,clippy
-          rustup default 1.96.0
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.0
 
       - uses: Swatinem/rust-cache@v2
         with:

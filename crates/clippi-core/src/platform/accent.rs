@@ -19,7 +19,7 @@ pub fn read_system_accent() -> Option<(u8, u8, u8)> {
     let color = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
     // The components are 0..1 floats; the 8-bit rounding below is what every
     // shell did with them anyway (`rgb(0xRRGGBB)` rebuilds `u8 / 255` floats).
-    fn channel(value: f32) -> u8 {
+    fn channel(value: f64) -> u8 {
         (value.clamp(0.0, 1.0) * 255.0).round() as u8
     }
     Some((

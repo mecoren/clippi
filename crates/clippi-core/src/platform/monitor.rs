@@ -28,16 +28,18 @@ pub struct MonitorRect {
 
 /// Cocoa and CoreGraphics use the primary display as their shared origin.
 /// `mainScreen` follows keyboard focus and must not be used for conversion.
+/// Public so the GPUI shell can place native windows in screen coordinates.
 #[cfg(target_os = "macos")]
-pub(crate) fn primary_screen_height() -> Option<f64> {
+pub fn primary_screen_height() -> Option<f64> {
     let screens = objc2_app_kit::NSScreen::screens(objc2::MainThreadMarker::new()?);
     screens
         .firstObject()
         .map(|screen| screen.frame().size.height)
 }
 
+/// Convert a Cocoa rectangle (bottom-left origin) to a top-left `MonitorRect`.
 #[cfg(target_os = "macos")]
-pub(crate) fn cocoa_rect_to_top_left(
+pub fn cocoa_rect_to_top_left(
     main_screen_height: f64,
     x: f64,
     y: f64,

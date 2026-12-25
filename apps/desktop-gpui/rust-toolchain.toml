@@ -1,6 +1,7 @@
 [toolchain]
-# gpui 壳与仓库根 CI 门禁同为 1.96.0（见 .github/workflows/ci.yml）；
-# 与 apps/desktop-rune（1.99.1）彼此独立。
-channel = "1.96.0"
+# gpui 壳锁 1.100.0：gpui-pre-macos 0.3.12 使用 `Option::map_or_default`（Rust 1.98 起稳定），
+# 1.96 只能在 Windows 编译，macOS 发布构建会报 E0658；与 .github/workflows/ci.yml 的 gpui job 同步。
+# 仓库根 workspace（clippi-core）仍由根 CI 锁 1.96.0；各壳独立。
+channel = "1.100.0"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
