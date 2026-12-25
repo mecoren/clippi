@@ -13,7 +13,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use base64::Engine;
@@ -739,6 +739,9 @@ struct CardFacts {
     toolbar_transition_id: SharedString,
     download_spinner_id: SharedString,
     upload_spinner_id: SharedString,
+    /// File name shown by the image placeholder; deriving it from
+    /// `image_path`/`full_text` on every frame copied the whole path.
+    image_name: SharedString,
     preview: OnceCell<RichPreview>,
 }
 
@@ -791,39 +794,103 @@ impl CardFacts {
             toolbar_transition_id: format!("card-toolbar-{}", item.id).into(),
             download_spinner_id: format!("transfer-download-spinner-{}", item.id).into(),
             upload_spinner_id: format!("transfer-upload-spinner-{}", item.id).into(),
+            image_name: image_display_name(item).into(),
             preview: OnceCell::new(),
         }
     }
 }
 
-/// Fingerprint of every field the card derivations read. `updated_at` is left
-/// out on purpose: using an entry bumps it without changing the content.
-fn card_facts_key(item: &ClipboardItem) -> u64 {
+/// Cheap fingerprint for a payload string: its length plus at most three
+/// 64-byte samples. A card's payload can be megabytes of HTML; hashing all of
+/// it on every frame made frame cost grow with clipboard payload size.
+fn sampled_fingerprint(text: &str) -> u64 {
+    const SAMPLE: usize = 64;
+    let bytes = text.as_bytes();
     let mut hasher = DefaultHasher::new();
-    item.id.hash(&mut hasher);
-    item.content_hash.hash(&mut hasher);
-    std::mem::discriminant(&item.content_type).hash(&mut hasher);
-    item.meta_type.hash(&mut hasher);
-    item.full_text.hash(&mut hasher);
-    item.rich_data.hash(&mut hasher);
-    item.file_data.hash(&mut hasher);
-    item.image_path.hash(&mut hasher);
-    item.source_app_name.hash(&mut hasher);
-    item.source_app_icon.hash(&mut hasher);
+    bytes.len().hash(&mut hasher);
+    if bytes.len() <= SAMPLE * 3 {
+        bytes.hash(&mut hasher);
+    } else {
+        bytes[..SAMPLE].hash(&mut hasher);
+        let mid = bytes.len() / 2;
+        bytes[mid - SAMPLE / 2..mid + SAMPLE / 2].hash(&mut hasher);
+        bytes[bytes.len() - SAMPLE..].hash(&mut hasher);
+    }
     hasher.finish()
 }
 
-const CARD_FACTS_CACHE_CAPACITY: usize = 64;
-
-thread_local! {
-    static CARD_FACTS_CACHE: RefCell<HashMap<u64, Rc<CardFacts>>> = RefCell::new(HashMap::new());
+/// Identity of one cached card derivation. `updated_at` and usage counts are
+/// left out on purpose: using an entry bumps them without changing content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct CardFactsKey {
+    id: i64,
+    content_hash: u64,
+    content_kind: u8,
+    payload: u64,
+    asset_epoch: u64,
 }
 
-/// Drop every cached card derivation. Called when the list replaces its items
-/// (a fresh snapshot may see newly generated thumbnails/icons) and when a
-/// background asset-ready signal arrives while the same list stays visible.
+fn content_kind(content_type: ContentType) -> u8 {
+    match content_type {
+        ContentType::PlainText => 0,
+        ContentType::RichText => 1,
+        ContentType::Image => 2,
+        ContentType::File => 3,
+    }
+}
+
+fn card_facts_key(item: &ClipboardItem, asset_epoch: u64) -> CardFactsKey {
+    let mut payload = DefaultHasher::new();
+    item.meta_type.hash(&mut payload);
+    item.image_path.hash(&mut payload);
+    sampled_fingerprint(&item.full_text).hash(&mut payload);
+    sampled_fingerprint(&item.rich_data).hash(&mut payload);
+    sampled_fingerprint(&item.file_data).hash(&mut payload);
+    CardFactsKey {
+        id: item.id,
+        content_hash: item.content_hash,
+        content_kind: content_kind(item.content_type),
+        payload: payload.finish(),
+        asset_epoch,
+    }
+}
+
+/// A page of rows plus the largest window should keep every visible card's
+/// facts resident without thrashing. Bound memory when pages turn over.
+const CARD_FACTS_CACHE_CAPACITY: usize = 512;
+
+/// Background resource revisions (favicon / file icon / thumbnail). A change
+/// makes old facts unreachable without wiping the cache on ordinary list
+/// refreshes, which used to force every unchanged card to reparse its payload.
+static ASSET_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Cache telemetry for the opt-in frame trace and tests.
+static CARD_FACTS_HITS: AtomicU64 = AtomicU64::new(0);
+static CARD_FACTS_MISSES: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static CARD_FACTS_CACHE: RefCell<HashMap<CardFactsKey, Rc<CardFacts>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Drop every cached card derivation. Called when the list is released (window
+/// hidden) so clipboard payloads are not retained off-screen.
 pub(crate) fn clear_card_facts_cache() {
     CARD_FACTS_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
+/// A background asset became available: bump the epoch and drop stale entries.
+pub(crate) fn invalidate_card_facts_cache() {
+    ASSET_EPOCH.fetch_add(1, Ordering::AcqRel);
+    clear_card_facts_cache();
+}
+
+/// `(hits, misses)` accumulated since the last call.
+pub(crate) fn take_card_facts_counters() -> (u64, u64) {
+    (
+        CARD_FACTS_HITS.swap(0, Ordering::Relaxed),
+        CARD_FACTS_MISSES.swap(0, Ordering::Relaxed),
+    )
 }
 
 /// Background file-icon work finished; the window manager poll loop turns
@@ -835,15 +902,21 @@ pub(crate) fn take_icon_cache_ready() -> bool {
 }
 
 fn cached_card_facts(item: &ClipboardItem) -> Rc<CardFacts> {
-    let key = card_facts_key(item);
+    let key = card_facts_key(item, ASSET_EPOCH.load(Ordering::Acquire));
     if let Some(hit) = CARD_FACTS_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        CARD_FACTS_HITS.fetch_add(1, Ordering::Relaxed);
         return hit;
     }
+    CARD_FACTS_MISSES.fetch_add(1, Ordering::Relaxed);
     let facts = Rc::new(CardFacts::new(item));
     CARD_FACTS_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= CARD_FACTS_CACHE_CAPACITY {
-            cache.clear();
+            let epoch = key.asset_epoch;
+            cache.retain(|cached, _| cached.asset_epoch == epoch);
+            if cache.len() >= CARD_FACTS_CACHE_CAPACITY {
+                cache.clear();
+            }
         }
         cache.insert(key, facts.clone());
     });
@@ -852,9 +925,24 @@ fn cached_card_facts(item: &ClipboardItem) -> Rc<CardFacts> {
 
 #[cfg(test)]
 mod card_facts_tests {
-    use super::cached_card_facts;
+    use super::{
+        cached_card_facts, card_facts_key, invalidate_card_facts_cache, sampled_fingerprint,
+        ASSET_EPOCH,
+    };
     use clippi_core::core::types::{ClipboardItem, ContentType, DisplayKind, RichData};
     use std::rc::Rc;
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
+
+    /// The cache and its asset epoch are process-global; serialize the tests
+    /// so an epoch bump in one case cannot invalidate another case mid-check.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn serialize() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn rich_item(id: i64, html: &str) -> ClipboardItem {
         let rich = RichData {
@@ -866,6 +954,7 @@ mod card_facts_tests {
 
     #[test]
     fn cached_facts_reuse_content_and_refresh_when_content_changes() {
+        let _guard = serialize();
         let mut item = rich_item(91_001, "<p>alpha</p>");
         let first = cached_card_facts(&item);
         assert_eq!(first.kind, DisplayKind::Html);
@@ -889,6 +978,94 @@ mod card_facts_tests {
         let changed = cached_card_facts(&item);
         assert!(!Rc::ptr_eq(&first, &changed));
         assert_eq!(changed.kind, DisplayKind::Html);
+    }
+
+    #[test]
+    fn asset_epoch_change_invalidates_cached_paths() {
+        let _guard = serialize();
+        let item = rich_item(91_002, "<p>asset</p>");
+        let before = cached_card_facts(&item);
+        let epoch = ASSET_EPOCH.load(Ordering::Acquire);
+        invalidate_card_facts_cache();
+        let after = cached_card_facts(&item);
+        assert!(
+            !Rc::ptr_eq(&before, &after),
+            "an asset-ready event must force icon/thumbnail paths to re-resolve"
+        );
+        assert!(ASSET_EPOCH.load(Ordering::Acquire) > epoch);
+    }
+
+    #[test]
+    fn facts_key_is_bounded_and_content_sensitive() {
+        let _guard = serialize();
+        let mut item = rich_item(91_003, &"a".repeat(1_800_000));
+        let epoch = ASSET_EPOCH.load(Ordering::Acquire);
+        let key = card_facts_key(&item, epoch);
+        item.updated_at += chrono::Duration::seconds(10);
+        assert_eq!(key, card_facts_key(&item, epoch));
+
+        // Same-length edit in the middle: the sampled fingerprint still sees
+        // it, so stale facts are never served after a rewrite.
+        let mut edited = rich_item(
+            91_003,
+            &format!("{}b{}", "a".repeat(899_999), "a".repeat(900_000)),
+        );
+        edited.updated_at = item.updated_at;
+        assert_ne!(key, card_facts_key(&edited, epoch));
+        assert_ne!(key, card_facts_key(&item, epoch + 1));
+    }
+
+    #[test]
+    fn sampled_fingerprint_reads_only_edges_of_large_payloads() {
+        let _guard = serialize();
+        let large = "x".repeat(1_800_000);
+        let small = "x".repeat(1_000);
+        assert_ne!(sampled_fingerprint(&large), sampled_fingerprint(&small));
+        assert_eq!(sampled_fingerprint(&large), sampled_fingerprint(&large));
+    }
+
+    /// Local microbenchmark (ignored by CI): compare the old per-render
+    /// full-payload key hash with the bounded key on a 1.8 MB rich payload.
+    #[test]
+    #[ignore = "local microbenchmark; run with --ignored --nocapture"]
+    fn facts_key_avoids_hashing_large_payloads() {
+        use super::card_facts_key as new_key;
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        use std::time::Instant;
+
+        let _guard = serialize();
+        let item = rich_item(91_010, &format!("<p>{}</p>", "x".repeat(1_800_000)));
+        let epoch = ASSET_EPOCH.load(Ordering::Acquire);
+        let old = |item: &ClipboardItem| {
+            let mut hasher = DefaultHasher::new();
+            item.id.hash(&mut hasher);
+            item.content_hash.hash(&mut hasher);
+            item.meta_type.hash(&mut hasher);
+            item.full_text.hash(&mut hasher);
+            item.rich_data.hash(&mut hasher);
+            item.file_data.hash(&mut hasher);
+            item.image_path.hash(&mut hasher);
+            hasher.finish()
+        };
+        let iterations = 200;
+        let start = Instant::now();
+        let mut sink = 0u64;
+        for _ in 0..iterations {
+            sink = sink.wrapping_add(old(&item));
+        }
+        let old_elapsed = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..iterations {
+            sink = sink.wrapping_add(new_key(&item, epoch).payload);
+        }
+        let new_elapsed = start.elapsed();
+        assert!(sink != 0);
+        let ratio = old_elapsed.as_secs_f64() / new_elapsed.as_secs_f64().max(1e-9);
+        eprintln!(
+            "old={old_elapsed:?} new={new_elapsed:?} speedup={ratio:.1}x ({iterations} iterations, 1.8 MB payload)"
+        );
+        assert!(new_elapsed < old_elapsed);
     }
 }
 
@@ -1836,6 +2013,7 @@ impl ClipboardCard {
 
 impl RenderOnce for ClipboardCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        crate::ui::frame_trace::record_card_render();
         let Self {
             item,
             selected,
@@ -1889,10 +2067,10 @@ impl RenderOnce for ClipboardCard {
         let media_scrim: Rgba = p.media_scrim.into();
         let media_scrim_hover: Rgba = p.media_scrim_hover.into();
         let is_dark = p.dark;
-        let pill_bg: Rgba = p.on_card("layer-strong").into();
+        let pill_bg: Rgba = p.card_layer_strong.into();
         let pill_border: Rgba = p.stroke_strong.into();
         let color_border: Rgba = p.stroke_strong.into();
-        let subtle_row_bg: Rgba = p.on_card("control").into();
+        let subtle_row_bg: Rgba = p.card_control.into();
         let hover_bg: Rgba = p.hover.into();
         let highlight_bg: Rgba = p.highlight().into();
         let highlight_text: Rgba = p.on_highlight().into();
@@ -1912,7 +2090,7 @@ impl RenderOnce for ClipboardCard {
         let has_qr = facts.has_qr;
         let remote_host = rich_data.remote_host.clone();
         let preview_img_path = facts.image_preview_path.clone();
-        let image_name = image_display_name(&item);
+        let image_name = facts.image_name.clone();
         let meta_type = item.meta_type.clone();
         // --- Unified cached item validity ---
         // The card and cleanup share the same item classifier. Path probes are
@@ -1958,7 +2136,7 @@ impl RenderOnce for ClipboardCard {
         let source_file_missing = content_type == ContentType::File && item_is_stale;
         let remote_path_preview = match content_type {
             ContentType::Image if remote_host.is_some() => {
-                Some((image_name.clone(), item.image_path.clone()))
+                Some((image_name.as_ref().to_owned(), item.image_path.clone()))
             }
             ContentType::File if remote_host.is_some() => transfer_file_data
                 .files

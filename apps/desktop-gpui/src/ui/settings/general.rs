@@ -433,19 +433,10 @@ impl SettingsPanel {
             {
                 let state = state.clone();
                 let this = this.clone();
-                self.setting_row_with_tabs(
+                self.setting_row_with_accent_swatches(
                     I18nKey::SettingThemeColor.text(),
                     I18nKey::DescThemeColor.text(),
-                    "settings-theme-color",
-                    &[
-                        ("default", I18nKey::ThemeColorDefault.text()),
-                        ("system", I18nKey::ThemeColorSystem.text()),
-                    ],
-                    if theme_color == "system" {
-                        "system"
-                    } else {
-                        "default"
-                    },
+                    &theme_color,
                     move |key, _window, cx| {
                         state.update(cx, |s, cx| {
                             s.settings.theme_color = key.to_string();
@@ -457,8 +448,6 @@ impl SettingsPanel {
                             cx.notify();
                         });
                     },
-                    window,
-                    cx,
                 )
             }
             .into_any_element(),

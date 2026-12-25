@@ -714,8 +714,10 @@ impl ClipboardListView {
     }
 
     pub fn set_items(&mut self, items: Vec<ClipboardItem>, cx: &mut Context<Self>) {
-        // A fresh snapshot may see newly generated thumbnails / icons.
-        crate::ui::clipboard_card::clear_card_facts_cache();
+        let started = Instant::now();
+        // Keep card derivations across refreshes: the facts cache is keyed by
+        // content fingerprint and asset epoch, so unchanged rows reuse their
+        // parsed payload instead of reparsing every time the list updates.
         // A passive refresh (thumbnail ready, usage count) must not yank the
         // flyout away while the pointer is still on the same card. Only drop
         // it when the previewed entry is gone.
@@ -728,6 +730,7 @@ impl ClipboardListView {
         self.prepare_height_cache();
         let heights =
             resolve_row_heights(&mut self.height_cache, &combined, &self.card_height_mode);
+        crate::ui::frame_trace::record_set_items(started.elapsed(), combined.len());
         self.set_item_sizes(sizes_from_heights(&heights));
         self.sizes_font_scale = crate::ui::font::scale();
         // --- Persist current selection before swap (survives empty-item clears ---
@@ -873,7 +876,6 @@ impl ClipboardListView {
     /// deleted/removed items are repaired so the list never keeps a dead
     /// multi-select state.
     pub(crate) fn sync_items_from_state(&mut self, cx: &mut Context<Self>) {
-        crate::ui::clipboard_card::clear_card_facts_cache();
         self.hide_preview_panel(cx);
         self.state
             .update(cx, |state, _| state.clear_usage_sync_request());

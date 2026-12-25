@@ -8,6 +8,7 @@
 //! 空闲状态也以显示器刷新率出帧，滚动时的掉帧才会体现在统计里。
 
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,24 @@ use gpui::{App, Window};
 const BATCH: u32 = 120;
 /// 超过这个间隔视为"停顿"（例如窗口隐藏后重新出帧），不参与统计。
 const MAX_GAP: Duration = Duration::from_millis(250);
+
+/// 一次采样窗口内构建过的卡片元素数，由 `ClipboardCard::render` 递增。
+static CARDS_RENDERED: AtomicU64 = AtomicU64::new(0);
+/// 最近一次 `set_items()` 的耗时（微秒）与处理行数。
+static LAST_SET_ITEMS_US: AtomicU64 = AtomicU64::new(0);
+static LAST_SET_ITEMS_ROWS: AtomicU64 = AtomicU64::new(0);
+
+/// 记录构建了一张卡片元素：采样窗口结束时随帧统计一起落盘。
+/// 未开启 `CLIPPI_FRAME_TRACE` 时只做一次原子递增，代价可忽略。
+pub fn record_card_render() {
+    CARDS_RENDERED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// 记录一次列表刷新（`set_items`）的成本。
+pub fn record_set_items(elapsed: Duration, rows: usize) {
+    LAST_SET_ITEMS_US.store(elapsed.as_micros() as u64, Ordering::Relaxed);
+    LAST_SET_ITEMS_ROWS.store(rows as u64, Ordering::Relaxed);
+}
 
 struct Sample {
     file: std::fs::File,
@@ -50,10 +69,19 @@ impl Sample {
             self.reset();
             return;
         };
+        let facts = super::clipboard_card::take_card_facts_counters();
         let _ = writeln!(
             self.file,
-            "n={} avg={:.2} p95={} max={:.2}",
-            stats.count, stats.avg_ms, stats.p95_ms, stats.max_ms
+            "n={} avg={:.2} p95={} max={:.2} cards={} facts_hit={} facts_miss={} set_us={} set_rows={}",
+            stats.count,
+            stats.avg_ms,
+            stats.p95_ms,
+            stats.max_ms,
+            CARDS_RENDERED.swap(0, Ordering::Relaxed),
+            facts.0,
+            facts.1,
+            LAST_SET_ITEMS_US.load(Ordering::Relaxed),
+            LAST_SET_ITEMS_ROWS.load(Ordering::Relaxed),
         );
         let _ = self.file.flush();
         self.reset();

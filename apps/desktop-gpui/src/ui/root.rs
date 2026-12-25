@@ -353,10 +353,11 @@ impl RootView {
                 }
                 WindowManagerEvent::FaviconReady | WindowManagerEvent::IconCacheReady => {
                     // A background asset (favicon / file icon) published a new
-                    // cache file. Drop the cached per-card paths so the next
-                    // render re-resolves them; repainting is enough because
-                    // replacing the list would reset selection and scroll.
-                    crate::ui::clipboard_card::clear_card_facts_cache();
+                    // cache file. Move the resource epoch so cards re-resolve
+                    // icon/thumbnail paths without rebuilding their parsed
+                    // payload facts; repainting is enough because replacing
+                    // the list would reset selection and scroll.
+                    crate::ui::clipboard_card::invalidate_card_facts_cache();
                     this.list_view.update(cx, |_list, cx| cx.notify());
                 }
                 WindowManagerEvent::PasteShortcutRecorded { app_name, shortcut } => {

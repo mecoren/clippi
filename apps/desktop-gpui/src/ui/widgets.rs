@@ -75,20 +75,12 @@ pub fn accent_edge(color: Hsla, width: Pixels) -> Div {
         .bg(color)
 }
 
-/// `:focus-visible` 的 2 px 外环（距控件边缘 3 px）。宿主必须 `relative`，
-/// `border` 传控件自身描边宽度。
-pub fn focus_ring(color: Hsla, border: Pixels) -> Div {
-    let out = -(border + px(3.));
-    div()
-        .absolute()
-        .top(out)
-        .bottom(out)
-        .left(out)
-        .right(out)
-        .border_2()
-        .border_color(color)
-        // 焦点环圆角 = 控件圆角 + 3（Argus `focus_ring`）。
-        .rounded(border + px(3.))
+/// `:focus-visible` 的 2 px 焦点环样式：只在键盘获得焦点时生效。
+///
+/// 所有键盘可达控件通过 `.focus_visible(widgets::focus_ring_style(p.signal_line))`
+/// 接入，不再各写边框颜色；圆角沿用控件自身圆角。
+pub fn focus_ring_style(color: Hsla) -> impl FnOnce(StyleRefinement) -> StyleRefinement {
+    move |style| style.border_2().border_color(color)
 }
 
 /// 输入框占位符：绝对定位铺在输入层下方，字号不随输入框自身字体变化，
@@ -284,6 +276,7 @@ pub fn tool_icon_btn(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let on_click = std::rc::Rc::new(on_click);
+    let tint = if disabled { p.text_disabled } else { tint };
     let mut button = ghost_icon(p, id, glyph, Ctrl::Small, IconSize::Sm, tint)
         .aria_label(tooltip_text)
         .tooltip(move |window, cx| tooltip(tooltip_text, window, cx));
@@ -291,7 +284,7 @@ pub fn tool_icon_btn(
         button = button
             .tab_stop(false)
             .cursor(CursorStyle::Arrow)
-            .opacity(0.35);
+            .hover(|style| style);
     } else {
         button = button.on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
@@ -342,8 +335,6 @@ pub fn ghost_icon(
     let control = element_control(&id);
     let probe = control.clone();
     let edge = edge.scaled();
-    let hover_scrim = p.ink.opacity(0.06);
-    let press_scrim = p.ink.opacity(0.10);
     div()
         .id(id)
         .role(Role::Button)
@@ -357,8 +348,9 @@ pub fn ghost_icon(
         .items_center()
         .justify_center()
         .cursor(CursorStyle::PointingHand)
-        .hover(move |style| style.bg(hover_scrim))
-        .active(move |style| style.bg(press_scrim))
+        .hover(move |style| style.bg(p.wash_strong))
+        .active(move |style| style.bg(p.press))
+        .focus_visible(focus_ring_style(p.signal_line))
         .child(icon_probe(probe, CursorStyle::PointingHand))
         .child(icon_moving_hover(
             control,
@@ -435,10 +427,14 @@ fn button_face(
     };
     let radius = if small { Radius::Md } else { Radius::Lg };
     let icon_only = text.is_empty() && glyph.is_some() && glyph_size.is_none();
-    // 悬停与按下 = 一层 `ink` 遮罩（6% / 10%，与 Miuix 的 `kHoverAlphaDelta`
-    // / `kPressAlphaDelta` 同值）。遮罩叠在文字之上，按下时字也跟着暗一档。
-    let hover_scrim = p.ink.opacity(0.06);
-    let press_scrim = p.ink.opacity(0.10);
+    // 状态色来自令牌：强调按钮用专用 hover/pressed 档，其余按钮叠
+    // wash / press，不再在页面层临时调 opacity。
+    let (hover_state, press_state) = match tone {
+        Tone::Accent => (p.accent_hover, p.accent_pressed),
+        Tone::Ghost => (p.wash, p.wash_strong),
+        Tone::Plain | Tone::Danger => (p.wash_strong, p.press),
+    };
+    let focus_line = p.signal_line;
     let scrim_id = ElementId::NamedChild(Arc::new(id.clone()), "scrim".into());
 
     let mut button = Button::new(id)
@@ -461,6 +457,7 @@ fn button_face(
         .font_weight(typography::LABEL_WEIGHT)
         .whitespace_nowrap()
         .accessibility_label(text.clone())
+        .focus_visible(focus_ring_style(focus_line))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         // 面由超椭圆路径绘制：`rounded()` 只有圆弧圆角，画不出连续圆角的接缝。
         .child(squircle_face(face, radius));
@@ -487,8 +484,8 @@ fn button_face(
             .absolute()
             .inset_0()
             .rounded(radius.scaled())
-            .hover(move |style| style.bg(hover_scrim))
-            .active(move |style| style.bg(press_scrim)),
+            .hover(move |style| style.bg(hover_state))
+            .active(move |style| style.bg(press_state)),
     )
 }
 
@@ -535,17 +532,18 @@ pub fn chip(p: &Palette, id: impl Into<ElementId>, active: bool) -> Stateful<Div
         .min_w(px(0.))
         .flex_shrink_0()
         .rounded(Radius::Md.scaled())
-        .bg(if active { p.accent_soft() } else { p.hover })
+        .bg(if active { p.accent_soft() } else { p.wash })
         .text_color(if active { p.ink } else { p.ink_2 })
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .focus_visible(focus_ring_style(p.signal_line))
         .hover(move |style| {
             if active {
                 style
             } else {
-                style.bg(p.hover_strong)
+                style.bg(p.wash_strong)
             }
         })
 }
@@ -585,7 +583,7 @@ pub fn text_field(
         .flex()
         .items_center()
         .border_1()
-        .border_color(p.stroke)
+        .border_color(if focused { p.signal_line } else { p.stroke })
         .rounded(Radius::Sm.scaled())
         .bg(p.control_face)
         .when(!focused, |el| el.child(control_edge(&p)))
@@ -608,7 +606,7 @@ pub fn text_field(
         .relative()
         .h(Ctrl::Btn.scaled())
         .child(face)
-        .when(focused, |el| el.child(accent_edge(p.accent, px(2.))))
+        .when(focused, |el| el.child(accent_edge(p.signal_line, px(2.))))
 }
 
 // ---------------------------------------------------------------------------
@@ -845,6 +843,7 @@ fn select_with(
             })
             .text_size(typography::font(type_role::BASE))
             .text_color(p.ink)
+            .focus_visible(focus_ring_style(p.signal_line))
             .hover(move |style| style.bg(p.control_hover))
             .active(move |style| style.text_color(p.ink_2))
             .child(control_edge(&p))
@@ -935,10 +934,9 @@ pub fn select_list(
                 .rounded(Radius::Sm.scaled())
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .when(active, |row| row.text_color(p.accent))
-                .when(!active, move |row| {
-                    row.hover(move |style| style.bg(p.hover))
-                })
+                .when(active, |row| row.bg(p.accent_soft()).text_color(p.ink))
+                .focus_visible(focus_ring_style(p.signal_line))
+                .when(!active, move |row| row.hover(move |style| style.bg(p.wash)))
                 .child(
                     div()
                         .flex_1()
@@ -1256,7 +1254,7 @@ pub fn menu_item(
         .text_color(ink)
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(move |style| style.bg(p.hover));
+        .hover(move |style| style.bg(p.wash));
     if let Some(glyph) = glyph {
         item = item.child(icon(glyph, IconSize::Sm.scaled(), ink));
     }

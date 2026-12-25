@@ -117,7 +117,7 @@ impl RenderOnce for WaitTabs {
             .items_center()
             .track_focus(&focus_handle)
             .tab_stop(true)
-            .focus_visible(|style| style.border_2().border_color(p.accent))
+            .focus_visible(|style| style.border_2().border_color(p.signal_line))
             .on_key_down({
                 let on_select = on_select.clone();
                 move |ev: &KeyDownEvent, window, cx| {

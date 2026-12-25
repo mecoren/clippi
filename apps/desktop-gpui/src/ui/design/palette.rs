@@ -27,7 +27,6 @@ pub struct Palette {
     pub stroke_strong: Hsla,
     // 交互叠加
     pub hover: Hsla,
-    pub hover_strong: Hsla,
     // 控件
     pub control_face: Hsla,
     pub control_hover: Hsla,
@@ -39,10 +38,23 @@ pub struct Palette {
     pub button_face: Hsla,
     // 强调与语义
     pub accent: Hsla,
+    pub accent_hover: Hsla,
+    pub accent_pressed: Hsla,
     pub on_accent: Hsla,
+    /// 键盘焦点底线与输入聚焦边：比通用描边更明确，但不抢强调色按钮。
+    pub signal_line: Hsla,
     pub fav: Hsla,
     /// 破坏性动作：按钮不再铺红底（见 `widgets::Tone`），只用作红字与红图标。
     pub danger: Hsla,
+    pub text_disabled: Hsla,
+    /// 通用交互叠加（wash = 悬停，wash_strong = 较强的悬停/选中，press = 按下）。
+    pub wash: Hsla,
+    pub wash_strong: Hsla,
+    pub press: Hsla,
+    /// 卡片上最常用的两档不透明等效面（`on_card("layer-strong")` /
+    /// `on_card("control")`）。预先在主题构建时算好，卡片每帧直接取字段。
+    pub card_layer_strong: Hsla,
+    pub card_control: Hsla,
     /// 注意/警告（路径失效、同步异常），与收藏金、危险红区分。
     pub warn: Hsla,
     /// 成功/完成（传输完成、同步正常）。
@@ -86,6 +98,21 @@ impl Palette {
         let theme = cx.theme();
         let dark = theme.mode == ThemeMode::Dark;
         let color = |key: &str| tokens::token(key, dark);
+        let accent = theme.colors.primary;
+        let default_accent = color("accent");
+        let (accent_hover, accent_pressed) = if accent == default_accent {
+            (color("accent-hover"), color("accent-pressed"))
+        } else {
+            let toward = if dark { Hsla::white() } else { Hsla::black() };
+            (
+                motion::mix(accent, toward, if dark { 0.10 } else { 0.12 }),
+                motion::mix(accent, toward, if dark { 0.20 } else { 0.24 }),
+            )
+        };
+        let card_on = |name: &str| {
+            let color = color("window-bg").blend(color("layer")).blend(color(name));
+            Hsla { a: 1., ..color }
+        };
         Self {
             ink: theme.colors.foreground,
             ink_2: theme.colors.muted_foreground,
@@ -105,16 +132,24 @@ impl Palette {
             stroke: theme.colors.border,
             stroke_strong: color("stroke-strong"),
             hover: theme.colors.list_hover,
-            hover_strong: color("hover-strong"),
             control_face: color("control"),
             control_hover: color("control-hover"),
             control_checked: color("control-checked"),
             control_edge: remainder(color("stroke"), color("stroke-strong")),
             button_face: color("button-face"),
-            accent: theme.colors.primary,
+            accent,
+            accent_hover,
+            accent_pressed,
             on_accent: theme.colors.primary_foreground,
+            signal_line: color("signal-line"),
             fav: color("fav"),
             danger: color("danger"),
+            text_disabled: color("text-disabled"),
+            wash: color("wash"),
+            wash_strong: color("wash-strong"),
+            press: color("press"),
+            card_layer_strong: card_on("layer-strong"),
+            card_control: card_on("control"),
             warn: color("warn"),
             ok: color("ok"),
             pin: color("pin"),
@@ -255,13 +290,36 @@ pub fn mode_for(settings: &AppSettings, appearance: Option<WindowAppearance>) ->
     }
 }
 
-/// 设置里选了「跟随系统强调色」时的覆盖色；其余情况返回 `None`，
+/// 可选强调色预设：同一个色值同时用于亮/暗主题，色阶落在「白字可读、
+/// 深色窗口底上也过 3:1」的区间；`default` 与 `system` 仍走原逻辑。
+pub const ACCENT_PRESETS: [(&str, u32); 6] = [
+    ("teal", 0x0e7c86),
+    ("green", 0x1f8a4c),
+    ("amber", 0xb26a00),
+    ("orange", 0xc2410c),
+    ("purple", 0x8b5cf6),
+    ("pink", 0xc026d3),
+];
+
+/// 命名预设的强调色；未知值返回 `None`，调用方回落到默认令牌。
+pub fn accent_preset(name: &str) -> Option<Rgba> {
+    let (_, rgb) = ACCENT_PRESETS.iter().find(|(key, _)| *key == name)?;
+    let [_, r, g, b] = rgb.to_be_bytes();
+    Some(Rgba {
+        r: r as f32 / 255.,
+        g: g as f32 / 255.,
+        b: b as f32 / 255.,
+        a: 1.,
+    })
+}
+
+/// 设置里选了「跟随系统强调色」或命名预设时的覆盖色；其余情况返回 `None`，
 /// [`apply`] 会回落到令牌 `accent`。
 pub fn accent_for(settings: &AppSettings) -> Option<Rgba> {
     if settings.theme_color == "system" {
         *SYSTEM_ACCENT.lock().expect("system accent cache poisoned")
     } else {
-        None
+        accent_preset(&settings.theme_color)
     }
 }
 
@@ -393,5 +451,29 @@ mod tests {
                 3.0,
             );
         }
+    }
+
+    #[test]
+    fn accent_presets_stay_legible_in_both_modes() {
+        for (name, _) in ACCENT_PRESETS {
+            let accent = Hsla::from(accent_preset(name).expect("declared preset"));
+            for dark in [false, true] {
+                let mode = if dark { "dark" } else { "light" };
+                assert_contrast(
+                    &format!("{mode} preset {name} on window"),
+                    accent,
+                    flattened(dark, None),
+                    3.0,
+                );
+                assert_contrast(
+                    &format!("{mode} white on preset {name}"),
+                    Hsla::white(),
+                    accent,
+                    3.0,
+                );
+            }
+        }
+        assert!(accent_preset("default").is_none());
+        assert!(accent_preset("not-a-preset").is_none());
     }
 }

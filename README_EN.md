@@ -30,7 +30,7 @@
 - **Content recognition**: extract text with image OCR and recognize QR codes.
 - **Cross-device sync**: sync text entries and tags through OneDrive, iCloud folders, or WebDAV, with multiple backends supported.
 - **Everyday tools**: an entry editor, emoji and symbol panel, and file transfer station.
-- **Appearance & privacy**: light/dark themes, custom fonts and accent colors, masked previews, and local backup and restore.
+- **Appearance & privacy**: light/dark themes, custom fonts, accent color presets, masked previews, and local backup and restore.
 
 ## Download & use
 

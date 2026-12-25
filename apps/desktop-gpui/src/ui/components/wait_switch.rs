@@ -148,6 +148,7 @@ impl RenderOnce for WaitToggleSwitch {
                     .border_1()
                     .border_color(edge)
                     .bg(track)
+                    .focus_visible(move |style| style.border_2().border_color(p.signal_line))
                     .hover(move |style| style.bg(hover))
                     .child(
                         div()

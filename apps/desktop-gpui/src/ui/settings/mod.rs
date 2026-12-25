@@ -1036,6 +1036,131 @@ impl SettingsPanel {
             )
     }
 
+    /// 强调色设置行：默认 / 跟随系统两枚文字选项 + 预设色块。
+    ///
+    /// 色块只改 `AppSettings.theme_color` 的字符串值（旧配置零迁移），
+    /// 选中环与焦点环共用 `signal_line`，键盘 Tab 可达、Enter/Space 触发。
+    fn setting_row_with_accent_swatches(
+        &self,
+        label: &str,
+        desc: &str,
+        active_key: &str,
+        on_select: impl Fn(&'static str, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        use crate::ui::design::palette::{accent_preset, ACCENT_PRESETS};
+
+        let p = self.palette;
+        let on_select = Rc::new(on_select);
+        let is_preset = ACCENT_PRESETS.iter().any(|(key, _)| *key == active_key);
+        let default_selected = active_key != "system" && !is_preset;
+
+        let option = |key: &'static str, text: String, selected: bool| {
+            let on_select = on_select.clone();
+            widgets::btn_small(
+                &p,
+                ElementId::Name(format!("settings-theme-color:{key}").into()),
+                text,
+                None,
+                if selected {
+                    widgets::Tone::Accent
+                } else {
+                    widgets::Tone::Plain
+                },
+            )
+            .on_click(move |_, window, cx| on_select(key, window, cx))
+        };
+
+        let preset_labels = [
+            ("teal", I18nKey::ThemeColorTeal),
+            ("green", I18nKey::ThemeColorGreen),
+            ("amber", I18nKey::ThemeColorAmber),
+            ("orange", I18nKey::ThemeColorOrange),
+            ("purple", I18nKey::ThemeColorPurple),
+            ("pink", I18nKey::ThemeColorPink),
+        ];
+
+        div()
+            .flex()
+            .flex_col()
+            .child(self.row_header(label, desc))
+            .child(div().h(px(1.)).bg(p.stroke))
+            .child(
+                div()
+                    .px(Space::Sm.scaled())
+                    .py(Space::Sm.scaled())
+                    .flex()
+                    .flex_col()
+                    .gap(Space::Sm.scaled())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(Space::Sm.scaled())
+                            .child(option(
+                                "default",
+                                I18nKey::ThemeColorDefault.text().to_string(),
+                                default_selected,
+                            ))
+                            .child(option(
+                                "system",
+                                I18nKey::ThemeColorSystem.text().to_string(),
+                                active_key == "system",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(Space::Sm.scaled())
+                            .children(preset_labels.into_iter().map(|(key, label_key)| {
+                                let selected = active_key == key;
+                                let color = accent_preset(key).expect("declared accent preset");
+                                let name = label_key.text().to_string();
+                                let on_select = on_select.clone();
+                                let on_key_select = on_select.clone();
+                                div()
+                                    .id(ElementId::Name(
+                                        format!("settings-theme-color:swatch:{key}").into(),
+                                    ))
+                                    .role(Role::Button)
+                                    .tab_stop(true)
+                                    .aria_label(name.clone())
+                                    .tooltip(move |window, cx| {
+                                        widgets::tooltip(name.clone(), window, cx)
+                                    })
+                                    .cursor_pointer()
+                                    .p(px(2.))
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(if selected {
+                                        p.signal_line
+                                    } else {
+                                        transparent_black()
+                                    })
+                                    .focus_visible(widgets::focus_ring_style(p.signal_line))
+                                    .hover(move |style| {
+                                        style.border_color(if selected {
+                                            p.signal_line
+                                        } else {
+                                            p.stroke_strong
+                                        })
+                                    })
+                                    .child(div().size(px(18.)).rounded_full().bg(color))
+                                    .on_click(move |_, window, cx| on_select(key, window, cx))
+                                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        {
+                                            cx.stop_propagation();
+                                            on_key_select(key, window, cx);
+                                        }
+                                    })
+                            })),
+                    ),
+            )
+    }
+
     /// The layered palette every slider in the settings shares: track < fill <
     /// ticks < knob, derived from the theme accent so it adapts to light/dark.
     pub(crate) fn slider_colors(&self) -> SteppedSliderColors {
