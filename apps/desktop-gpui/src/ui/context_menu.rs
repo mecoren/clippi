@@ -99,6 +99,7 @@ pub struct ContextMenu {
     container_height: f32,
     on_action: Option<MenuActionHandler>,
     on_dismiss: Option<MenuDismissHandler>,
+    selected_index: usize,
 }
 
 /// Internal menu item descriptor.
@@ -158,7 +159,23 @@ impl ContextMenu {
             container_height: f32::MAX,
             on_action: None,
             on_dismiss: None,
+            selected_index: 0,
         }
+    }
+
+    /// Keyboard-highlighted action index (separators excluded).
+    pub fn selected_index(mut self, index: usize) -> Self {
+        self.selected_index = index;
+        self
+    }
+
+    /// Selectable action ids in visual order, used by keyboard navigation.
+    pub fn action_ids(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|item| item.label != SEPARATOR_LABEL)
+            .map(|item| item.action.clone())
+            .collect()
     }
 
     /// Build a single-item context menu from item context.
@@ -760,6 +777,7 @@ impl RenderOnce for ContextMenu {
             container_height,
             on_action,
             on_dismiss,
+            selected_index,
         } = self;
 
         let p = Palette::current(_cx);
@@ -813,122 +831,132 @@ impl RenderOnce for ContextMenu {
                     }
                 }
             })
-            .children(items.into_iter().map(|item| {
-                let on_action = on_action.clone();
-                let on_dismiss = on_dismiss.clone();
+            .children({
+                let mut selectable = 0usize;
+                items.into_iter().map(move |item| {
+                    let on_action = on_action.clone();
+                    let on_dismiss = on_dismiss.clone();
 
-                // --- Render separator ---
-                if item.label == SEPARATOR_LABEL {
-                    return div()
-                        .w(px(item_w))
-                        .flex()
-                        .flex_col()
-                        .child(div().h(px(3.)))
-                        .child(div().w_full().h(px(1.)).bg(sep_line))
-                        .child(div().h(px(3.)))
-                        .into_any_element();
-                }
-
-                let is_danger = item.danger;
-                let is_fav = item.fav;
-                let action = item.action.clone();
-                let icon = item.icon.clone();
-                let label = item.label.clone();
-                let shortcut = item.shortcut.clone();
-
-                let normal_icon = if is_fav {
-                    fav_color
-                } else if is_danger {
-                    danger
-                } else {
-                    text_2
-                };
-                let normal_text = if is_fav {
-                    fav_color
-                } else if is_danger {
-                    danger
-                } else {
-                    text_1
-                };
-
-                // --- Hover colors: fav stays fav, danger stays danger, otherwise accent ---
-                let hover_icon = if is_fav {
-                    fav_color
-                } else if is_danger {
-                    danger
-                } else {
-                    accent
-                };
-                let hover_text = if is_fav {
-                    fav_color
-                } else if is_danger {
-                    danger
-                } else {
-                    accent
-                };
-
-                let control: SharedString = format!("context-menu-{action}").into();
-                div()
-                    .id(ElementId::Name(control.clone()))
-                    .role(Role::MenuItem)
-                    .aria_label(label.clone())
-                    .relative()
-                    .w(px(item_w))
-                    .h(px(30.))
-                    .rounded(Radius::Md.scaled())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px(px(8.))
-                    .cursor(CursorStyle::PointingHand)
-                    .hover(move |style| style.bg(item_hover))
-                    .child(
-                        div()
+                    // --- Render separator ---
+                    if item.label == SEPARATOR_LABEL {
+                        return div()
+                            .w(px(item_w))
                             .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.))
-                            .child({
-                                let icon = icon.clone();
-                                widgets::icon_moving_hover(
-                                    control.clone(),
-                                    icon,
-                                    fs(13.),
-                                    normal_icon,
-                                    hover_icon,
-                                )
-                            })
-                            .child({
-                                let label = label.clone();
-                                div()
-                                    .text_size(fs(13.))
-                                    .text_color(normal_text)
-                                    .hover(move |style| style.text_color(hover_text))
-                                    .child(label)
-                            }),
-                    )
-                    .when(shortcut.is_some(), move |row| {
-                        row.child(
+                            .flex_col()
+                            .child(div().h(px(3.)))
+                            .child(div().w_full().h(px(1.)).bg(sep_line))
+                            .child(div().h(px(3.)))
+                            .into_any_element();
+                    }
+
+                    let is_selected = selected_index == selectable;
+                    selectable += 1;
+
+                    let is_danger = item.danger;
+                    let is_fav = item.fav;
+                    let action = item.action.clone();
+                    let icon = item.icon.clone();
+                    let label = item.label.clone();
+                    let shortcut = item.shortcut.clone();
+
+                    let normal_icon = if is_fav {
+                        fav_color
+                    } else if is_danger {
+                        danger
+                    } else {
+                        text_2
+                    };
+                    let normal_text = if is_fav {
+                        fav_color
+                    } else if is_danger {
+                        danger
+                    } else {
+                        text_1
+                    };
+
+                    // --- Hover colors: fav stays fav, danger stays danger, otherwise accent ---
+                    let hover_icon = if is_fav {
+                        fav_color
+                    } else if is_danger {
+                        danger
+                    } else {
+                        accent
+                    };
+                    let hover_text = if is_fav {
+                        fav_color
+                    } else if is_danger {
+                        danger
+                    } else {
+                        accent
+                    };
+
+                    let row_icon = if is_selected { hover_icon } else { normal_icon };
+                    let row_text = if is_selected { hover_text } else { normal_text };
+                    let control: SharedString = format!("context-menu-{action}").into();
+                    div()
+                        .id(ElementId::Name(control.clone()))
+                        .role(Role::MenuItem)
+                        .aria_label(label.clone())
+                        .aria_selected(is_selected)
+                        .when(is_selected, |row| row.bg(item_hover))
+                        .relative()
+                        .w(px(item_w))
+                        .h(px(30.))
+                        .rounded(Radius::Md.scaled())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .px(px(8.))
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(move |style| style.bg(item_hover))
+                        .child(
                             div()
-                                .text_size(fs(10.))
-                                .text_color(text_3)
-                                .child(shortcut.clone().unwrap()),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child({
+                                    let icon = icon.clone();
+                                    widgets::icon_moving_hover(
+                                        control.clone(),
+                                        icon,
+                                        fs(13.),
+                                        row_icon,
+                                        hover_icon,
+                                    )
+                                })
+                                .child({
+                                    let label = label.clone();
+                                    div()
+                                        .text_size(fs(13.))
+                                        .text_color(row_text)
+                                        .hover(move |style| style.text_color(hover_text))
+                                        .child(label)
+                                }),
                         )
-                    })
-                    .child(widgets::icon_probe(control, CursorStyle::PointingHand))
-                    .on_mouse_down(MouseButton::Left, {
-                        let action = action.clone();
-                        move |_ev, window, cx| {
-                            if let Some(ref handler) = on_action {
-                                handler(&action, window, cx);
+                        .when(shortcut.is_some(), move |row| {
+                            row.child(
+                                div()
+                                    .text_size(fs(10.))
+                                    .text_color(text_3)
+                                    .child(shortcut.clone().unwrap()),
+                            )
+                        })
+                        .child(widgets::icon_probe(control, CursorStyle::PointingHand))
+                        .on_mouse_down(MouseButton::Left, {
+                            let action = action.clone();
+                            move |_ev, window, cx| {
+                                if let Some(ref handler) = on_action {
+                                    handler(&action, window, cx);
+                                }
+                                if let Some(ref dismiss) = on_dismiss {
+                                    dismiss(window, cx);
+                                }
                             }
-                            if let Some(ref dismiss) = on_dismiss {
-                                dismiss(window, cx);
-                            }
-                        }
-                    })
-                    .into_any_element()
-            }))
+                        })
+                        .into_any_element()
+                })
+            })
     }
 }

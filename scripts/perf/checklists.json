@@ -42,8 +42,8 @@
     {
       "id": "E07",
       "check": "右键菜单可纯键盘导航与确认",
-      "status": "fail",
-      "evidence": "U-G4"
+      "status": "pass",
+      "evidence": "context_menu selected_index 高亮 + aria_selected；clipboard_list 键盘处理 up/down/home/end/enter/escape 按 action_ids 导航"
     },
     {
       "id": "E08",
