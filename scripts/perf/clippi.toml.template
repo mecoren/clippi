@@ -1,0 +1,119 @@
+theme = "dark"
+theme_color = "default"
+hotkey = "Alt+V"
+replace_system_win_v = false
+quick_hotkey = "Alt+C"
+quick_hotkey_enabled = true
+quick_window_sync_filters = true
+paste_plain_hotkey = ""
+auto_start = false
+auto_hide = false
+db_path = ""
+sort_by_created = false
+search_favorites_first = false
+window_position_mode = "center"
+saved_window_x = -1
+saved_window_y = -1
+card_height_mode = "auto"
+font_size_level = "standard"
+font_family = ""
+silent_start = false
+show_source_app = false
+auto_scroll_to_top = false
+copy_as_plain_text = false
+show_original_on_hover = false
+preview_hover_enabled = true
+preview_hover_delay_ms = 250
+saved_window_width = 0.0
+saved_window_height = 0.0
+window_geometry_version = 1
+sync_enabled = false
+sync_data_dir = ""
+sync_device_name = ""
+sync_last_at = ""
+sync_interval_secs = 60
+sync_backends = []
+sync_auto_enabled = false
+saved_enabled_backend_ids = []
+sync_favorites_only = true
+sync_include_images = false
+sync_compress_images = false
+transfer_station_enabled = false
+emoji_panel_enabled = false
+source_app_filter_enabled = false
+reset_source_filter_on_show = false
+recent_emojis = []
+recent_kaomojis = []
+recent_symbols = []
+transfer_backend_id = ""
+transfer_retention_days = 3
+max_items = 0
+retention_days = 0
+hotkey_blacklist = []
+clipboard_app_blacklist = []
+record_images = true
+record_files = true
+privacy_protection_types = ["secret", "phone", "email", "link"]
+language = "zh_CN"
+pinned_tag_ids = [1, 2, 3]
+tag_order = []
+ocr_enabled = false
+auto_detect_links = false
+delete_source_after_link_extraction = false
+qr_enabled = false
+hide_taskbar_icon = false
+block_system_window_behaviors = false
+auto_focus_search = false
+clear_search_on_show = false
+confirm_delete = true
+paste_shortcuts = []
+auto_check_updates = false
+update_last_check_at = ""
+update_channel = "auto"
+auto_fetch_url_title = false
+copy_sound_enabled = false
+copy_sound_file = "copy_penclick.wav"
+filter_foreign_paths = false
+cleanup_interval = "daily"
+cleanup_stale_items = false
+cleanup_last_date = ""
+retention_cleanup_last_date = ""
+transfer_cleanup_last_date = ""
+always_reset_to_clipboard = false
+image_alt_mode = "bitmap"
+paste_click_mode = "double_click"
+edit_auto_save = false
+alt_shortcuts_enabled = false
+latest_hotkeys = []
+
+[[type_filter_config]]
+key = "plain_text"
+visible = true
+
+[[type_filter_config]]
+key = "rich_text"
+visible = true
+
+[[type_filter_config]]
+key = "image"
+visible = true
+
+[[type_filter_config]]
+key = "file"
+visible = true
+
+[[type_filter_config]]
+key = "link"
+visible = true
+
+[[type_filter_config]]
+key = "path"
+visible = true
+
+[[type_filter_config]]
+key = "color"
+visible = true
+
+[[type_filter_config]]
+key = "contact"
+visible = true

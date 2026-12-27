@@ -1,0 +1,56 @@
+{
+  "captured": "2026-12-27",
+  "commit": "9f3f056",
+  "profile": "release",
+  "engine": "gpui-kit 0.10.0 / gpui-pre 0.3.12",
+  "protocol": "portable directory, synthetic DB, CLIPPI_FRAME_TRACE, 3 runs median; raw data in .out/perf (not committed)",
+  "rows_10000": {
+    "w_cards_idle": {
+      "median": 3600,
+      "runs": [2896, 3600, 3600],
+      "frames": 480,
+      "cards_per_frame": 7.5
+    },
+    "idle_passive": {
+      "cpu_single_core_pct_median": 2.964,
+      "runs": [2.967, 2.185, 2.964],
+      "frames": 0
+    },
+    "idle_active_trace": {
+      "cpu_single_core_pct_median": 18.111,
+      "frame_avg_ms_median": 16.676,
+      "frame_p95_ms_median": 34
+    },
+    "scroll": {
+      "frame_avg_ms_median": 24.81,
+      "frame_p95_ms_median": 35,
+      "cpu_single_core_pct_median": 15.38
+    },
+    "hover": {
+      "frame_avg_ms_median": 16.204,
+      "frame_p95_ms_median": 18,
+      "cpu_single_core_pct_median": 21.227
+    },
+    "search": {
+      "frame_avg_ms_median": 15.92,
+      "frame_p95_ms_median": 20,
+      "cpu_single_core_pct_median": 22.343
+    }
+  },
+  "rows_100000": {
+    "w_cards_idle": {
+      "median": 3600,
+      "runs": [3600, 3600, 2160],
+      "frames": 600
+    },
+    "idle_active_trace": {
+      "cpu_single_core_pct_median": 17.656,
+      "frame_avg_ms_median": 16.316,
+      "frame_p95_ms_median": 20
+    }
+  },
+  "checklists": {
+    "E0": 23,
+    "F0": 20
+  }
+}
