@@ -587,6 +587,7 @@ impl Render for FilterBar {
                                         )
                                         .relative()
                                         .aria_label(label)
+                                        .aria_toggled(Toggled::from(is_active))
                                         .overflow_hidden()
                                         .track_focus(&type_focus[index])
                                         .focus_visible(|style| {
@@ -651,6 +652,7 @@ impl Render for FilterBar {
                             .role(Role::Button)
                             .tab_stop(true)
                             .aria_label(I18nKey::FilterTagsTooltip.text())
+                            .aria_expanded(self.tag_panel_open)
                             .relative()
                             .w(px(24.))
                             .h(Ctrl::Chip.scaled())

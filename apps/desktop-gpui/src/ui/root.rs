@@ -760,6 +760,10 @@ impl RootView {
                             .update(cx, |wm, cx| wm.open_preview(*id, cx));
                         cx.notify();
                     }
+                    ClipboardListEvent::OpenSettings => {
+                        this.switch_view("settings");
+                        cx.notify();
+                    }
                     ClipboardListEvent::PreviewFlyoutShow(target) => {
                         // The list can retarget from inside its render pass;
                         // creating or moving a native window there is unsafe.
@@ -1997,6 +2001,7 @@ impl Render for RootView {
                 let list = self.list_view.clone();
                 let list_for_action = self.list_view.clone();
                 let (menu_x, menu_y) = list.read(cx).context_menu_position();
+                let context_menu_index = list.read(cx).context_menu_index();
                 let menu_y =
                     menu_y + Self::directional_overlay_offset(menu_y, win_h, context_menu_offset);
                 let is_batch = list.read(cx).context_menu_is_batch();
@@ -2033,7 +2038,8 @@ impl Render for RootView {
                                     CardMenu::More => ContextMenu::for_card_more(item.as_ref()),
                                     CardMenu::Clean => ContextMenu::for_clean_paste(),
                                 };
-                                menu.with_position(menu_x, menu_y, win_w, win_h)
+                                menu.selected_index(context_menu_index)
+                                    .with_position(menu_x, menu_y, win_w, win_h)
                                                                         .on_action({
                                         let l = l.clone();
                                         move |action, window, cx| {
@@ -2053,6 +2059,7 @@ impl Render for RootView {
                                     .into_any_element()
                             } else if is_transfer_batch {
                                 ContextMenu::for_transfer_batch()
+                                    .selected_index(context_menu_index)
                                     .with_position(menu_x, menu_y, win_w, win_h)
                                                                         .on_action({
                                         let l = l.clone();
@@ -2075,6 +2082,7 @@ impl Render for RootView {
                                 let count = l.read(cx).selected_count;
                                 let can_merge = l.read(cx).can_merge_selected_items(cx);
                                 ContextMenu::for_batch(count, can_merge)
+                                    .selected_index(context_menu_index)
                                     .with_position(menu_x, menu_y, win_w, win_h)
                                                                         .on_action({
                                         let l = l.clone();
@@ -2129,6 +2137,7 @@ impl Render for RootView {
                                     let mut ctx = MenuItemContext::from_item(clip_item);
                                     ctx.transfer_enabled = self.state.read(cx).transfer_available();
                                     ContextMenu::for_item(&ctx)
+                                        .selected_index(context_menu_index)
                                         .with_position(menu_x, menu_y, win_w, win_h)
                                                                                 .on_action({
                                             let l = l.clone();

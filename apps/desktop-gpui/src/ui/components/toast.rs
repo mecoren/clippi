@@ -95,6 +95,9 @@ impl RenderOnce for Toast {
         };
         let has_actions = !self.actions.is_empty();
         let mut row = div()
+            .id(ElementId::Name("toast".into()))
+            .role(Role::Alert)
+            .aria_label(self.message.clone())
             .w_full()
             .px(Space::Xl.scaled())
             .py(Space::Md.scaled())

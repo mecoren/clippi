@@ -29,6 +29,7 @@ use clippi_core::state::app::AppState;
 use super::clipboard_card::{estimate_card_height, ClipboardCard};
 use super::components::reorder::DragAutoScroll;
 use super::components::smooth_scroll::SmoothScroll;
+use super::context_menu::{ContextMenu, MenuItemContext};
 use super::design::palette::Palette;
 use super::font::sx;
 use super::hover_toolbar::ToolbarBounds;
@@ -194,6 +195,8 @@ pub enum ClipboardListEvent {
     /// The empty-state action cleared every filter dimension; the search box
     /// clears its text field so the visible query matches the state again.
     ClearFilters,
+    /// First-run empty state primary action: open the settings page.
+    OpenSettings,
     RequestHide,
 }
 
@@ -528,6 +531,7 @@ pub struct ClipboardListView {
     context_menu_visible: bool,
     context_menu_x: f32,
     context_menu_y: f32,
+    context_menu_index: usize,
     context_menu_item: Option<ClipboardItem>,
     context_menu_is_batch: bool,
     /// 当前菜单由卡片工具条上的某个按钮弹出（只含该按钮自己的动作），
@@ -633,6 +637,7 @@ impl ClipboardListView {
             context_menu_visible: false,
             context_menu_x: 0.0,
             context_menu_y: 0.0,
+            context_menu_index: 0,
             context_menu_item: None,
             context_menu_is_batch: false,
             context_menu_card_menu: None,
@@ -853,6 +858,7 @@ impl ClipboardListView {
         self.hovered_index = None;
         self.modified_double_click_candidate = None;
         self.context_menu_visible = false;
+        self.context_menu_index = 0;
         self.context_menu_item = None;
         self.tag_picker_visible = false;
         self.tag_picker_item_id = -1;
@@ -2621,6 +2627,7 @@ impl ClipboardListView {
             return;
         };
         self.context_menu_visible = true;
+        self.context_menu_index = 0;
         self.context_menu_is_batch = false;
         self.context_menu_card_menu = Some(menu);
         self.context_menu_x = f32::from(position.x);
@@ -2643,12 +2650,39 @@ impl ClipboardListView {
         (self.context_menu_x, self.context_menu_y)
     }
 
+    pub fn context_menu_index(&self) -> usize {
+        self.context_menu_index
+    }
+
+    /// Selectable action ids of the currently open context menu, in visual order.
+    fn context_menu_actions(&self, cx: &App) -> Vec<String> {
+        let Some(item) = self.context_menu_item.as_ref() else {
+            return Vec::new();
+        };
+        let menu = if let Some(card_menu) = self.context_menu_card_menu {
+            match card_menu {
+                CardMenu::More => ContextMenu::for_card_more(Some(item)),
+                CardMenu::Clean => ContextMenu::for_clean_paste(),
+            }
+        } else if self.context_menu_is_transfer_batch() {
+            ContextMenu::for_transfer_batch()
+        } else if self.context_menu_is_batch {
+            ContextMenu::for_batch(self.selected_count, self.can_merge_selected_items(cx))
+        } else {
+            let mut ctx = MenuItemContext::from_item(item);
+            ctx.transfer_enabled = self.state.read(cx).transfer_available();
+            ContextMenu::for_item(&ctx)
+        };
+        menu.action_ids()
+    }
+
     pub fn context_menu_item(&self) -> Option<&ClipboardItem> {
         self.context_menu_item.as_ref()
     }
 
     pub fn dismiss_context_menu(&mut self, cx: &mut Context<Self>) {
         self.context_menu_visible = false;
+        self.context_menu_index = 0;
         self.context_menu_item = None;
         self.context_menu_is_batch = false;
         self.context_menu_card_menu = None;
@@ -2660,6 +2694,7 @@ impl ClipboardListView {
     pub fn dismiss_all_panels(&mut self, cx: &mut Context<Self>) {
         self.hide_preview_panel(cx);
         self.context_menu_visible = false;
+        self.context_menu_index = 0;
         self.context_menu_item = None;
         self.context_menu_is_batch = false;
         self.context_menu_card_menu = None;
@@ -2864,6 +2899,7 @@ impl ClipboardListView {
     /// Start recording a custom hotkey for the given item.
     fn start_hotkey_recording(&mut self, id: i64, _window: &mut Window, cx: &mut Context<Self>) {
         self.context_menu_visible = false;
+        self.context_menu_index = 0;
         self.context_menu_item = None;
         self.tag_picker_visible = false;
         self.tag_picker_item_id = -1;
@@ -2963,6 +2999,7 @@ impl ClipboardListView {
 
     pub(crate) fn hide_context_menu(&mut self, cx: &mut Context<Self>) {
         self.context_menu_visible = false;
+        self.context_menu_index = 0;
         self.context_menu_item = None;
         self.context_menu_card_menu = None;
         cx.notify();
@@ -3777,6 +3814,20 @@ impl Render for ClipboardListView {
                     I18nKey::ListNoItems.text(),
                     I18nKey::ListEmptyHint.text(),
                 )
+                .child(
+                    widgets::btn_small(
+                        &p,
+                        "clippi-list-open-settings",
+                        I18nKey::SettingsTitle.text(),
+                        Some("SettingsIcon"),
+                        widgets::Tone::Accent,
+                    )
+                    .on_click(move |_, _window, cx| {
+                        empty_view.update(cx, |_this, cx| {
+                            cx.emit(ClipboardListEvent::OpenSettings);
+                        });
+                    }),
+                )
                 .into_any_element(),
             };
             return div()
@@ -3828,6 +3879,53 @@ impl Render for ClipboardListView {
                     let key = event.keystroke.key.as_str();
                     let ctrl = primary_modifier_pressed(event.keystroke.modifiers);
                     let shift = event.keystroke.modifiers.shift;
+
+                    if this.context_menu_visible {
+                        let actions = this.context_menu_actions(cx);
+                        if !actions.is_empty() {
+                            let len = actions.len();
+                            let index = this.context_menu_index.min(len - 1);
+                            match key {
+                                "escape" => {
+                                    this.hide_context_menu(cx);
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "up" => {
+                                    this.context_menu_index =
+                                        if index == 0 { len - 1 } else { index - 1 };
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "down" => {
+                                    this.context_menu_index = (index + 1) % len;
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "home" => {
+                                    this.context_menu_index = 0;
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "end" => {
+                                    this.context_menu_index = len - 1;
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "enter" => {
+                                    let action = actions[index].clone();
+                                    this.handle_menu_action(&action, window, cx);
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
 
                     if this.recording_hotkey_id > 0 {
                         match key {
@@ -4248,6 +4346,7 @@ impl Render for ClipboardListView {
                                                                     );
                                                                 }
                                                                 this.context_menu_visible = true;
+                                                                this.context_menu_index = 0;
                                                                 this.context_menu_x =
                                                                     f32::from(ev.position.x);
                                                                 this.context_menu_y =

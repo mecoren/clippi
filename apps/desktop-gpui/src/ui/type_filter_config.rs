@@ -31,7 +31,9 @@ use super::widgets;
 const ROW_HEIGHT: f32 = 28.0;
 const ROW_PITCH: f32 = 30.0;
 /// How long the dragged row takes to settle into its slot after a drop.
-const SETTLE_MS: u64 = 140;
+fn settle_duration() -> Duration {
+    crate::ui::design::motion::fast()
+}
 /// Pointer travel that turns a press on the handle into a drag.
 const DRAG_THRESHOLD: f64 = 4.0;
 
@@ -182,7 +184,7 @@ impl Render for TypeFilterConfigPanel {
         if self
             .settling
             .as_ref()
-            .is_some_and(|(_, _, started)| started.elapsed() >= Duration::from_millis(SETTLE_MS))
+            .is_some_and(|(_, _, started)| started.elapsed() >= settle_duration())
         {
             self.settling = None;
         }
@@ -321,7 +323,7 @@ impl Render for TypeFilterConfigPanel {
                             window,
                             cx,
                             SharedString::from(format!("type-filter-y-{key}")),
-                            Duration::from_millis(SETTLE_MS),
+                            settle_duration(),
                             px(original_slot as f32 * ROW_PITCH),
                             ease_in_out,
                             px(target_slot as f32 * ROW_PITCH),
@@ -333,8 +335,8 @@ impl Render for TypeFilterConfigPanel {
                             .filter(|(settled, _, _)| settled.as_str() == key.as_str())
                         {
                             let delta = (started.elapsed().as_secs_f32()
-                                / (SETTLE_MS as f32 / 1000.))
-                                .min(1.);
+                                / settle_duration().as_secs_f32())
+                            .min(1.);
                             if delta < 1. {
                                 window.request_animation_frame();
                             }

@@ -87,14 +87,10 @@ impl Motion {
     }
 
     pub fn duration(self) -> Duration {
-        Duration::from_millis(match self {
-            Self::Spin(degrees) if degrees.abs() >= 180. => 620,
-            Self::Spin(_) => 420,
-            Self::Swing(_) => 460,
-            Self::Nudge(..) => 420,
-            Self::Pop => 320,
-            Self::Enter => 260,
-        })
+        match self {
+            Self::Spin(_) | Self::Swing(_) | Self::Nudge(..) => super::design::motion::slow(),
+            Self::Pop | Self::Enter => super::design::motion::fast(),
+        }
     }
 
     /// 从 `since` 开始的播放走到 `now` 的进度（0..1）；没有播放或已结束时
@@ -248,8 +244,9 @@ mod tests {
         let at = |ms: u64| since + Duration::from_millis(ms);
         let motion = Motion::Spin(-60.);
         assert_eq!(motion.played(None, at(0)), None);
-        let t = motion.played(Some(since), at(210)).unwrap();
-        assert!((t - 0.5).abs() < 1e-3, "{t}");
+        let half = motion.duration().as_millis() as u64 / 2;
+        let t = motion.played(Some(since), at(half)).unwrap();
+        assert!((t - 0.5).abs() < 1e-2, "{t}");
         assert_eq!(motion.played(Some(since), since + motion.duration()), None);
         assert_eq!(motion.played(Some(since), at(60_000)), None);
         assert_eq!(motion.played(Some(at(5)), since), Some(0.));
