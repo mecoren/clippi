@@ -475,9 +475,9 @@ fn main() {
         let window_manager = cx.new(|cx| WindowManager::new(state.clone(), cx));
         log::info!("startup: window manager ready at +{}ms", startup_ms());
 
-        cx.open_window(
+        let main_open = cx.open_window(
             window_options,
-            |window, cx| {
+            move |window, cx| {
                 #[cfg(target_os = "windows")]
                 if let Ok(handle) = window.window_handle() {
                     if let RawWindowHandle::Win32(wh) = handle.as_raw() {
@@ -668,7 +668,7 @@ fn main() {
                 };
                 let quick_state = state.clone();
                 let quick_wm = window_manager.clone();
-                if let Err(err) = cx.open_window(quick_options, move |quick_window, cx| {
+                let quick_open = cx.open_window(quick_options, move |quick_window, cx| {
                     let quick_view = cx.new(|cx| {
                         QuickPasteView::new(quick_state.clone(), quick_window, cx)
                     });
@@ -706,9 +706,13 @@ fn main() {
                     }
 
                     cx.new(|cx| gpui_kit::component::Root::new(quick_view, quick_window, cx))
-                }) {
-                    log::error!("Failed to create quick paste window: {err}");
-                }
+                });
+                cx.spawn(async move |_| {
+                    if let Err(err) = quick_open.await {
+                        log::error!("Failed to create quick paste window: {err}");
+                    }
+                })
+                .detach();
                 log::info!("startup: quick window ready at +{}ms", startup_ms());
 
                 // Defer startup actions until GPUI has completed the first render.
@@ -746,8 +750,13 @@ fn main() {
                 log::info!("startup: main view ready at +{}ms", startup_ms());
                 cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
             },
-        )
-        .unwrap();
+        );
+        cx.spawn(async move |_| {
+            if let Err(err) = main_open.await {
+                log::error!("Failed to create main window: {err}");
+            }
+        })
+        .detach();
     });
 }
 

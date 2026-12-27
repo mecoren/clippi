@@ -45,7 +45,7 @@ pub fn open(
         window_min_size: Some(size(px(1.), px(1.))),
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    let open_task = cx.open_window(options, move |window, cx| {
         let side_native = native_handle(window);
         let sidebar_for_setup = sidebar.clone();
         let handle = gpui::Window::window_handle(window);
@@ -71,7 +71,12 @@ pub fn open(
         })
         .detach();
         cx.new(|cx| gpui_kit::component::Root::new(sidebar, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if let Err(error) = open_task.await {
+            log::error!("Failed to open tag sidebar window: {error}");
+        }
     })
-    .map_err(|error| error.to_string())?;
+    .detach();
     Ok(())
 }

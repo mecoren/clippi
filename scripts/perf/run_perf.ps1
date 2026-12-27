@@ -23,7 +23,9 @@ param(
     [switch]$ReuseDb,
     # Passive idle: do not request animation frames, so the app shows its real
     # idle CPU and whether it is still producing frames on its own.
-    [switch]$Passive
+    [switch]$Passive,
+    # Startup settle time excluded from the measured trace/CPU window.
+    [int]$WarmupSeconds = 4
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +70,8 @@ if (-not (Test-Path -LiteralPath $db)) {
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'clippi.toml.template') -Raw
 $config = $config -replace 'theme = "dark"', "theme = `"$Theme`""
 $config = $config -replace 'db_path = ""', ("db_path = `"" + ($db -replace '\\', '/') + "`"")
+$hover = if ($Scenario -eq 'hover') { 'true' } else { 'false' }
+$config = $config -replace 'preview_hover_enabled = true', "preview_hover_enabled = $hover"
 [System.IO.File]::WriteAllText(
     (Join-Path $exeDir 'clippi.toml'),
     $config,
@@ -147,7 +151,9 @@ if ($Passive) { $env:CLIPPI_FRAME_TRACE_PASSIVE = '1' }
 else { [Environment]::SetEnvironmentVariable('CLIPPI_FRAME_TRACE_PASSIVE', $null) }
 
 $proc = $null
+$traceOffset = 0
 try {
+    [System.IO.File]::Delete($appLog)
     $proc = Start-Process -FilePath $Exe -WorkingDirectory $runDir -PassThru
     $deadline = (Get-Date).AddSeconds(30)
     $handle = [IntPtr]::Zero
@@ -161,7 +167,19 @@ try {
         throw "main window not found (log: $appLog)"
     }
 
-    Start-Sleep -Milliseconds 1500
+    # Wait for the startup pipeline to finish before sampling: the window is
+    # created before hotkeys/first-render setup, and measuring during that
+    # window would charge startup work to the steady-state scenario.
+    $readyDeadline = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $readyDeadline) {
+        if (Test-Path -LiteralPath $appLog) {
+            $tail = Get-Content -LiteralPath $appLog -Tail 30 -ErrorAction SilentlyContinue
+            if (($tail -join "`n") -match 'startup: hotkeys ready') { break }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    Start-Sleep -Seconds $WarmupSeconds
+    $traceOffset = if (Test-Path -LiteralPath $trace) { (Get-Item -LiteralPath $trace).Length } else { 0 }
     $proc.Refresh()
     $cpuStart = $proc.TotalProcessorTime
     $wallStart = Get-Date
@@ -245,9 +263,17 @@ if (Test-Path -LiteralPath $appLog) {
     Copy-Item -LiteralPath $appLog -Destination (Join-Path $runDir 'clippi.log') -Force
 }
 
+$measuredTrace = "$trace.measured"
+$bytes = [System.IO.File]::ReadAllBytes($trace)
+if ($bytes.Length -le $traceOffset) {
+    [System.IO.File]::WriteAllBytes($measuredTrace, [byte[]]@())
+} else {
+    [System.IO.File]::WriteAllBytes($measuredTrace, $bytes[$traceOffset..($bytes.Length - 1)])
+}
+
 $summaryPath = Join-Path $runDir ("summary-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 & python (Join-Path $PSScriptRoot 'summarize.py') trace `
-    --trace $trace --scenario $Scenario --rows $Rows `
+    --trace $measuredTrace --scenario $Scenario --rows $Rows `
     --wall-seconds $wallSeconds --cpu-seconds $cpuSeconds --out $summaryPath
 if ($LASTEXITCODE -ne 0) { throw 'summarize.py failed' }
 Write-Host "trace: $trace"

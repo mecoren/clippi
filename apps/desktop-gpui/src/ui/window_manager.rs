@@ -16,7 +16,7 @@ use gpui::*;
 
 use crate::ui::preview::{
     dock_preview_bounds, PreviewConnectorView, PreviewFlyoutTarget, PreviewFlyoutView,
-    PreviewPanelView, PreviewWindowEvent, PreviewWindowView,
+    PreviewWindowEvent, PreviewWindowView,
 };
 #[cfg(target_os = "macos")]
 use crate::ui::quick_paste::QUICK_WINDOW_CORNER_RADIUS;
@@ -747,10 +747,14 @@ pub struct WindowManager {
     /// user-initiated close. Hiding the main panel must not steal focus from
     /// whatever app the user switched to.
     preview_close_focus_main: bool,
+    /// Async window creation in flight; prevents duplicate opens while the
+    /// `open_window` task has not resolved yet.
+    preview_opening: bool,
     _preview_subscription: Option<Subscription>,
     _preview_closed_subscription: Option<Subscription>,
     // --- Hover preview flyout (owned, non-activating popup) ---
     preview_flyout_window: Option<AnyWindowHandle>,
+    preview_flyout_opening: bool,
     preview_flyout_view: Option<Entity<PreviewFlyoutView>>,
     preview_flyout_attachment: Option<Rc<clippi_core::platform::preview_flyout::Attachment>>,
     preview_flyout_expanded: bool,
@@ -778,6 +782,8 @@ pub struct WindowManager {
     _preview_flyout_closed_subscription: Option<Subscription>,
     // --- Card → flyout connector overlay (click-through) ---
     preview_connector_window: Option<AnyWindowHandle>,
+    preview_connector_opening: bool,
+    preview_connector_gen: Rc<Cell<u64>>,
     preview_connector_view: Option<Entity<PreviewConnectorView>>,
     preview_connector_overlay: Option<Rc<clippi_core::platform::preview_overlay::Overlay>>,
     /// In-flight connector overlay placement (native window move).
@@ -999,9 +1005,11 @@ impl WindowManager {
             preview_window_id: None,
             preview_view: None,
             preview_close_focus_main: false,
+            preview_opening: false,
             _preview_subscription: None,
             _preview_closed_subscription: None,
             preview_flyout_window: None,
+            preview_flyout_opening: false,
             preview_flyout_view: None,
             preview_flyout_attachment: None,
             preview_flyout_expanded: false,
@@ -1014,6 +1022,8 @@ impl WindowManager {
             preview_flyout_place_task: None,
             _preview_flyout_closed_subscription: None,
             preview_connector_window: None,
+            preview_connector_opening: false,
+            preview_connector_gen: Rc::new(Cell::new(0)),
             preview_connector_view: None,
             preview_connector_overlay: None,
             preview_connector_place_task: None,
@@ -3023,6 +3033,9 @@ impl WindowManager {
         // --- Main window ---
         let main_hwnd = self.hwnd;
         let main_hwnd_visible = unsafe { IsWindowVisible(main_hwnd as *mut std::ffi::c_void) } != 0;
+        if self.main_show_pending && main_hwnd_visible && self.visible {
+            self.main_show_pending = false;
+        }
         if visibility_guard_should_hide(self.visible, main_hwnd != 0, main_hwnd_visible) {
             if !self.main_guard_episode_logged {
                 self.main_guard_episode_logged = true;
@@ -5091,6 +5104,16 @@ impl WindowManager {
     #[cfg(target_os = "windows")]
     pub fn set_hwnd(&mut self, hwnd: isize) {
         self.hwnd = hwnd;
+        // gpui-fast shows the window from an async task after the first frame.
+        // Until that ShowWindow lands, the HWND is legitimately invisible while
+        // the state bit is already true; keep the inverse visibility guard from
+        // flipping the bit (and the next poll from hiding the freshly shown
+        // window) during that window.
+        if self.visible {
+            self.main_show_pending = true;
+            self.suppress_until =
+                Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
+        }
         if let Err(error) = clippi_core::platform::ime::install(hwnd) {
             log::error!("Failed to initialize main window IME handling: {error}");
         }
@@ -5163,9 +5186,11 @@ impl WindowManager {
             }
             return;
         }
-        if self.preview_flyout_window.is_none()
-            && !self.create_preview_flyout(target.panel.clone(), target.size, cx)
-        {
+        if self.preview_flyout_window.is_none() {
+            if self.preview_flyout_opening {
+                return;
+            }
+            self.create_preview_flyout(target.clone(), cx);
             return;
         }
         // A stale compact show must never shrink an expanded flyout, but a
@@ -5478,7 +5503,7 @@ impl WindowManager {
             }
             return;
         }
-        if !self.ensure_connector_window(cx) {
+        if !self.ensure_connector_window(card, target, animate, cx) {
             return;
         }
         let Some(work) = attachment.work_area() else {
@@ -5530,17 +5555,34 @@ impl WindowManager {
         }
     }
 
-    fn ensure_connector_window(&mut self, cx: &mut Context<Self>) -> bool {
+    fn ensure_connector_window(
+        &mut self,
+        card: Option<crate::ui::preview::connector::ScreenRect>,
+        target: crate::ui::preview::connector::ScreenRect,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.preview_connector_view.is_some() {
             return true;
+        }
+        if self.preview_connector_opening {
+            return false;
         }
         let Some(owner) = self.preview_flyout_native else {
             return false;
         };
-        self.create_connector_window(owner, cx)
+        self.create_connector_window(owner, card, target, animate, cx);
+        false
     }
 
-    fn create_connector_window(&mut self, owner: isize, cx: &mut Context<Self>) -> bool {
+    fn create_connector_window(
+        &mut self,
+        owner: isize,
+        card: Option<crate::ui::preview::connector::ScreenRect>,
+        target: crate::ui::preview::connector::ScreenRect,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) {
         // `open_window` runs its content closure while this entity is already
         // borrowed (same re-entrancy trap as the flyout itself): stash the
         // native results and commit them after creation instead.
@@ -5552,6 +5594,8 @@ impl WindowManager {
         let connector_view = cx.new(PreviewConnectorView::new);
         let view_for_window = connector_view.clone();
         self.preview_connector_view = Some(connector_view);
+        self.preview_connector_opening = true;
+        let generation = self.preview_connector_gen.get();
         let options = WindowOptions {
             kind: WindowKind::PopUp,
             titlebar: None,
@@ -5575,7 +5619,7 @@ impl WindowManager {
             window_min_size: Some(gpui::size(px(1.), px(1.))),
             ..Default::default()
         };
-        let result = cx.open_window(options, move |window, _cx| {
+        let open_task = cx.open_window(options, move |window, _cx| {
             let overlay_native = native_window_handle(window);
             let overlay = overlay_native.and_then(|native| {
                 match clippi_core::platform::preview_overlay::Overlay::install(owner, native) {
@@ -5594,35 +5638,47 @@ impl WindowManager {
             // showing up as a large transparent frame. Return the view directly.
             view_for_window
         });
-        match result {
-            Ok(_) => {
-                let Some(handle) = handle_slot.get() else {
-                    log::error!("connector overlay window has no handle");
-                    self.clear_preview_connector();
-                    return false;
-                };
-                self.preview_connector_window = Some(handle);
-                self.preview_connector_overlay = overlay_slot.take();
-                true
-            }
-            Err(error) => {
-                log::error!("failed to create connector overlay window: {error}");
-                self.clear_preview_connector();
-                false
-            }
-        }
+        let wm = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = open_task.await;
+            wm.update(cx, |wm, cx| {
+                wm.preview_connector_opening = false;
+                let stale = wm.preview_connector_gen.get() != generation;
+                if stale {
+                    if let Ok(handle) = result {
+                        let handle: AnyWindowHandle = handle.into();
+                        let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                    }
+                    return;
+                }
+                match result {
+                    Ok(_) => {
+                        let Some(handle) = handle_slot.get() else {
+                            log::error!("connector overlay window has no handle");
+                            wm.clear_preview_connector();
+                            return;
+                        };
+                        wm.preview_connector_window = Some(handle);
+                        wm.preview_connector_overlay = overlay_slot.take();
+                        wm.update_connector(card, target, animate, cx);
+                    }
+                    Err(error) => {
+                        log::error!("failed to create connector overlay window: {error}");
+                        wm.clear_preview_connector();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
-    fn create_preview_flyout(
-        &mut self,
-        panel: Entity<PreviewPanelView>,
-        size: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn create_preview_flyout(&mut self, target: PreviewFlyoutTarget, cx: &mut Context<Self>) {
         let Some(main_native) = self.main_native_handle() else {
             log::warn!("preview flyout: main window native handle unavailable");
-            return false;
+            return;
         };
+        let panel = target.panel.clone();
+        let size = target.size;
         // `open_window` runs its content closure while this entity is already
         // borrowed; calling `wm.update` from inside it would panic with
         // "cannot update WindowManager while it is already being updated".
@@ -5641,6 +5697,8 @@ impl WindowManager {
         let flyout_for_window = flyout_view.clone();
         self.preview_flyout_view = Some(flyout_view);
         self.preview_flyout_expanded = false;
+        self.preview_flyout_opening = true;
+        let generation = self.preview_flyout_anim_gen.get();
         let options = WindowOptions {
             kind: WindowKind::PopUp,
             titlebar: None,
@@ -5666,7 +5724,7 @@ impl WindowManager {
             window_min_size: Some(gpui::size(px(1.), px(1.))),
             ..Default::default()
         };
-        let result = cx.open_window(options, move |window, cx| {
+        let open_task = cx.open_window(options, move |window, cx| {
             let flyout_native = native_window_handle(window);
             native_slot_for_window.set(flyout_native);
             let attachment = flyout_native.and_then(|flyout| {
@@ -5692,23 +5750,38 @@ impl WindowManager {
                 root.bg(gpui::transparent_black())
             })
         });
-        match result {
-            Ok(_) => {
-                let Some(handle) = handle_slot.get() else {
-                    log::error!("preview flyout window has no handle");
-                    self.clear_preview_flyout();
-                    return false;
-                };
-                self.preview_flyout_native = native_slot.get();
-                self.set_preview_flyout(handle, attachment_slot.take(), cx);
-                true
-            }
-            Err(error) => {
-                log::error!("failed to create preview flyout window: {error}");
-                self.clear_preview_flyout();
-                false
-            }
-        }
+        let wm = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = open_task.await;
+            wm.update(cx, |wm, cx| {
+                wm.preview_flyout_opening = false;
+                let stale = wm.preview_flyout_anim_gen.get() != generation;
+                if stale {
+                    if let Ok(handle) = result {
+                        let handle: AnyWindowHandle = handle.into();
+                        let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                    }
+                    return;
+                }
+                match result {
+                    Ok(_) => {
+                        let Some(handle) = handle_slot.get() else {
+                            log::error!("preview flyout window has no handle");
+                            wm.clear_preview_flyout();
+                            return;
+                        };
+                        wm.preview_flyout_native = native_slot.get();
+                        wm.set_preview_flyout(handle, attachment_slot.take(), cx);
+                        wm.show_preview_flyout(&target, cx);
+                    }
+                    Err(error) => {
+                        log::error!("failed to create preview flyout window: {error}");
+                        wm.clear_preview_flyout();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn set_preview_flyout(
@@ -5752,6 +5825,9 @@ impl WindowManager {
     }
 
     fn clear_preview_connector(&mut self) {
+        let gen = self.preview_connector_gen.get().wrapping_add(1);
+        self.preview_connector_gen.set(gen);
+        self.preview_connector_opening = false;
         self.preview_connector_window = None;
         self.preview_connector_view = None;
         self.preview_connector_overlay = None;
@@ -5759,6 +5835,7 @@ impl WindowManager {
     }
 
     fn clear_preview_flyout(&mut self) {
+        self.preview_flyout_opening = false;
         self.preview_flyout_window = None;
         self.preview_flyout_view = None;
         self.preview_flyout_attachment = None;
@@ -5833,6 +5910,10 @@ impl WindowManager {
             self.clear_preview_handles();
         }
 
+        if self.preview_opening {
+            return;
+        }
+        self.preview_opening = true;
         let state = self.state.clone();
         // `open_window` runs its content closure while this entity is already
         // borrowed; `wm.update` inside it would panic. Stash the handle/view
@@ -5855,7 +5936,7 @@ impl WindowManager {
             ..Default::default()
         };
 
-        let result = cx.open_window(options, move |window, cx| {
+        let open_task = cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "windows")]
             if let Some(hwnd) = crate::window_hwnd(window) {
                 clippi_core::platform::window_frame::install(hwnd);
@@ -5865,24 +5946,31 @@ impl WindowManager {
             view_slot_for_window.set(Some(view.clone()));
             cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
         });
-
-        match result {
-            Ok(_) => {
-                if let (Some(handle), Some(view)) = (handle_slot.get(), view_slot.take()) {
-                    self.set_preview_window(handle, view, cx);
-                } else {
-                    log::error!("preview window created without a handle or view");
+        let wm = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = open_task.await;
+            wm.update(cx, |wm, cx| {
+                wm.preview_opening = false;
+                match result {
+                    Ok(_) => {
+                        if let (Some(handle), Some(view)) = (handle_slot.get(), view_slot.take()) {
+                            wm.set_preview_window(handle, view, cx);
+                        } else {
+                            log::error!("preview window created without a handle or view");
+                        }
+                    }
+                    Err(error) => {
+                        log::error!("failed to open preview window: {error}");
+                        wm.state.update(cx, |state, cx| {
+                            state.set_preview_window_open(false);
+                            state.show_warning_toast(I18nKey::PreviewOpenFailed.text());
+                            cx.notify();
+                        });
+                    }
                 }
-            }
-            Err(error) => {
-                log::error!("failed to open preview window: {error}");
-                self.state.update(cx, |state, cx| {
-                    state.set_preview_window_open(false);
-                    state.show_warning_toast(I18nKey::PreviewOpenFailed.text());
-                    cx.notify();
-                });
-            }
-        }
+            });
+        })
+        .detach();
     }
 
     /// Close the preview window. `focus_main` is true only for a close the
@@ -6022,6 +6110,7 @@ impl WindowManager {
     }
 
     fn clear_preview_handles(&mut self) {
+        self.preview_opening = false;
         self.preview_window = None;
         self.preview_window_id = None;
         self.preview_view = None;

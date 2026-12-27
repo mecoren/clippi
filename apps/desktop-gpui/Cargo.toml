@@ -30,11 +30,11 @@ osx_minimum_system_version = "12.0"
 [dependencies]
 # UI 框架无关的逻辑（数据、平台能力、后台服务、应用状态）都在共享 crate 里。
 clippi-core = { path = "../../crates/clippi-core" }
-# gpui-pre: lib 名为 `gpui`（Zed gpui 0.2.2 快照），版本锁死（C6）。
-# default 含 wayland/x11，必须关闭（不支持 Linux）。
-gpui-pre = { version = "=0.3.12", default-features = false }
-# gpui-kit: 传递引入 gpui-component 0.10.0 / gpui-base / gpui-kit-assets。
-gpui-kit = "=0.10.0"
+# gpui-fast: lib 名为 `gpui`，保留模式分支；与 gpui-kit 的 gpui-fast 后端同版本。
+# 不启用 gpui-pre，否则两套 GPUI 类型会冲突。
+gpui = { package = "gpui-fast", version = "=0.1.24" }
+# gpui-kit: 关闭默认的 gpui-pre 后端，只启用 gpui-fast 及组件/资产。
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 image = "0.25"
 chrono = "0.4"
 rfd = "0.17"
@@ -47,11 +47,9 @@ simplelog = "0.12"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui-pre = { version = "=0.3.12", default-features = false, features = ["windows-manifest"] }
 windows-sys = { version = "0.59", features = ["Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Security", "Win32_Globalization", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_NetworkManagement_WNet"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui-pre = { version = "=0.3.12", default-features = false, features = ["font-kit"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSBundle", "NSDictionary", "NSArray", "NSThread", "NSLocale"] }
 objc2-app-kit = { version = "0.3", features = ["NSColor", "NSColorSpace", "NSApplication", "NSImage", "NSRunningApplication", "NSScreen", "NSAppearance", "NSWorkspace", "NSWindow", "NSView", "NSEvent", "objc2-quartz-core"] }

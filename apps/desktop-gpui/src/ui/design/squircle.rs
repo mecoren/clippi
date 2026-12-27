@@ -22,7 +22,7 @@ pub fn tile(width: f32, height: f32, radius: f32) -> f32 {
 }
 
 /// 在 `bounds` 内构造超椭圆填充路径；宽高非正时返回 `None`（无可画内容）。
-pub fn fill_path(bounds: Bounds<Pixels>, radius: Pixels) -> Option<Path<Pixels>> {
+pub fn fill_path(bounds: Bounds<Pixels>, radius: Pixels) -> Option<Path> {
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
     if width <= 0. || height <= 0. {
