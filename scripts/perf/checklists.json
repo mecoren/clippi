@@ -6,8 +6,8 @@
     {
       "id": "E01",
       "check": "选中态与悬停态在卡片、标签页、筛选项、菜单项上视觉可分",
-      "status": "fail",
-      "evidence": "docs/competitive-analysis/01-ui-comparison.md U-G1"
+      "status": "pass",
+      "evidence": "clipboard_card.rs card_chrome: 选中 12% 面+55% 描边，悬停 6% 面无描边；有单测 selected_and_hovered_cards_render_differently"
     },
     {
       "id": "E02",
