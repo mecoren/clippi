@@ -3180,6 +3180,97 @@ impl AppState {
         paste_after_delay(shortcuts);
     }
 
+    /// Export every history item in the portable record shape.
+    pub fn export_history_records(
+        &self,
+    ) -> Result<Vec<crate::core::history_export::ExportRecord>, String> {
+        let items = self
+            .db
+            .load_filtered_with_tags(
+                &crate::core::filters::ClipboardFilters::default(),
+                1_000_000,
+                "updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(items
+            .iter()
+            .map(crate::core::history_export::ExportRecord::from_item)
+            .collect())
+    }
+
+    /// Import portable records, skipping/merging by content hash. Returns the
+    /// number of records processed (new or merged).
+    pub fn import_history_records(
+        &self,
+        records: &[crate::core::history_export::ExportRecord],
+    ) -> Result<usize, String> {
+        use crate::core::types::{ContentType, RichData};
+        use std::hash::{Hash, Hasher};
+
+        let mut imported = 0usize;
+        for record in records {
+            let content_type = ContentType::from_str(&record.content_type);
+            let created_at = chrono::DateTime::parse_from_rfc3339(&record.created_at)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|_| chrono::Utc::now());
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            content_type.as_str().hash(&mut hasher);
+            record.text.hash(&mut hasher);
+            record.created_at.hash(&mut hasher);
+            let content_hash = hasher.finish();
+            let item = ClipboardItem {
+                id: 0,
+                content_type,
+                full_text: record.text.clone(),
+                content_hash,
+                created_at,
+                updated_at: created_at,
+                image_path: String::new(),
+                image_width: 0,
+                image_height: 0,
+                rich_data: RichData::default().to_json(),
+                file_data: String::new(),
+                is_favorite: record.favorite,
+                note: record.note.clone(),
+                source_app_name: record.source_app.clone(),
+                source_app_icon: String::new(),
+                size: record.text.chars().count() as i64,
+                tags: Vec::new(),
+                meta_type: String::new(),
+                custom_hotkey: String::new(),
+                custom_hotkey_format: String::new(),
+                existence_observed_at: String::new(),
+                pinned: false,
+            };
+            self.db.upsert(&item).map_err(|e| e.to_string())?;
+            if !record.tags.is_empty() {
+                let Some(stored) = self
+                    .db
+                    .get_by_hash(content_hash)
+                    .map_err(|e| e.to_string())?
+                else {
+                    continue;
+                };
+                for tag_name in &record.tags {
+                    let tag_id = match self
+                        .db
+                        .get_tag_by_name(tag_name)
+                        .map_err(|e| e.to_string())?
+                    {
+                        Some(tag) => tag.id,
+                        None => self
+                            .db
+                            .create_tag(tag_name, "9CA3AF")
+                            .map_err(|e| e.to_string())?,
+                    };
+                    let _ = self.db.add_item_tag(stored.id, tag_id);
+                }
+            }
+            imported += 1;
+        }
+        Ok(imported)
+    }
+
     /// Paste a single item preserving its rich representation regardless of the
     /// global "copy as plain text" preference.
     pub fn paste_item_rich(&mut self, id: i64) {
