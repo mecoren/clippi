@@ -194,6 +194,8 @@ pub enum ClipboardListEvent {
     /// The empty-state action cleared every filter dimension; the search box
     /// clears its text field so the visible query matches the state again.
     ClearFilters,
+    /// First-run empty state primary action: open the settings page.
+    OpenSettings,
     RequestHide,
 }
 
@@ -3776,6 +3778,20 @@ impl Render for ClipboardListView {
                     "PasteIcon",
                     I18nKey::ListNoItems.text(),
                     I18nKey::ListEmptyHint.text(),
+                )
+                .child(
+                    widgets::btn_small(
+                        &p,
+                        "clippi-list-open-settings",
+                        I18nKey::SettingsTitle.text(),
+                        Some("SettingsIcon"),
+                        widgets::Tone::Accent,
+                    )
+                    .on_click(move |_, _window, cx| {
+                        empty_view.update(cx, |_this, cx| {
+                            cx.emit(ClipboardListEvent::OpenSettings);
+                        });
+                    }),
                 )
                 .into_any_element(),
             };

@@ -84,20 +84,20 @@
     {
       "id": "E14",
       "check": "首次使用空态带主操作",
-      "status": "fail",
-      "evidence": "empty_state 工厂未用，U-G5"
+      "status": "pass",
+      "evidence": "clipboard_list.rs 首次空态增加“设置”主操作，发出 OpenSettings 切到设置页"
     },
     {
       "id": "E15",
       "check": "无结果空态带主操作",
-      "status": "fail",
-      "evidence": "U-G5"
+      "status": "pass",
+      "evidence": "clipboard_list.rs 无结果空态已有“清除筛选”按钮（clear_all_filters + ClearFilters 事件）"
     },
     {
       "id": "E16",
       "check": "错误空态带主操作",
-      "status": "fail",
-      "evidence": "U-G5"
+      "status": "pass",
+      "evidence": "clipboard_list.rs 加载失败空态已有“重试”按钮（reload_items）"
     },
     {
       "id": "E17",

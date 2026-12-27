@@ -760,6 +760,10 @@ impl RootView {
                             .update(cx, |wm, cx| wm.open_preview(*id, cx));
                         cx.notify();
                     }
+                    ClipboardListEvent::OpenSettings => {
+                        this.switch_view("settings");
+                        cx.notify();
+                    }
                     ClipboardListEvent::PreviewFlyoutShow(target) => {
                         // The list can retarget from inside its render pass;
                         // creating or moving a native window there is unsafe.
