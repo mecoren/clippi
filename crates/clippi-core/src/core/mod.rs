@@ -14,6 +14,7 @@ pub mod emoji;
 pub mod filters;
 pub mod find_replace;
 pub mod frontend;
+pub mod history_export;
 pub mod html_text;
 pub mod i18n;
 pub mod i18n_keys;
