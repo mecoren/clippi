@@ -170,14 +170,14 @@
     {
       "id": "F05",
       "check": "粘贴栈：加入条目",
-      "status": "fail",
-      "evidence": "能力缺失，docs/competitive-analysis/02 F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“加入粘贴栈” → AppState::paste_stack_push（去重）"
     },
     {
       "id": "F06",
       "check": "粘贴栈：移除条目",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“从粘贴栈移除” → AppState::paste_stack_remove"
     },
     {
       "id": "F07",
@@ -188,14 +188,14 @@
     {
       "id": "F08",
       "check": "粘贴栈：按顺序粘贴",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“按顺序粘贴下一项” → AppState::paste_stack_paste_next 逐个出栈并粘贴"
     },
     {
       "id": "F09",
       "check": "粘贴栈：撤销",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“撤销粘贴栈” → AppState::paste_stack_undo 单级撤销"
     },
     {
       "id": "F10",

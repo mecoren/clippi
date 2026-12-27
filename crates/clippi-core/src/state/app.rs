@@ -136,6 +136,8 @@ pub struct AppState {
     pub db: Database,
     /// Clipboard items loaded from DB
     pub items: Vec<ClipboardItem>,
+    /// Ordered paste stack (item ids) with single-level undo.
+    pub paste_stack: crate::core::paste_stack::PasteStack,
     /// 库里的条目总数（不受筛选影响），标题栏显示用。每次重载列表时刷新。
     pub total_item_count: u32,
     /// 最近一次列表加载的问题描述，`None` 表示正常。
@@ -842,6 +844,7 @@ impl AppState {
             settings,
             db,
             items,
+            paste_stack: crate::core::paste_stack::PasteStack::new(),
             total_item_count,
             load_error,
             loaded_limit,
@@ -3269,6 +3272,30 @@ impl AppState {
             imported += 1;
         }
         Ok(imported)
+    }
+
+    pub fn paste_stack_push(&mut self, id: i64) -> bool {
+        self.paste_stack.push(id)
+    }
+
+    pub fn paste_stack_remove(&mut self, id: i64) -> bool {
+        self.paste_stack.remove(id)
+    }
+
+    pub fn paste_stack_move(&mut self, id: i64, delta: isize) -> bool {
+        self.paste_stack.move_by(id, delta)
+    }
+
+    /// Pop the next stack item and paste it using the current plain/rich setting.
+    pub fn paste_stack_paste_next(&mut self) -> Option<i64> {
+        let id = self.paste_stack.pop_next()?;
+        let plain = self.settings.copy_as_plain_text;
+        self.paste_item(id, plain);
+        Some(id)
+    }
+
+    pub fn paste_stack_undo(&mut self) -> bool {
+        self.paste_stack.undo()
     }
 
     /// Paste a single item preserving its rich representation regardless of the

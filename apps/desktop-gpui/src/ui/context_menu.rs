@@ -245,6 +245,32 @@ impl ContextMenu {
             });
         }
 
+        for (label, action, icon) in [
+            (I18nKey::CtxPasteStackPush, "paste_stack_push", "PasteIcon"),
+            (
+                I18nKey::CtxPasteStackRemove,
+                "paste_stack_remove",
+                "CloseIcon",
+            ),
+            (I18nKey::CtxPasteStackUp, "paste_stack_up", "BackIcon"),
+            (
+                I18nKey::CtxPasteStackDown,
+                "paste_stack_down",
+                "ChevronRightIcon",
+            ),
+            (I18nKey::CtxPasteStackNext, "paste_stack_next", "PasteIcon"),
+            (I18nKey::CtxPasteStackUndo, "paste_stack_undo", "EditIcon"),
+        ] {
+            items.push(RawMenuItem {
+                label: label.text().into(),
+                action: action.into(),
+                icon: icon.into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
+        }
+
         // Color conversion (only for color type)
         if ctx.is_color {
             let (label, action) = if ctx.is_hex {
