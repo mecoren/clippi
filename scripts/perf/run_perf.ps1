@@ -93,6 +93,11 @@ public class PerfWin {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool enable);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extra);
@@ -118,8 +123,19 @@ public class PerfWin {
 
     public static void Focus(IntPtr h) {
         ShowWindow(h, 9);
+        // SetForegroundWindow alone is often refused by the Windows foreground
+        // lock; share the current foreground thread's input state briefly so
+        // SendKeys reaches this window rather than whichever app had focus.
+        uint foregroundPid;
+        uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out foregroundPid);
+        uint currentThread = GetCurrentThreadId();
+        bool attached = foregroundThread != 0
+            && AttachThreadInput(currentThread, foregroundThread, true);
+        BringWindowToTop(h);
         SetForegroundWindow(h);
-        System.Threading.Thread.Sleep(150);
+        SetFocus(h);
+        if (attached) { AttachThreadInput(currentThread, foregroundThread, false); }
+        System.Threading.Thread.Sleep(200);
     }
 
     public static void MoveCenter(IntPtr h, double fraction) {
@@ -193,10 +209,13 @@ try {
             [PerfWin]::MoveCenter($handle, 0.65)
             $end = (Get-Date).AddSeconds($Seconds)
             $direction = -120
+            $tick = 0
             while ((Get-Date) -lt $end) {
+                if (($tick % 10) -eq 0) { [PerfWin]::Focus($handle) }
                 [PerfWin]::Wheel($direction)
                 Start-Sleep -Milliseconds 70
                 if ((Get-Random -Maximum 12) -eq 0) { $direction = -$direction }
+                $tick++
             }
         }
         'hover' {
@@ -204,6 +223,7 @@ try {
             $end = (Get-Date).AddSeconds($Seconds)
             $toggle = $false
             while ((Get-Date) -lt $end) {
+                [PerfWin]::Focus($handle)
                 [PerfWin]::MoveCenter($handle, $(if ($toggle) { 0.42 } else { 0.55 }))
                 $toggle = -not $toggle
                 Start-Sleep -Milliseconds 600
@@ -213,11 +233,14 @@ try {
             [PerfWin]::Focus($handle)
             [PerfWin]::CtrlKey(0x46)
             Start-Sleep -Milliseconds 250
+            [PerfWin]::Focus($handle)
             [System.Windows.Forms.SendKeys]::SendWait('sample')
             Start-Sleep -Milliseconds 400
+            [PerfWin]::Focus($handle)
             [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}{BACKSPACE}{BACKSPACE}')
             [System.Windows.Forms.SendKeys]::SendWait('note')
             Start-Sleep -Milliseconds 400
+            [PerfWin]::Focus($handle)
             [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}{BACKSPACE}{BACKSPACE}{BACKSPACE}')
             Start-Sleep -Milliseconds 400
         }
@@ -276,5 +299,9 @@ $summaryPath = Join-Path $runDir ("summary-{0}.json" -f (Get-Date -Format 'yyyyM
     --trace $measuredTrace --scenario $Scenario --rows $Rows `
     --wall-seconds $wallSeconds --cpu-seconds $cpuSeconds --out $summaryPath
 if ($LASTEXITCODE -ne 0) { throw 'summarize.py failed' }
+$summary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
+if ($Scenario -in @('scroll', 'hover', 'search') -and $summary.cards_rendered -le 0) {
+    throw "scenario '$Scenario' did not change the UI (cards_rendered=0); treating this run as invalid"
+}
 Write-Host "trace: $trace"
 Write-Host "summary: $summaryPath"
