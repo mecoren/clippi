@@ -4011,6 +4011,20 @@ impl Render for ClipboardListView {
                         }
                     }
 
+                    if ctrl && shift && matches!(key, "up" | "down") {
+                        let delta = if key == "up" { -1 } else { 1 };
+                        if let Some(id) = this
+                            .selected_index
+                            .and_then(|index| this.items.get(index).map(|item| item.id))
+                        {
+                            this.state.update(cx, |state, _| {
+                                state.paste_stack_move(id, delta);
+                            });
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+
                     // Any real key press retires the hover flyout; Esc below
                     // closes it through the shared escape chain instead.
                     if key != "escape" && this.preview_panel.read(cx).is_visible() {

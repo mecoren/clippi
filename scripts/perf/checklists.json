@@ -182,8 +182,8 @@
     {
       "id": "F07",
       "check": "粘贴栈：拖拽或键盘排序",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "列表 Ctrl+Shift+↑/↓ 调用 AppState::paste_stack_move 调整当前选中条目顺序，右键菜单上移/下移同源"
     },
     {
       "id": "F08",
