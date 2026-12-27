@@ -375,6 +375,9 @@ impl ConfirmDialog {
         }
 
         crate::ui::components::modal_overlay::modal_overlay()
+            .id(ElementId::Name("confirm-dialog".into()))
+            .role(Role::Dialog)
+            .aria_label(title.clone())
             .rounded(Radius::Card.scaled())
             .flex()
             .items_center()

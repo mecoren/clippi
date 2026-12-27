@@ -143,6 +143,7 @@ impl RenderOnce for WaitTabs {
                     .id(ElementId::Name(format!("{id}:tab:{index}").into()))
                     .role(Role::Tab)
                     .aria_label(label.clone())
+                    .aria_selected(on)
                     .relative()
                     .flex_1()
                     .min_w(px(0.))
