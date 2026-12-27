@@ -1,0 +1,254 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    Run one fixed Clippi UI measurement scenario in a portable directory.
+
+.DESCRIPTION
+    Uses a generated database, the portable config in scripts/perf/clippi.toml.template,
+    and CLIPPI_FRAME_TRACE. Never reads the user's history database. Raw output
+    stays under .out/perf/ and is not committed.
+
+    Supported scenarios: idle, scroll, hover, search, quick.
+    Insert/theme are covered by the manual checklist in docs/quality/1000x-acceptance.md.
+#>
+param(
+    [ValidateSet('idle', 'scroll', 'hover', 'search', 'quick')]
+    [string]$Scenario = 'idle',
+    [int]$Rows = 10000,
+    [int]$Seconds = 8,
+    [ValidateSet('dark', 'light')]
+    [string]$Theme = 'dark',
+    [string]$Exe = '',
+    [switch]$SkipBuild,
+    [switch]$ReuseDb,
+    # Passive idle: do not request animation frames, so the app shows its real
+    # idle CPU and whether it is still producing frames on its own.
+    [switch]$Passive
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$appDir = Join-Path $repo 'apps/desktop-gpui'
+if (-not $Exe) { $Exe = Join-Path $appDir 'target/release/clippi.exe' }
+
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+    throw 'python is required for the synthetic database and summary'
+}
+
+if (-not $SkipBuild) {
+    Push-Location $appDir
+    try {
+        & cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed' }
+    }
+    finally { Pop-Location }
+}
+if (-not (Test-Path -LiteralPath $Exe)) {
+    throw "clippi.exe not found: $Exe"
+}
+
+$runDir = Join-Path $repo (".out/perf/rows-$Rows-$Scenario-$Theme")
+if (-not $ReuseDb -and (Test-Path -LiteralPath $runDir)) {
+    Remove-Item -LiteralPath $runDir -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+
+$exeDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($Exe))
+$db = Join-Path $runDir 'clippi.db'
+if (-not (Test-Path -LiteralPath $db)) {
+    & python (Join-Path $PSScriptRoot 'seed_db.py') --db $db --rows $Rows | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'seed_db.py failed' }
+}
+
+# Portable mode is keyed off clippi.toml next to the executable. The copied
+# binary under .out/ cannot be launched from this session, so keep the trusted
+# build output as the exe and point db_path at the generated fixture instead.
+$config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'clippi.toml.template') -Raw
+$config = $config -replace 'theme = "dark"', "theme = `"$Theme`""
+$config = $config -replace 'db_path = ""', ("db_path = `"" + ($db -replace '\\', '/') + "`"")
+[System.IO.File]::WriteAllText(
+    (Join-Path $exeDir 'clippi.toml'),
+    $config,
+    (New-Object System.Text.UTF8Encoding($false))
+)
+$appLog = Join-Path $exeDir 'clippi.log'
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public class PerfWin {
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+
+    public static IntPtr FindMain(uint targetPid, string titlePart) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (pid != targetPid || !IsWindowVisible(h)) return true;
+            var title = new StringBuilder(256);
+            GetWindowTextW(h, title, 256);
+            if (title.ToString().IndexOf(titlePart, StringComparison.OrdinalIgnoreCase) >= 0) {
+                found = h;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static void Focus(IntPtr h) {
+        ShowWindow(h, 9);
+        SetForegroundWindow(h);
+        System.Threading.Thread.Sleep(150);
+    }
+
+    public static void MoveCenter(IntPtr h, double fraction) {
+        RECT r; GetWindowRect(h, out r);
+        int x = r.L + (r.R - r.L) / 2;
+        int y = r.T + (int)((r.B - r.T) * fraction);
+        SetCursorPos(x, y);
+    }
+
+    public static void Wheel(int delta) {
+        mouse_event(0x0800, 0, 0, delta, UIntPtr.Zero);
+    }
+
+    public static void CtrlKey(byte vk) {
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 2, UIntPtr.Zero);
+        keybd_event(0x11, 0, 2, UIntPtr.Zero);
+    }
+}
+'@
+
+$trace = Join-Path $runDir ("trace-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$previousTrace = $env:CLIPPI_FRAME_TRACE
+$previousPassive = $env:CLIPPI_FRAME_TRACE_PASSIVE
+New-Item -ItemType File -Path $trace -Force | Out-Null
+$env:CLIPPI_FRAME_TRACE = $trace
+if ($Passive) { $env:CLIPPI_FRAME_TRACE_PASSIVE = '1' }
+else { [Environment]::SetEnvironmentVariable('CLIPPI_FRAME_TRACE_PASSIVE', $null) }
+
+$proc = $null
+try {
+    $proc = Start-Process -FilePath $Exe -WorkingDirectory $runDir -PassThru
+    $deadline = (Get-Date).AddSeconds(30)
+    $handle = [IntPtr]::Zero
+    while ((Get-Date) -lt $deadline) {
+        if ($proc.HasExited) { break }
+        $handle = [PerfWin]::FindMain([uint32]$proc.Id, 'Clippi')
+        if ($handle -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($handle -eq [IntPtr]::Zero) {
+        throw "main window not found (log: $appLog)"
+    }
+
+    Start-Sleep -Milliseconds 1500
+    $proc.Refresh()
+    $cpuStart = $proc.TotalProcessorTime
+    $wallStart = Get-Date
+
+    switch ($Scenario) {
+        'idle' {
+            Start-Sleep -Seconds $Seconds
+        }
+        'scroll' {
+            [PerfWin]::Focus($handle)
+            [PerfWin]::MoveCenter($handle, 0.65)
+            $end = (Get-Date).AddSeconds($Seconds)
+            $direction = -120
+            while ((Get-Date) -lt $end) {
+                [PerfWin]::Wheel($direction)
+                Start-Sleep -Milliseconds 70
+                if ((Get-Random -Maximum 12) -eq 0) { $direction = -$direction }
+            }
+        }
+        'hover' {
+            [PerfWin]::Focus($handle)
+            $end = (Get-Date).AddSeconds($Seconds)
+            $toggle = $false
+            while ((Get-Date) -lt $end) {
+                [PerfWin]::MoveCenter($handle, $(if ($toggle) { 0.42 } else { 0.55 }))
+                $toggle = -not $toggle
+                Start-Sleep -Milliseconds 600
+            }
+        }
+        'search' {
+            [PerfWin]::Focus($handle)
+            [PerfWin]::CtrlKey(0x46)
+            Start-Sleep -Milliseconds 250
+            [System.Windows.Forms.SendKeys]::SendWait('sample')
+            Start-Sleep -Milliseconds 400
+            [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}{BACKSPACE}{BACKSPACE}')
+            [System.Windows.Forms.SendKeys]::SendWait('note')
+            Start-Sleep -Milliseconds 400
+            [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}{BACKSPACE}{BACKSPACE}{BACKSPACE}')
+            Start-Sleep -Milliseconds 400
+        }
+        'quick' {
+            [PerfWin]::Focus($handle)
+            $end = (Get-Date).AddSeconds($Seconds)
+            while ((Get-Date) -lt $end) {
+                [System.Windows.Forms.SendKeys]::SendWait('%c')
+                Start-Sleep -Milliseconds 700
+                [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+                Start-Sleep -Milliseconds 700
+            }
+        }
+    }
+
+    $wallEnd = Get-Date
+    $proc.Refresh()
+    $cpuEnd = $proc.TotalProcessorTime
+    $wallSeconds = ($wallEnd - $wallStart).TotalSeconds
+    $cpuSeconds = ($cpuEnd - $cpuStart).TotalSeconds
+}
+finally {
+    if ($proc -and -not $proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        $proc.WaitForExit(3000) | Out-Null
+    }
+    if ([string]::IsNullOrEmpty($previousTrace)) {
+        [Environment]::SetEnvironmentVariable('CLIPPI_FRAME_TRACE', $null)
+    } else {
+        $env:CLIPPI_FRAME_TRACE = $previousTrace
+    }
+    if ([string]::IsNullOrEmpty($previousPassive)) {
+        [Environment]::SetEnvironmentVariable('CLIPPI_FRAME_TRACE_PASSIVE', $null)
+    } else {
+        $env:CLIPPI_FRAME_TRACE_PASSIVE = $previousPassive
+    }
+}
+
+if (-not (Test-Path -LiteralPath $trace)) {
+    throw "trace file not written: $trace (log: $appLog)"
+}
+if (Test-Path -LiteralPath $appLog) {
+    Copy-Item -LiteralPath $appLog -Destination (Join-Path $runDir 'clippi.log') -Force
+}
+
+$summaryPath = Join-Path $runDir ("summary-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+& python (Join-Path $PSScriptRoot 'summarize.py') trace `
+    --trace $trace --scenario $Scenario --rows $Rows `
+    --wall-seconds $wallSeconds --cpu-seconds $cpuSeconds --out $summaryPath
+if ($LASTEXITCODE -ne 0) { throw 'summarize.py failed' }
+Write-Host "trace: $trace"
+Write-Host "summary: $summaryPath"
