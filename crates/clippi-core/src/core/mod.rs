@@ -23,6 +23,7 @@ pub mod merge_text;
 pub mod migration;
 pub mod ocr;
 pub mod paste_plain;
+pub mod paste_stack;
 pub mod paths;
 pub mod qr;
 pub mod reorder;
