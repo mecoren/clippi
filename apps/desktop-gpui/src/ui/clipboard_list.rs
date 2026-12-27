@@ -2076,7 +2076,6 @@ impl ClipboardListView {
             cx.emit(ClipboardListEvent::PreviewFlyoutShow(target));
         }
         self.start_preview_watch(cx);
-        cx.notify();
     }
 
     /// Pointer motion inside the card that already owns the flyout: only the
