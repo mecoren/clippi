@@ -158,14 +158,14 @@
     {
       "id": "F03",
       "check": "粘贴为 RTF",
-      "status": "fail",
-      "evidence": "rich_data 已有 rtf，未暴露粘贴选择"
+      "status": "pass",
+      "evidence": "右键菜单富文本项增加“粘贴为 RTF”，AppState::paste_item_as_rtf → clipboard_ops::write_item_with_rich_format(Rtf)"
     },
     {
       "id": "F04",
       "check": "粘贴为 HTML",
-      "status": "fail",
-      "evidence": "rich_data 已有 html，未暴露粘贴选择"
+      "status": "pass",
+      "evidence": "右键菜单富文本项增加“粘贴为 HTML”，AppState::paste_item_as_html → clipboard_ops::write_item_with_rich_format(Html)"
     },
     {
       "id": "F05",

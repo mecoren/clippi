@@ -534,6 +534,8 @@ define_i18n! {
     CtxPreview:         ("预览", "Preview"),
     CtxPaste:           ("粘贴", "Paste"),
     CtxPastePlain:      ("粘贴纯文本", "Paste Plain Text"),
+    CtxPasteAsHtml:     ("粘贴为 HTML", "Paste as HTML"),
+    CtxPasteAsRtf:      ("粘贴为 RTF", "Paste as RTF"),
     CtxCleanPaste:      ("清理后粘贴", "Paste cleaned"),
     CleanRemoveLineBreaks: ("去除换行", "Remove line breaks"),
     CleanTrimLines:     ("每行去空白去空行", "Trim each line"),

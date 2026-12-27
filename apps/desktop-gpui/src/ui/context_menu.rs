@@ -219,6 +219,22 @@ impl ContextMenu {
                 fav: false,
                 shortcut: sc("Shift+Enter"),
             });
+            items.push(RawMenuItem {
+                label: I18nKey::CtxPasteAsHtml.text().into(),
+                action: "paste_as_html".into(),
+                icon: "TextIcon".into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
+            items.push(RawMenuItem {
+                label: I18nKey::CtxPasteAsRtf.text().into(),
+                action: "paste_as_rtf".into(),
+                icon: "TextIcon".into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
         }
 
         // Color conversion (only for color type)

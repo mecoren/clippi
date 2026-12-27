@@ -3091,6 +3091,21 @@ impl ClipboardListView {
                     self.sync_items_from_state_for_usage(cx);
                 }
             }
+            "paste_as_html" => {
+                if let Some(ref item) = self.context_menu_item {
+                    let item_id = item.id;
+                    self.state
+                        .update(cx, |s, _cx| s.paste_item_as_html(item_id));
+                    self.sync_items_from_state_for_usage(cx);
+                }
+            }
+            "paste_as_rtf" => {
+                if let Some(ref item) = self.context_menu_item {
+                    let item_id = item.id;
+                    self.state.update(cx, |s, _cx| s.paste_item_as_rtf(item_id));
+                    self.sync_items_from_state_for_usage(cx);
+                }
+            }
             "paste_as_rgb" => {
                 if let Some(ref item) = self.context_menu_item {
                     let item_id = item.id;
