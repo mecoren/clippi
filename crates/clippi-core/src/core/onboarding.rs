@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn completed_first_run_is_hidden_and_reopen_restarts() {
         assert!(OnboardingState::first_run(true).is_none());
-        let mut reopened = OnboardingState::reopen();
+        let reopened = OnboardingState::reopen();
         assert_eq!(reopened.step(), OnboardingStep::Hotkey);
         assert!(reopened.is_active());
     }

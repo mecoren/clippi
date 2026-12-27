@@ -4830,6 +4830,7 @@ mod tests {
             source_app_names: Vec::new(),
             source_app_icons: Default::default(),
             items: Vec::new(),
+            paste_stack: Default::default(),
             total_item_count: 0,
             load_error: None,
             loaded_limit: LIST_PAGE_STEP,
