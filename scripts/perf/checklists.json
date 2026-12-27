@@ -132,8 +132,8 @@
     {
       "id": "E22",
       "check": "所有图标按钮有可读 aria_label",
-      "status": "fail",
-      "evidence": "aria_label 覆盖不完整"
+      "status": "pass",
+      "evidence": "tool_icon_btn 统一设置 aria_label；唯一直接调用 ghost_icon 的预览窗关闭钮已补 aria_label(CtxClose)"
     },
     {
       "id": "E23",

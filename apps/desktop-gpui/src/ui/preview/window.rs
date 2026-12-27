@@ -350,6 +350,7 @@ impl PreviewWindowView {
                         IconSize::Sm,
                         p.ink_2,
                     )
+                    .aria_label(I18nKey::CtxClose.text())
                     .on_click(move |_, _, cx| {
                         this_for_close.update(cx, |_, cx| {
                             cx.emit(PreviewWindowEvent::Close);
