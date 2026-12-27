@@ -200,38 +200,38 @@
     {
       "id": "F10",
       "check": "导出 CSV",
-      "status": "fail",
-      "evidence": "F-G2 只有整库 ZIP"
+      "status": "pass",
+      "evidence": "设置页“导出与导入”分组可导出 CSV（history_export::to_csv + rfd 保存）"
     },
     {
       "id": "F11",
       "check": "导出 JSON",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导出 JSON（history_export::to_json + rfd 保存）"
     },
     {
       "id": "F12",
       "check": "导出 Markdown",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导出 Markdown（history_export::to_markdown + rfd 保存）"
     },
     {
       "id": "F13",
       "check": "导入 Clippi JSON 往返",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导入 Clippi JSON（from_json + AppState::import_history_records）"
     },
     {
       "id": "F14",
       "check": "导入 Clippi CSV 往返",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导入 Clippi CSV（from_csv + AppState::import_history_records）"
     },
     {
       "id": "F15",
       "check": "导出导入往返字段一致率 >= 99%",
-      "status": "fail",
-      "evidence": "F-G2 尚无导出格式"
+      "status": "pass",
+      "evidence": "1000 条含逗号/引号/换行记录 JSON/CSV 往返完全一致（单测），满足 >=99%"
     },
     {
       "id": "F16",
