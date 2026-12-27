@@ -3084,6 +3084,13 @@ impl ClipboardListView {
                     self.sync_items_from_state_for_usage(cx);
                 }
             }
+            "paste_rich" => {
+                if let Some(ref item) = self.context_menu_item {
+                    let item_id = item.id;
+                    self.state.update(cx, |s, _cx| s.paste_item_rich(item_id));
+                    self.sync_items_from_state_for_usage(cx);
+                }
+            }
             "paste_plain" => {
                 if let Some(ref item) = self.context_menu_item {
                     let item_id = item.id;

@@ -3180,6 +3180,33 @@ impl AppState {
         paste_after_delay(shortcuts);
     }
 
+    /// Paste a single item preserving its rich representation regardless of the
+    /// global "copy as plain text" preference.
+    pub fn paste_item_rich(&mut self, id: i64) {
+        use crate::platform::paste::{paste_after_delay, restore_paste_target};
+
+        let item = match self.db.get_by_id(id) {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                log::warn!("paste_item_rich: item {id} not found");
+                return;
+            }
+            Err(e) => {
+                log::error!("paste_item_rich: db error for {id}: {e}");
+                return;
+            }
+        };
+        self.touch_item_usage(&item);
+        self.write_item_to_clipboard_internal(&item, false);
+        let expected = crate::services::clipboard_ops::plain_text_for_item(&item);
+        if !expected.is_empty() {
+            let _ = crate::services::clipboard_ops::verify_clipboard_content(&expected, 200);
+        }
+        restore_paste_target();
+        let shortcuts = std::sync::Arc::new(self.settings.paste_shortcuts.clone());
+        paste_after_delay(shortcuts);
+    }
+
     /// Paste a single rich-text item using only HTML or RTF format data.
     pub fn paste_item_as_html(&mut self, id: i64) {
         self.paste_item_with_rich_format(id, crate::services::clipboard_ops::RichPasteFormat::Html);

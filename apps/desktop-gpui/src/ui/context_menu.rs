@@ -212,6 +212,14 @@ impl ContextMenu {
         // --- Paste Plain Text (rich text only) ---
         if ctx.is_rich_text {
             items.push(RawMenuItem {
+                label: I18nKey::CtxPasteRich.text().into(),
+                action: "paste_rich".into(),
+                icon: "TextIcon".into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
+            items.push(RawMenuItem {
                 label: I18nKey::CtxPastePlain.text().into(),
                 action: "paste_plain".into(),
                 icon: "TextIcon".into(),

@@ -533,6 +533,7 @@ define_i18n! {
     CtxClose:           ("关闭", "Close"),
     CtxPreview:         ("预览", "Preview"),
     CtxPaste:           ("粘贴", "Paste"),
+    CtxPasteRich:       ("粘贴为富文本", "Paste as rich text"),
     CtxPastePlain:      ("粘贴纯文本", "Paste Plain Text"),
     CtxPasteAsHtml:     ("粘贴为 HTML", "Paste as HTML"),
     CtxPasteAsRtf:      ("粘贴为 RTF", "Paste as RTF"),

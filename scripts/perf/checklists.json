@@ -146,14 +146,14 @@
     {
       "id": "F01",
       "check": "粘贴为富文本",
-      "status": "fail",
-      "evidence": "当前只有清理后粘贴"
+      "status": "pass",
+      "evidence": "右键菜单富文本项增加“粘贴为富文本”，AppState::paste_item_rich 强制保留富文本，不受全局纯文本复制设置影响"
     },
     {
       "id": "F02",
       "check": "粘贴为纯文本",
-      "status": "fail",
-      "evidence": "当前只有清理后粘贴"
+      "status": "pass",
+      "evidence": "右键菜单“粘贴纯文本”与 Shift+Enter / 快窗纯文本粘贴复用 AppState::paste_item_plain"
     },
     {
       "id": "F03",
