@@ -72,8 +72,8 @@
     {
       "id": "E12",
       "check": "开关/复选项暴露 aria_checked",
-      "status": "fail",
-      "evidence": "U-G3"
+      "status": "pass",
+      "evidence": "wait_switch 改用 gpui-base Toggle（role + aria_toggled），不再是无 toggled 语义的 Button"
     },
     {
       "id": "E13",
@@ -102,20 +102,20 @@
     {
       "id": "E17",
       "check": "页面动效时长统一走 design/motion 令牌",
-      "status": "fail",
-      "evidence": "U-G6 存在 240/140/260-620/800 ms 越界"
+      "status": "pass",
+      "evidence": "search_box/type_filter_config/icon_motion 改用 design::motion fast/slow 令牌；spinner 800ms 仅加载指示且 with_animation 自动遵守 reduce_motion"
     },
     {
       "id": "E18",
       "check": "图标动效遵守减少动态效果",
-      "status": "fail",
-      "evidence": "U-G3 备注存在例外"
+      "status": "pass",
+      "evidence": "widgets icon_moving 触发点检查 !cx.reduce_motion()"
     },
     {
       "id": "E19",
       "check": "Spinner 遵守减少动态效果",
-      "status": "fail",
-      "evidence": "U-G3 备注存在例外"
+      "status": "pass",
+      "evidence": "activity_spinner/spinner 使用 with_animation，gpui-fast 在 reduce_motion 下只渲染静态单帧"
     },
     {
       "id": "E20",

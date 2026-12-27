@@ -18,7 +18,7 @@
 use std::rc::Rc;
 
 use gpui::*;
-use gpui_kit::base::Button;
+use gpui_kit::base::Toggle;
 
 use crate::ui::design::motion;
 use crate::ui::design::palette::Palette;
@@ -137,8 +137,8 @@ impl RenderOnce for WaitToggleSwitch {
                     }),
             )
             .child(
-                Button::new(ElementId::Name(id))
-                    .role(Role::Switch)
+                Toggle::new(ElementId::Name(id))
+                    .pressed(value)
                     .accessibility_label(name)
                     .relative()
                     .w(px(TRACK_W))
@@ -162,7 +162,7 @@ impl RenderOnce for WaitToggleSwitch {
                             .bg(thumb),
                     )
                     .disabled(disabled)
-                    .on_click(move |_, window, cx| {
+                    .on_change(move |_, _, window, cx| {
                         if let Some(handler) = on_change.as_ref() {
                             handler(window, cx);
                         }

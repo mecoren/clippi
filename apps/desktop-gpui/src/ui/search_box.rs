@@ -34,8 +34,6 @@ const NEW_ITEM_BUTTON_SIZE: f32 = 28.0;
 const NEW_ITEM_LABEL_SPAN: f32 = 62.0;
 /// Width reserved for the label itself, inside the expanded button.
 const NEW_ITEM_LABEL_WIDTH: f32 = 58.0;
-/// Hover expansion duration.
-const NEW_ITEM_EXPAND_MS: u64 = 240;
 
 fn primary_modifier_pressed(modifiers: Modifiers) -> bool {
     // gpui 0.3 起 `secondary()` 需要 `&App`；与 clipboard_list 同理保持旧语义。
@@ -254,7 +252,7 @@ impl Render for SearchBox {
             window,
             cx,
             "search-new-item-expand",
-            Duration::from_millis(NEW_ITEM_EXPAND_MS),
+            crate::ui::design::motion::slow(),
             0.0_f32,
             ease_out_damped,
             if self.new_item_hovered { 1.0 } else { 0.0 },
