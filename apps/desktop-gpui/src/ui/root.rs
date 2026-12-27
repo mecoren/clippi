@@ -115,6 +115,7 @@ pub struct RootView {
     list_view: Entity<ClipboardListView>,
     search_box: Entity<SearchBox>,
     emoji_panel: Entity<EmojiPanel>,
+    frame_driver: Entity<super::frame_trace::FrameDriver>,
     filter_bar: Entity<FilterBar>,
     settings_panel: Entity<SettingsPanel>,
     edit_panel: Entity<EditPanel>,
@@ -242,6 +243,7 @@ impl RootView {
         let search_box = cx.new(|cx| SearchBox::new(state.clone(), list_view.clone(), window, cx));
         let filter_bar = cx.new(|_cx| FilterBar::new(state.clone(), list_view.clone()));
         let emoji_panel = cx.new(|cx| EmojiPanel::new(state.clone(), window, cx));
+        let frame_driver = cx.new(|_| super::frame_trace::FrameDriver);
         // Wire up search_box reference for Ctrl+F keyboard shortcut.
         list_view.update(cx, |list, _cx| {
             list.search_bar = Some(search_box.clone());
@@ -990,6 +992,7 @@ impl RootView {
             list_view,
             search_box,
             emoji_panel,
+            frame_driver,
             filter_bar,
             settings_panel,
             edit_panel,
@@ -1042,8 +1045,6 @@ impl RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // AC-12：设置 `CLIPPI_FRAME_TRACE` 时记录帧间隔，默认零开销。
-        super::frame_trace::tick(window, cx);
         // Keep the gpui-component rem base and font-family cascade in sync on
         // every render. The component `Root` only applies them on its own
         // renders, which are independent of this view's invalidations, so a
@@ -3455,6 +3456,7 @@ impl Render for RootView {
             })
             // 窗口过渡：整块面板的透明度（显示淡入、隐藏淡出）。
             .when(panel_opacity < 1., |root| root.opacity(panel_opacity))
+            .child(self.frame_driver.clone())
     }
 }
 

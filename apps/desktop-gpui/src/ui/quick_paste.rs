@@ -112,6 +112,12 @@ fn advanced_scroll_step(accumulator: &mut f32, delta: ScrollDelta) -> i32 {
             point.x * ADVANCED_SCROLL_STEP,
             point.y * ADVANCED_SCROLL_STEP,
         ),
+        // Page events are one step each; scale so a page always crosses the
+        // threshold once and still emits at most one step.
+        ScrollDelta::Pages(point) => (
+            point.x * ADVANCED_SCROLL_STEP * 3.0,
+            point.y * ADVANCED_SCROLL_STEP * 3.0,
+        ),
     };
     let amount = if x.abs() > y.abs() { x } else { y };
     if !amount.is_finite() || amount == 0.0 {

@@ -485,6 +485,7 @@ impl PreviewWindowView {
                 let delta = match event.delta {
                     ScrollDelta::Lines(delta) => delta.y,
                     ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,
+                    ScrollDelta::Pages(delta) => delta.y * 5.0,
                 };
                 if delta.abs() < 0.01 {
                     return;

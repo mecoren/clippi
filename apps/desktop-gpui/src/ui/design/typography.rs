@@ -4,9 +4,9 @@
 //! 全部尺寸经 [`super::super::font`] 的全局缩放系数，保留现有
 //! 0.92–1.30 的字号设置能力。
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-use gpui::{App, Font, FontFeatures, FontStyle, FontWeight, Pixels, SharedString};
+use gpui::{App, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, Pixels, SharedString};
 use gpui_kit::component::Theme;
 
 use super::tokens::{base_font_size, design};
@@ -41,7 +41,7 @@ pub fn scaled_base() -> Pixels {
 pub fn tabular() -> FontFeatures {
     static FEATURES: OnceLock<FontFeatures> = OnceLock::new();
     FEATURES
-        .get_or_init(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+        .get_or_init(|| FontFeatures::new([(FontFeatureTag::expect_valid(*b"tnum"), 1)]))
         .clone()
 }
 
@@ -146,8 +146,10 @@ mod tests {
     #[test]
     fn tabular_requests_equal_width_digits() {
         let features = tabular();
-        assert_eq!(features.0.len(), 1);
-        assert_eq!(&*features.0[0].0, "tnum");
+        let list = features.tag_value_list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0.as_ref(), "tnum");
+        assert_eq!(list[0].1, 1);
     }
 
     #[test]

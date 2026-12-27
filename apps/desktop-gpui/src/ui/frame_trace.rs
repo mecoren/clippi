@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Window};
+use gpui::{div, Context, IntoElement, Render, Window};
 
 /// 每组统计的帧数。
 const BATCH: u32 = 120;
@@ -174,18 +174,35 @@ fn sample() -> Option<&'static Mutex<Sample>> {
 }
 
 /// 每帧调用一次；未开启时是一次 `OnceLock` 读取。
-pub fn tick(window: &mut Window, cx: &App) {
+pub fn tick() {
     let Some(sample) = sample() else {
         return;
     };
-    let force_frames = {
-        let mut sample = sample.lock().unwrap_or_else(|e| e.into_inner());
-        sample.record(Instant::now());
-        sample.force_frames
-    };
-    // 采样期间持续出帧：否则空闲时没有新帧，统计不到滚动之外的基线。
-    if force_frames && !cx.reduce_motion() {
-        window.request_animation_frame();
+    let mut sample = sample.lock().unwrap_or_else(|e| e.into_inner());
+    sample.record(Instant::now());
+}
+
+/// 独立的帧驱动视图。
+///
+/// `Window::request_animation_frame` 在 gpui-fast 里会通知“当前正在渲染的
+/// 视图”。若在 `RootView::render` 里调用，每帧都会把根视图标脏，保留模式
+/// 无法复用任何卡片，量测本身就会破坏被量测对象。把请求放到这个零尺寸的
+/// 子视图里，只有它自己逐帧重建，根视图与卡片保持保留。
+pub struct FrameDriver;
+
+impl Render for FrameDriver {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        tick();
+        let force_frames = sample().is_some_and(|sample| {
+            sample
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .force_frames
+        });
+        if force_frames && !cx.reduce_motion() {
+            window.request_animation_frame();
+        }
+        div()
     }
 }
 
