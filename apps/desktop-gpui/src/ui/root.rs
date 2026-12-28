@@ -3560,7 +3560,7 @@ impl Render for RootView {
                                                 .cursor(CursorStyle::PointingHand)
                                                 .on_click(move |_, _, cx| {
                                                     entity.update(cx, |this, cx| {
-                                                        let done = this.onboarding.as_mut().map(|s| !s.next()).unwrap_or(true);
+                                                        let done = this.onboarding.as_mut().map(|s| !s.advance()).unwrap_or(true);
                                                         if done { this.complete_onboarding(cx); } else { cx.notify(); }
                                                     });
                                                 })

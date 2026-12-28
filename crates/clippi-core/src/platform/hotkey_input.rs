@@ -480,10 +480,10 @@ impl InputMonitor {
         let worker = std::thread::spawn(move || {
             HOOK_STATE.with(|slot| *slot.borrow_mut() = Some(thread_state.clone()));
             let mut state = thread_state.lock().expect("hotkey input lock poisoned");
-            for vk in 0..256 {
+            for (vk, down) in state.down.iter_mut().enumerate() {
                 // Skip aggregate modifier VKs: each physical side is tracked separately.
                 if !matches!(vk, 0x10..=0x12 | 0x01..=0x06) {
-                    state.down[vk] = unsafe { GetAsyncKeyState(vk as i32) } < 0;
+                    *down = unsafe { GetAsyncKeyState(vk as i32) } < 0;
                 }
             }
             for (bit, vk) in [(1, 1), (2, 2), (4, 4), (8, 5), (16, 6)] {

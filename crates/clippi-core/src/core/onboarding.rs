@@ -64,7 +64,7 @@ impl OnboardingState {
         self.active
     }
 
-    pub fn next(&mut self) -> bool {
+    pub fn advance(&mut self) -> bool {
         match self.step.next() {
             Some(step) => {
                 self.step = step;
@@ -100,11 +100,11 @@ mod tests {
     fn first_run_starts_on_hotkey_and_walks_three_steps() {
         let mut state = OnboardingState::first_run(false).unwrap();
         assert_eq!(state.step(), OnboardingStep::Hotkey);
-        assert!(state.next());
+        assert!(state.advance());
         assert_eq!(state.step(), OnboardingStep::QuickWindow);
-        assert!(state.next());
+        assert!(state.advance());
         assert_eq!(state.step(), OnboardingStep::CleanPaste);
-        assert!(!state.next());
+        assert!(!state.advance());
         assert!(!state.is_active());
     }
 

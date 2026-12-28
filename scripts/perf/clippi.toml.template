@@ -2,6 +2,7 @@ theme = "dark"
 theme_color = "default"
 hotkey = "Alt+V"
 replace_system_win_v = false
+onboarding_completed = true
 quick_hotkey = "Alt+C"
 quick_hotkey_enabled = true
 quick_window_sync_filters = true

@@ -193,7 +193,7 @@ pub fn hicon_to_base64_png(
 
         // --- BGRA → RGBA ---
         let mut rgba = Vec::with_capacity(pixel_count * 4);
-        for chunk in bgra_data.chunks_exact(4) {
+        for chunk in bgra_data.as_chunks::<4>().0 {
             rgba.push(chunk[2]); // R
             rgba.push(chunk[1]); // G
             rgba.push(chunk[0]); // B
