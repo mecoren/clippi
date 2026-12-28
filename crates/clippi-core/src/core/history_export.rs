@@ -180,7 +180,7 @@ mod tests {
             content_type: "plain_text".into(),
             text: format!("line {index}\nwith, comma and \"quote\""),
             tags: vec![format!("tag{}", index % 3), "shared".into()],
-            favorite: index % 2 == 0,
+            favorite: index.is_multiple_of(2),
             note: format!("note {index}"),
             created_at: format!("2026-01-01T00:00:{:02}+00:00", index % 60),
             source_app: "TestApp".into(),
