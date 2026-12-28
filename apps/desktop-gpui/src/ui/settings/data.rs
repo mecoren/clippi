@@ -844,6 +844,125 @@ impl SettingsPanel {
         container = container
             .child(self.settings_group(I18nKey::GroupLocalBackup.text(), vec![backup_row]));
 
+        let export_state = state.clone();
+        let export_row = self
+            .setting_row_with_options(
+                I18nKey::GroupExportImport.text(),
+                I18nKey::DescExportImport.text(),
+                &[
+                    ("export_json", I18nKey::BtnExportJson.text()),
+                    ("export_csv", I18nKey::BtnExportCsv.text()),
+                    ("export_md", I18nKey::BtnExportMarkdown.text()),
+                    ("import_json", I18nKey::BtnImportJson.text()),
+                    ("import_csv", I18nKey::BtnImportCsv.text()),
+                ],
+                "",
+                move |key, _, cx| {
+                    if key.starts_with("export_") {
+                        let records = match export_state.read(cx).export_history_records() {
+                            Ok(records) => records,
+                            Err(error) => {
+                                log::error!("Export history failed: {error}");
+                                return;
+                            }
+                        };
+                        let (name, filter, ext, body) = match key {
+                            "export_json" => (
+                                "clippi-history.json",
+                                "JSON",
+                                "json",
+                                clippi_core::core::history_export::to_json(&records)
+                                    .unwrap_or_default(),
+                            ),
+                            "export_csv" => (
+                                "clippi-history.csv",
+                                "CSV",
+                                "csv",
+                                clippi_core::core::history_export::to_csv(&records),
+                            ),
+                            _ => (
+                                "clippi-history.md",
+                                "Markdown",
+                                "md",
+                                clippi_core::core::history_export::to_markdown(&records),
+                            ),
+                        };
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title(I18nKey::GroupExportImport.text())
+                            .add_filter(filter, &[ext])
+                            .set_file_name(name)
+                            .save_file()
+                        {
+                            if let Err(error) = std::fs::write(&path, body) {
+                                log::error!("Write history export failed: {error}");
+                            }
+                        }
+                    } else {
+                        let (filter, ext, parse) = if key == "import_json" {
+                            (
+                                "JSON",
+                                "json",
+                                (|s: &str| {
+                                    clippi_core::core::history_export::from_json(s)
+                                        .map_err(|e| e.to_string())
+                                }) as fn(&str) -> Result<_, String>,
+                            )
+                        } else {
+                            (
+                                "CSV",
+                                "csv",
+                                (|s: &str| clippi_core::core::history_export::from_csv(s))
+                                    as fn(&str) -> Result<_, String>,
+                            )
+                        };
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title(I18nKey::GroupExportImport.text())
+                            .add_filter(filter, &[ext])
+                            .pick_file()
+                        {
+                            let content = match std::fs::read_to_string(&path) {
+                                Ok(content) => content,
+                                Err(error) => {
+                                    log::error!("Read history import failed: {error}");
+                                    return;
+                                }
+                            };
+                            let records = match parse(&content) {
+                                Ok(records) => records,
+                                Err(error) => {
+                                    log::error!("Parse history import failed: {error}");
+                                    return;
+                                }
+                            };
+                            let count = export_state
+                                .update(cx, |app, _| app.import_history_records(&records));
+                            log::info!("Imported history records: {count:?}");
+                        }
+                    }
+                },
+            )
+            .into_any_element();
+        container = container
+            .child(self.settings_group(I18nKey::GroupExportImport.text(), vec![export_row]));
+
+        let onboarding_state = state.clone();
+        let onboarding_row = self
+            .setting_row_with_options(
+                I18nKey::OnboardingTitle.text(),
+                I18nKey::OnbHotkeyDesc.text(),
+                &[("replay", I18nKey::BtnReopenOnboarding.text())],
+                "",
+                move |_, _, cx| {
+                    onboarding_state.update(cx, |app, _| {
+                        app.settings.onboarding_completed = false;
+                        app.settings.save();
+                    });
+                },
+            )
+            .into_any_element();
+        container = container
+            .child(self.settings_group(I18nKey::OnboardingTitle.text(), vec![onboarding_row]));
+
         // --- Retention ---
         let retention_rows: Vec<AnyElement> = vec![{
             let divider = p.stroke;

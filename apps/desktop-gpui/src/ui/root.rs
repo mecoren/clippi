@@ -173,6 +173,7 @@ pub struct RootView {
     _appearance_subscription: Option<Subscription>,
     /// Focus handle for global keyboard events (ESC navigation).
     focus_handle: FocusHandle,
+    onboarding: Option<clippi_core::core::onboarding::OnboardingState>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -989,6 +990,9 @@ impl RootView {
             }
         });
 
+        let initial_onboarding = clippi_core::core::onboarding::OnboardingState::first_run(
+            state.read(cx).settings.onboarding_completed,
+        );
         Self {
             state,
             window_manager,
@@ -1032,6 +1036,7 @@ impl RootView {
             _subscriptions,
             _appearance_subscription: Some(appearance_sub),
             focus_handle: cx.focus_handle(),
+            onboarding: initial_onboarding,
         }
     }
 }
@@ -1047,8 +1052,21 @@ impl RootView {
     }
 }
 
+impl RootView {
+    fn complete_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.onboarding = None;
+        self.state.update(cx, |app, _| {
+            app.settings.onboarding_completed = true;
+            app.settings.save();
+        });
+    }
+}
+
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.state.read(cx).settings.onboarding_completed && self.onboarding.is_none() {
+            self.onboarding = Some(clippi_core::core::onboarding::OnboardingState::reopen());
+        }
         // Keep the gpui-component rem base and font-family cascade in sync on
         // every render. The component `Root` only applies them on its own
         // renders, which are independent of this view's invalidations, so a
@@ -3461,6 +3479,96 @@ impl Render for RootView {
                         .text_color(self.theme.ink).text_size(super::font::fs(10.))
                         // 提示层不投影：Mica 合成下会起光晕（Argus AGENTS.md 第 8 条）。
                         .shadow_none().child(label)
+                )
+            })
+            .when_some(self.onboarding.clone(), |root, onboarding| {
+                use clippi_core::core::onboarding::OnboardingStep;
+                let (title, desc) = match onboarding.step() {
+                    OnboardingStep::Hotkey => (I18nKey::OnbHotkeyTitle.text(), I18nKey::OnbHotkeyDesc.text()),
+                    OnboardingStep::QuickWindow => (I18nKey::OnbQuickTitle.text(), I18nKey::OnbQuickDesc.text()),
+                    OnboardingStep::CleanPaste => (I18nKey::OnbCleanTitle.text(), I18nKey::OnbCleanDesc.text()),
+                };
+                let entity = cx.entity().clone();
+                let skip_entity = entity.clone();
+                let last_step = matches!(onboarding.step(), OnboardingStep::CleanPaste);
+                root.child(
+                    crate::ui::components::modal_overlay::modal_overlay()
+                        .id(ElementId::Name("onboarding-overlay".into()))
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w(px(420.))
+                                .p(crate::ui::design::size::Space::Xl.scaled())
+                                .rounded(Radius::Card.scaled())
+                                .bg(self.theme.flyout)
+                                .border_1()
+                                .border_color(self.theme.stroke_strong)
+                                .flex()
+                                .flex_col()
+                                .gap(crate::ui::design::size::Space::Md.scaled())
+                                .child(
+                                    div()
+                                        .text_size(super::font::fs(18.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(self.theme.ink)
+                                        .child(format!("{} · {}/3", I18nKey::OnboardingTitle.text(), onboarding.step().index() + 1)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(super::font::fs(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(self.theme.ink)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(super::font::fs(12.))
+                                        .text_color(self.theme.ink_2)
+                                        .child(desc),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .justify_between()
+                                        .gap(crate::ui::design::size::Space::Sm.scaled())
+                                        .child(
+                                            div()
+                                                .id("onboarding-skip")
+                                                .px(crate::ui::design::size::Space::Md.scaled())
+                                                .py(crate::ui::design::size::Space::Sm.scaled())
+                                                .rounded(Radius::Md.scaled())
+                                                .bg(self.theme.control_face)
+                                                .text_color(self.theme.ink_2)
+                                                .cursor(CursorStyle::PointingHand)
+                                                .on_click(move |_, _, cx| {
+                                                    skip_entity.update(cx, |this, cx| this.complete_onboarding(cx));
+                                                })
+                                                .child(I18nKey::OnboardingSkip.text()),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("onboarding-next")
+                                                .px(crate::ui::design::size::Space::Md.scaled())
+                                                .py(crate::ui::design::size::Space::Sm.scaled())
+                                                .rounded(Radius::Md.scaled())
+                                                .bg(self.theme.accent)
+                                                .text_color(self.theme.on_accent)
+                                                .cursor(CursorStyle::PointingHand)
+                                                .on_click(move |_, _, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        let done = this.onboarding.as_mut().map(|s| !s.next()).unwrap_or(true);
+                                                        if done { this.complete_onboarding(cx); } else { cx.notify(); }
+                                                    });
+                                                })
+                                                .child(if last_step { I18nKey::OnboardingFinish.text() } else { I18nKey::OnboardingNext.text() }),
+                                        ),
+                                ),
+                        )
+                        .into_any_element(),
                 )
             })
             // 窗口过渡：整块面板的透明度（显示淡入、隐藏淡出）。

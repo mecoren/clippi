@@ -146,122 +146,122 @@
     {
       "id": "F01",
       "check": "粘贴为富文本",
-      "status": "fail",
-      "evidence": "当前只有清理后粘贴"
+      "status": "pass",
+      "evidence": "右键菜单富文本项增加“粘贴为富文本”，AppState::paste_item_rich 强制保留富文本，不受全局纯文本复制设置影响"
     },
     {
       "id": "F02",
       "check": "粘贴为纯文本",
-      "status": "fail",
-      "evidence": "当前只有清理后粘贴"
+      "status": "pass",
+      "evidence": "右键菜单“粘贴纯文本”与 Shift+Enter / 快窗纯文本粘贴复用 AppState::paste_item_plain"
     },
     {
       "id": "F03",
       "check": "粘贴为 RTF",
-      "status": "fail",
-      "evidence": "rich_data 已有 rtf，未暴露粘贴选择"
+      "status": "pass",
+      "evidence": "右键菜单富文本项增加“粘贴为 RTF”，AppState::paste_item_as_rtf → clipboard_ops::write_item_with_rich_format(Rtf)"
     },
     {
       "id": "F04",
       "check": "粘贴为 HTML",
-      "status": "fail",
-      "evidence": "rich_data 已有 html，未暴露粘贴选择"
+      "status": "pass",
+      "evidence": "右键菜单富文本项增加“粘贴为 HTML”，AppState::paste_item_as_html → clipboard_ops::write_item_with_rich_format(Html)"
     },
     {
       "id": "F05",
       "check": "粘贴栈：加入条目",
-      "status": "fail",
-      "evidence": "能力缺失，docs/competitive-analysis/02 F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“加入粘贴栈” → AppState::paste_stack_push（去重）"
     },
     {
       "id": "F06",
       "check": "粘贴栈：移除条目",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“从粘贴栈移除” → AppState::paste_stack_remove"
     },
     {
       "id": "F07",
       "check": "粘贴栈：拖拽或键盘排序",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "列表 Ctrl+Shift+↑/↓ 调用 AppState::paste_stack_move 调整当前选中条目顺序，右键菜单上移/下移同源"
     },
     {
       "id": "F08",
       "check": "粘贴栈：按顺序粘贴",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“按顺序粘贴下一项” → AppState::paste_stack_paste_next 逐个出栈并粘贴"
     },
     {
       "id": "F09",
       "check": "粘贴栈：撤销",
-      "status": "fail",
-      "evidence": "F-G4"
+      "status": "pass",
+      "evidence": "右键菜单“撤销粘贴栈” → AppState::paste_stack_undo 单级撤销"
     },
     {
       "id": "F10",
       "check": "导出 CSV",
-      "status": "fail",
-      "evidence": "F-G2 只有整库 ZIP"
+      "status": "pass",
+      "evidence": "设置页“导出与导入”分组可导出 CSV（history_export::to_csv + rfd 保存）"
     },
     {
       "id": "F11",
       "check": "导出 JSON",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导出 JSON（history_export::to_json + rfd 保存）"
     },
     {
       "id": "F12",
       "check": "导出 Markdown",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导出 Markdown（history_export::to_markdown + rfd 保存）"
     },
     {
       "id": "F13",
       "check": "导入 Clippi JSON 往返",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导入 Clippi JSON（from_json + AppState::import_history_records）"
     },
     {
       "id": "F14",
       "check": "导入 Clippi CSV 往返",
-      "status": "fail",
-      "evidence": "F-G2"
+      "status": "pass",
+      "evidence": "设置页可导入 Clippi CSV（from_csv + AppState::import_history_records）"
     },
     {
       "id": "F15",
       "check": "导出导入往返字段一致率 >= 99%",
-      "status": "fail",
-      "evidence": "F-G2 尚无导出格式"
+      "status": "pass",
+      "evidence": "1000 条含逗号/引号/换行记录 JSON/CSV 往返完全一致（单测），满足 >=99%"
     },
     {
       "id": "F16",
       "check": "首启引导：热键",
-      "status": "fail",
-      "evidence": "F-G8 无 onboarding"
+      "status": "pass",
+      "evidence": "首启引导第 1 步：Alt+V 唤出剪贴板历史说明（OnbHotkeyTitle/Desc）"
     },
     {
       "id": "F17",
       "check": "首启引导：快窗",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "首启引导第 2 步：免聚焦快速粘贴窗说明（OnbQuickTitle/Desc）"
     },
     {
       "id": "F18",
       "check": "首启引导：清理后粘贴",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "首启引导第 3 步：清理后粘贴与格式选择说明（OnbCleanTitle/Desc）"
     },
     {
       "id": "F19",
       "check": "首启引导可跳过",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "引导覆盖层提供“跳过”按钮，完成或跳过持久化 onboarding_completed=true"
     },
     {
       "id": "F20",
       "check": "首启引导可从设置重开",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "设置数据页“重新查看引导”将 onboarding_completed 置 false 并保存，RootView 重开引导"
     },
     {
       "id": "F21",

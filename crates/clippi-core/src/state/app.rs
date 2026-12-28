@@ -136,6 +136,8 @@ pub struct AppState {
     pub db: Database,
     /// Clipboard items loaded from DB
     pub items: Vec<ClipboardItem>,
+    /// Ordered paste stack (item ids) with single-level undo.
+    pub paste_stack: crate::core::paste_stack::PasteStack,
     /// 库里的条目总数（不受筛选影响），标题栏显示用。每次重载列表时刷新。
     pub total_item_count: u32,
     /// 最近一次列表加载的问题描述，`None` 表示正常。
@@ -842,6 +844,7 @@ impl AppState {
             settings,
             db,
             items,
+            paste_stack: crate::core::paste_stack::PasteStack::new(),
             total_item_count,
             load_error,
             loaded_limit,
@@ -2989,6 +2992,16 @@ impl AppState {
         });
     }
 
+    fn write_item_with_rich_format_internal(
+        &self,
+        item: &ClipboardItem,
+        format: crate::services::clipboard_ops::RichPasteFormat,
+    ) {
+        Self::with_internal_clipboard_write(&self.batch_pasting, &self.skip_next, || {
+            crate::services::clipboard_ops::write_item_with_rich_format(item, format);
+        });
+    }
+
     fn write_text_to_clipboard_internal(&self, text: &str) -> bool {
         Self::with_internal_clipboard_write(&self.batch_pasting, &self.skip_next, || {
             crate::services::clipboard_ops::write_text_to_clipboard(text)
@@ -3165,6 +3178,187 @@ impl AppState {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
 
+        restore_paste_target();
+        let shortcuts = std::sync::Arc::new(self.settings.paste_shortcuts.clone());
+        paste_after_delay(shortcuts);
+    }
+
+    /// Export every history item in the portable record shape.
+    pub fn export_history_records(
+        &self,
+    ) -> Result<Vec<crate::core::history_export::ExportRecord>, String> {
+        let items = self
+            .db
+            .load_filtered_with_tags(
+                &crate::core::filters::ClipboardFilters::default(),
+                1_000_000,
+                "updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(items
+            .iter()
+            .map(crate::core::history_export::ExportRecord::from_item)
+            .collect())
+    }
+
+    /// Import portable records, skipping/merging by content hash. Returns the
+    /// number of records processed (new or merged).
+    pub fn import_history_records(
+        &self,
+        records: &[crate::core::history_export::ExportRecord],
+    ) -> Result<usize, String> {
+        use crate::core::types::{ContentType, RichData};
+        use std::hash::{Hash, Hasher};
+
+        let mut imported = 0usize;
+        for record in records {
+            let content_type = ContentType::from_str(&record.content_type);
+            let created_at = chrono::DateTime::parse_from_rfc3339(&record.created_at)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|_| chrono::Utc::now());
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            content_type.as_str().hash(&mut hasher);
+            record.text.hash(&mut hasher);
+            record.created_at.hash(&mut hasher);
+            let content_hash = hasher.finish();
+            let item = ClipboardItem {
+                id: 0,
+                content_type,
+                full_text: record.text.clone(),
+                content_hash,
+                created_at,
+                updated_at: created_at,
+                image_path: String::new(),
+                image_width: 0,
+                image_height: 0,
+                rich_data: RichData::default().to_json(),
+                file_data: String::new(),
+                is_favorite: record.favorite,
+                note: record.note.clone(),
+                source_app_name: record.source_app.clone(),
+                source_app_icon: String::new(),
+                size: record.text.chars().count() as i64,
+                tags: Vec::new(),
+                meta_type: String::new(),
+                custom_hotkey: String::new(),
+                custom_hotkey_format: String::new(),
+                existence_observed_at: String::new(),
+                pinned: false,
+            };
+            self.db.upsert(&item).map_err(|e| e.to_string())?;
+            if !record.tags.is_empty() {
+                let Some(stored) = self
+                    .db
+                    .get_by_hash(content_hash)
+                    .map_err(|e| e.to_string())?
+                else {
+                    continue;
+                };
+                for tag_name in &record.tags {
+                    let tag_id = match self
+                        .db
+                        .get_tag_by_name(tag_name)
+                        .map_err(|e| e.to_string())?
+                    {
+                        Some(tag) => tag.id,
+                        None => self
+                            .db
+                            .create_tag(tag_name, "9CA3AF")
+                            .map_err(|e| e.to_string())?,
+                    };
+                    let _ = self.db.add_item_tag(stored.id, tag_id);
+                }
+            }
+            imported += 1;
+        }
+        Ok(imported)
+    }
+
+    pub fn paste_stack_push(&mut self, id: i64) -> bool {
+        self.paste_stack.push(id)
+    }
+
+    pub fn paste_stack_remove(&mut self, id: i64) -> bool {
+        self.paste_stack.remove(id)
+    }
+
+    pub fn paste_stack_move(&mut self, id: i64, delta: isize) -> bool {
+        self.paste_stack.move_by(id, delta)
+    }
+
+    /// Pop the next stack item and paste it using the current plain/rich setting.
+    pub fn paste_stack_paste_next(&mut self) -> Option<i64> {
+        let id = self.paste_stack.pop_next()?;
+        let plain = self.settings.copy_as_plain_text;
+        self.paste_item(id, plain);
+        Some(id)
+    }
+
+    pub fn paste_stack_undo(&mut self) -> bool {
+        self.paste_stack.undo()
+    }
+
+    /// Paste a single item preserving its rich representation regardless of the
+    /// global "copy as plain text" preference.
+    pub fn paste_item_rich(&mut self, id: i64) {
+        use crate::platform::paste::{paste_after_delay, restore_paste_target};
+
+        let item = match self.db.get_by_id(id) {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                log::warn!("paste_item_rich: item {id} not found");
+                return;
+            }
+            Err(e) => {
+                log::error!("paste_item_rich: db error for {id}: {e}");
+                return;
+            }
+        };
+        self.touch_item_usage(&item);
+        self.write_item_to_clipboard_internal(&item, false);
+        let expected = crate::services::clipboard_ops::plain_text_for_item(&item);
+        if !expected.is_empty() {
+            let _ = crate::services::clipboard_ops::verify_clipboard_content(&expected, 200);
+        }
+        restore_paste_target();
+        let shortcuts = std::sync::Arc::new(self.settings.paste_shortcuts.clone());
+        paste_after_delay(shortcuts);
+    }
+
+    /// Paste a single rich-text item using only HTML or RTF format data.
+    pub fn paste_item_as_html(&mut self, id: i64) {
+        self.paste_item_with_rich_format(id, crate::services::clipboard_ops::RichPasteFormat::Html);
+    }
+
+    pub fn paste_item_as_rtf(&mut self, id: i64) {
+        self.paste_item_with_rich_format(id, crate::services::clipboard_ops::RichPasteFormat::Rtf);
+    }
+
+    fn paste_item_with_rich_format(
+        &mut self,
+        id: i64,
+        format: crate::services::clipboard_ops::RichPasteFormat,
+    ) {
+        use crate::platform::paste::{paste_after_delay, restore_paste_target};
+
+        let item = match self.db.get_by_id(id) {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                log::warn!("paste_item_with_rich_format: item {id} not found");
+                return;
+            }
+            Err(e) => {
+                log::error!("paste_item_with_rich_format: db error for {id}: {e}");
+                return;
+            }
+        };
+
+        self.touch_item_usage(&item);
+        let expected = crate::services::clipboard_ops::plain_text_for_item(&item);
+        self.write_item_with_rich_format_internal(&item, format);
+        if !expected.is_empty() {
+            let _ = crate::services::clipboard_ops::verify_clipboard_content(&expected, 200);
+        }
         restore_paste_target();
         let shortcuts = std::sync::Arc::new(self.settings.paste_shortcuts.clone());
         paste_after_delay(shortcuts);
@@ -4636,6 +4830,7 @@ mod tests {
             source_app_names: Vec::new(),
             source_app_icons: Default::default(),
             items: Vec::new(),
+            paste_stack: Default::default(),
             total_item_count: 0,
             load_error: None,
             loaded_limit: LIST_PAGE_STEP,

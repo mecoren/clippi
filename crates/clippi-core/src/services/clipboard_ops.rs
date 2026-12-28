@@ -63,6 +63,43 @@ pub fn write_item_as_plain_text_to_clipboard(item: &ClipboardItem) {
     let _ = write_text_to_clipboard(&text);
 }
 
+/// Explicit rich-text format for a one-off paste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RichPasteFormat {
+    Html,
+    Rtf,
+}
+
+/// Write an item using only the requested rich-text format (plus plain text
+/// fallback). Missing format data degrades to plain text.
+pub fn write_item_with_rich_format(item: &ClipboardItem, format: RichPasteFormat) {
+    with_clipboard_context(|ctx| {
+        let rich = RichData::from_json(&item.rich_data);
+        let mut contents = vec![ClipboardContent::Text(item.full_text.clone())];
+        match format {
+            RichPasteFormat::Html => {
+                let Some(html) = rich.html else {
+                    let _ = Clipboard::set_text(ctx, plain_text_for_item(item));
+                    return;
+                };
+                #[cfg(target_os = "windows")]
+                let html = crate::core::html_text::encode_cf_html(&html);
+                #[cfg(target_os = "macos")]
+                let html = crate::core::html_text::clipboard_html_for_macos(&html);
+                contents.push(ClipboardContent::Html(html));
+            }
+            RichPasteFormat::Rtf => {
+                let Some(rtf) = rich.rtf else {
+                    let _ = Clipboard::set_text(ctx, plain_text_for_item(item));
+                    return;
+                };
+                contents.push(ClipboardContent::Rtf(rtf));
+            }
+        }
+        let _ = Clipboard::set(ctx, contents);
+    });
+}
+
 /// Resolve the plain-text representation used by all copy/paste paths.
 ///
 /// This is intentionally evaluated at paste time as well as capture time so

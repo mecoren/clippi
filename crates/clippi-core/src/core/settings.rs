@@ -107,6 +107,8 @@ pub struct AppSettings {
     pub hotkey: String,
     #[serde(default)]
     pub replace_system_win_v: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
     /// Win+V 接管的目标窗口：true = 快速粘贴窗口（免聚焦），false = 主窗口。
     /// 仅在 Windows 接管开启时生效；快速窗口不可用（未启用 / Clippi 前台）
     /// 时始终回退主窗口，Win+V 不会失联。默认快速窗口。
@@ -481,6 +483,7 @@ impl Default for AppSettings {
             theme_color: default_theme_color(),
             hotkey: "Alt+V".to_string(),
             replace_system_win_v: false,
+            onboarding_completed: false,
             win_v_opens_quick_window: true,
             quick_hotkey: default_quick_hotkey(),
             quick_hotkey_enabled: false,

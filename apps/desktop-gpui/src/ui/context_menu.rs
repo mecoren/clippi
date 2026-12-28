@@ -212,12 +212,62 @@ impl ContextMenu {
         // --- Paste Plain Text (rich text only) ---
         if ctx.is_rich_text {
             items.push(RawMenuItem {
+                label: I18nKey::CtxPasteRich.text().into(),
+                action: "paste_rich".into(),
+                icon: "TextIcon".into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
+            items.push(RawMenuItem {
                 label: I18nKey::CtxPastePlain.text().into(),
                 action: "paste_plain".into(),
                 icon: "TextIcon".into(),
                 danger: false,
                 fav: false,
                 shortcut: sc("Shift+Enter"),
+            });
+            items.push(RawMenuItem {
+                label: I18nKey::CtxPasteAsHtml.text().into(),
+                action: "paste_as_html".into(),
+                icon: "TextIcon".into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
+            items.push(RawMenuItem {
+                label: I18nKey::CtxPasteAsRtf.text().into(),
+                action: "paste_as_rtf".into(),
+                icon: "TextIcon".into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
+            });
+        }
+
+        for (label, action, icon) in [
+            (I18nKey::CtxPasteStackPush, "paste_stack_push", "PasteIcon"),
+            (
+                I18nKey::CtxPasteStackRemove,
+                "paste_stack_remove",
+                "CloseIcon",
+            ),
+            (I18nKey::CtxPasteStackUp, "paste_stack_up", "BackIcon"),
+            (
+                I18nKey::CtxPasteStackDown,
+                "paste_stack_down",
+                "ChevronRightIcon",
+            ),
+            (I18nKey::CtxPasteStackNext, "paste_stack_next", "PasteIcon"),
+            (I18nKey::CtxPasteStackUndo, "paste_stack_undo", "EditIcon"),
+        ] {
+            items.push(RawMenuItem {
+                label: label.text().into(),
+                action: action.into(),
+                icon: icon.into(),
+                danger: false,
+                fav: false,
+                shortcut: None,
             });
         }
 
