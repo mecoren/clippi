@@ -122,3 +122,12 @@ python scripts/perf/summarize.py checklists
 悬停优化：`open_preview_panel_for` 更新预览面板并发出飞窗事件后不再额外 `cx.notify()` 整个列表（指针重定向路径本就不通知列表，`preview_hover_index` 不参与渲染）。优化后悬停 CPU 为 12.2–14.2%，低于基线 21.227%。
 
 结论：`W1=0` 满足运行时 1000× 工作门槛，滚动/搜索/悬停的 3 次中位数墙钟 p95 均未超过基线 5%，M2 通过。
+
+## 10. M5 门禁与复测记录（2026-12-28）
+
+- 根 `clippi-core`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 零告警（修复 `OnboardingState::next` 命名与 3 处 Rust 1.101 lint）；单测 969 passed / 2 ignored，doctest 重跑通过。
+- gpui 壳：`fmt --check`、`clippy -D warnings` 零告警，299 passed / 1 ignored。
+- NSH 壳（Rust 1.100）：`fmt --check`、`clippy -D warnings`、测试通过（24 + 29 passed，`pipefail` 复核）。
+- 性能夹具模板补 `onboarding_completed = true`，防止首启引导遮挡列表；搜索输入改用 `keybd_event` 规避 `SendKeys` 的 UIPI 拒绝。
+- 10k release 复测（当前主显示器 120 Hz，帧间隔约 7.85 ms，不与 60 Hz 基线直接比绝对帧间隔）：scroll avg 7.86 / p95 11 ms；hover 有效轮 avg 7.86 / p95 11–12 ms；search 有效轮 avg 7.82–8.07 / p95 11–12 ms，均优于 60 Hz 基线 p95。部分轮因 `-ReuseDb` 底部视口或焦点问题出现 `cards_rendered=0`，按夹具规则判无效剔除。
+- 仍未做：125%/150% DPI 视觉矩阵（E20）、大字号 7 档人工确认（E21）、纯键盘 10 项走查（E23）及 M4 新功能真机逐项冒烟。

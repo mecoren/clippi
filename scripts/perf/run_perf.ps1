@@ -155,6 +155,21 @@ public class PerfWin {
         keybd_event(vk, 0, 2, UIntPtr.Zero);
         keybd_event(0x11, 0, 2, UIntPtr.Zero);
     }
+    public static void TypeAscii(string text) {
+        foreach (char ch in text.ToLowerInvariant()) {
+            byte vk = (byte)ch;
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, 2, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(25);
+        }
+    }
+    public static void Backspaces(int count) {
+        for (int i = 0; i < count; i++) {
+            keybd_event(0x08, 0, 0, UIntPtr.Zero);
+            keybd_event(0x08, 0, 2, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(25);
+        }
+    }
 }
 '@
 
@@ -234,14 +249,14 @@ try {
             [PerfWin]::CtrlKey(0x46)
             Start-Sleep -Milliseconds 250
             [PerfWin]::Focus($handle)
-            [System.Windows.Forms.SendKeys]::SendWait('sample')
+            [PerfWin]::TypeAscii('sample')
             Start-Sleep -Milliseconds 400
             [PerfWin]::Focus($handle)
-            [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}{BACKSPACE}{BACKSPACE}')
-            [System.Windows.Forms.SendKeys]::SendWait('note')
+            [PerfWin]::Backspaces(3)
+            [PerfWin]::TypeAscii('note')
             Start-Sleep -Milliseconds 400
             [PerfWin]::Focus($handle)
-            [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}{BACKSPACE}{BACKSPACE}{BACKSPACE}')
+            [PerfWin]::Backspaces(4)
             Start-Sleep -Milliseconds 400
         }
         'quick' {
