@@ -945,6 +945,24 @@ impl SettingsPanel {
         container = container
             .child(self.settings_group(I18nKey::GroupExportImport.text(), vec![export_row]));
 
+        let onboarding_state = state.clone();
+        let onboarding_row = self
+            .setting_row_with_options(
+                I18nKey::OnboardingTitle.text(),
+                I18nKey::OnbHotkeyDesc.text(),
+                &[("replay", I18nKey::BtnReopenOnboarding.text())],
+                "",
+                move |_, _, cx| {
+                    onboarding_state.update(cx, |app, _| {
+                        app.settings.onboarding_completed = false;
+                        app.settings.save();
+                    });
+                },
+            )
+            .into_any_element();
+        container = container
+            .child(self.settings_group(I18nKey::OnboardingTitle.text(), vec![onboarding_row]));
+
         // --- Retention ---
         let retention_rows: Vec<AnyElement> = vec![{
             let divider = p.stroke;

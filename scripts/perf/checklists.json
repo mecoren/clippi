@@ -236,32 +236,32 @@
     {
       "id": "F16",
       "check": "首启引导：热键",
-      "status": "fail",
-      "evidence": "F-G8 无 onboarding"
+      "status": "pass",
+      "evidence": "首启引导第 1 步：Alt+V 唤出剪贴板历史说明（OnbHotkeyTitle/Desc）"
     },
     {
       "id": "F17",
       "check": "首启引导：快窗",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "首启引导第 2 步：免聚焦快速粘贴窗说明（OnbQuickTitle/Desc）"
     },
     {
       "id": "F18",
       "check": "首启引导：清理后粘贴",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "首启引导第 3 步：清理后粘贴与格式选择说明（OnbCleanTitle/Desc）"
     },
     {
       "id": "F19",
       "check": "首启引导可跳过",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "引导覆盖层提供“跳过”按钮，完成或跳过持久化 onboarding_completed=true"
     },
     {
       "id": "F20",
       "check": "首启引导可从设置重开",
-      "status": "fail",
-      "evidence": "F-G8"
+      "status": "pass",
+      "evidence": "设置数据页“重新查看引导”将 onboarding_completed 置 false 并保存，RootView 重开引导"
     },
     {
       "id": "F21",
